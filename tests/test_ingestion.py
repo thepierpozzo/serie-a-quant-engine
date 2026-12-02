@@ -11,13 +11,17 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
+import openpyxl
 import pandas as pd
 import pytest
 import requests
 
 from engine.ingestion import (
     CLASSIC_ROLES,
+    DEFAULT_LISTONE_PATH,
     DEFAULT_ROSTER_JSON_PATH,
+    DEFAULT_STORICO_DIR,
+    DEFAULT_VOTI_DIR,
     UNDERSTAT_REQUIRED_COLS,
     _extract_fotmob_stat_urls,
     _fetch_fotmob_stats_with_source,
@@ -35,7 +39,77 @@ from engine.ingestion import (
 )
 
 
+_HAS_LOCAL_LISTONE = DEFAULT_LISTONE_PATH.exists()
+_HAS_LOCAL_STORICO = DEFAULT_STORICO_DIR.exists() and any(
+    f.suffix == ".xlsx" and not f.name.startswith((".", "~$")) for f in DEFAULT_STORICO_DIR.glob("*.xlsx")
+)
+_HAS_LOCAL_VOTI = DEFAULT_VOTI_DIR.exists() and any(
+    f.suffix == ".xlsx" and not f.name.startswith((".", "~$")) for f in DEFAULT_VOTI_DIR.glob("*.xlsx")
+)
+
+
+def _write_synthetic_listone_xlsx(path: Path, rows: list[list[Any]]) -> Path:
+    """Crea un file Excel listone sintetico nel formato reale Fantacalcio.it (foglio 'Tutti')."""
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "Tutti"
+    ws.append(["Statistiche Fantacalcio Stagione 2026 27"])
+    ws.append(
+        ["Id", "R", "Rm", "Nome", "Squadra", "Pv", "Mv", "Fm", "Gf", "Gs", "Rp", "Rc", "R+", "R-", "Ass", "Amm", "Esp", "Au"]
+    )
+    for r in rows:
+        ws.append(r)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    wb.save(path)
+    wb.close()
+    return path
+
+
+def _write_synthetic_voti_xlsx(path: Path, teams_blocks: dict[str, list[list[Any]]]) -> Path:
+    """Crea un file Excel `gXX.xlsx` nel formato reale Fantacalcio.it (foglio 'Fantacalcio')."""
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "Fantacalcio"
+    ws.append(["Voti Ufficiali Fantacalcio - Giornata sintetica"])
+    ws.append(["Solo su uso test"])
+    ws.append(["Disclaimer"])
+    ws.append([None])
+    for team_name, player_rows in teams_blocks.items():
+        ws.append([team_name])
+        ws.append(["Cod.", "Ruolo", "Nome", "Voto", "Gf", "Gs", "Rp", "Rs", "Rf", "Au", "Amm", "Esp", "Ass"])
+        for pr in player_rows:
+            ws.append(pr)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    wb.save(path)
+    wb.close()
+    return path
+
+
 class TestLoadListone:
+    def test_loads_synthetic_listone_classic_only_and_pv_zero(self, tmp_path: Path) -> None:
+        xlsx = _write_synthetic_listone_xlsx(
+            tmp_path / "listone_test.xlsx",
+            [
+                [1, "P", "Por", "GK_Alpha", "Inter", 12, 6.25, 5.40, 0, 10, 1, 0, 0, 0, 0, 1, 0, 0],
+                [2, "D", "Dc", "Def_Alpha", "Milan", 11, 6.10, 6.35, 1, 0, 0, 0, 0, 0, 1, 2, 0, 0],
+                [3, "C", "C", "Mid_Alpha", "Roma", 10, 6.30, 7.10, 2, 0, 0, 1, 1, 0, 2, 1, 0, 0],
+                [4, "A", "Pc", "Att_Alpha", "Napoli", 12, 6.50, 8.20, 6, 0, 0, 2, 2, 0, 1, 0, 0, 0],
+                [5, "A", "Pc", "Rookie_Zero", "Como", 0, 0.0, 0.0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+                [6, "ALL", "All", "Coach_Ignored", "Inter", 12, 6.5, 6.5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+            ],
+        )
+        df = load_listone(xlsx)
+        assert len(df) == 5
+        assert set(df["R"].unique()) == CLASSIC_ROLES
+        assert "ALL" not in set(df["R"].unique())
+        assert df["Id"].is_unique
+
+        pv_zero = df[df["Pv"] == 0]
+        assert len(pv_zero) == 1
+        assert not pv_zero["Mv"].isna().any()
+        assert not pv_zero["Fm"].isna().any()
+
+    @pytest.mark.skipif(not _HAS_LOCAL_LISTONE, reason="Local private dataset not present on CI")
     def test_loads_real_listone_classic_only(self) -> None:
         df = load_listone()
         assert len(df) == 606
@@ -64,6 +138,7 @@ class TestLoadListone:
         }
         assert required.issubset(set(df.columns))
 
+    @pytest.mark.skipif(not _HAS_LOCAL_LISTONE, reason="Local private dataset not present on CI")
     def test_handles_pv_zero_players(self) -> None:
         df = load_listone()
         pv_zero = df[df["Pv"] == 0]
@@ -73,6 +148,26 @@ class TestLoadListone:
 
 
 class TestLoadStorico:
+    def test_loads_synthetic_storico_seasons_with_year_tags(self, tmp_path: Path) -> None:
+        storico_dir = tmp_path / "storico"
+        for season in ("2023_24", "2024_25", "2025_26"):
+            _write_synthetic_listone_xlsx(
+                storico_dir / f"{season}.xlsx",
+                [
+                    [1, "P", "Por", "GK_H", "Inter", 30, 6.2, 5.2, 0, 30, 1, 0, 0, 0, 0, 1, 0, 0],
+                    [2, "D", "Dc", "Def_H", "Milan", 28, 6.1, 6.3, 1, 0, 0, 0, 0, 0, 2, 4, 0, 0],
+                    [3, "C", "C", "Mid_H", "Roma", 32, 6.3, 7.0, 4, 0, 0, 0, 0, 0, 5, 3, 0, 0],
+                    [4, "A", "Pc", "Att_H", "Napoli", 34, 6.5, 8.1, 14, 0, 0, 3, 2, 1, 4, 2, 0, 0],
+                ],
+            )
+        df = load_storico(storico_dir)
+        assert len(df) == 12
+        assert set(df["Stagione"].unique()) == {"2023_24", "2024_25", "2025_26"}
+        assert set(df["Anno"].unique()) == {2023, 2024, 2025}
+        assert set(df["R"].unique()) == CLASSIC_ROLES
+        assert df["Anno"].is_monotonic_increasing
+
+    @pytest.mark.skipif(not _HAS_LOCAL_STORICO, reason="Local private dataset not present on CI")
     def test_loads_all_seasons_with_year_tags(self) -> None:
         df = load_storico()
         assert len(df) == 2006
@@ -83,54 +178,91 @@ class TestLoadStorico:
 
 
 class TestLoadVotiGiornate:
-    def test_loads_giornate_and_excludes_coaches(self) -> None:
-        df = load_voti_giornate()
-        assert len(df) > 1500
-        assert set(df["G"].unique()) == {9, 10, 11, 12, 13}
+    @staticmethod
+    def _build_synthetic_voti_dir(tmp_path: Path) -> Path:
+        voti_dir = tmp_path / "voti_giornate"
+        _write_synthetic_voti_xlsx(
+            voti_dir / "g09.xlsx",
+            {
+                "Atalanta": [
+                    [101, "P", "GK_Atalanta", 6.0, 0, 2, 0, 0, 0, 0, 0, 0, 0],  # 6 - 2 = 4.0
+                    [102, "D", "Def_SV_Pure", "6*", 0, 0, 0, 0, 0, 0, 0, 0, 0],  # SV puro
+                    [103, "C", "Mid_SV_Amm", "6*", 0, 0, 0, 0, 0, 0, 1, 0, 0],  # 6* con giallo -> 5.5
+                    [104, "A", "Att_Gol", 7.0, 1, 0, 0, 0, 0, 0, 0, 0, 1],  # 7 + 3 + 1 = 11.0
+                    [901, "ALL", "Coach_Atalanta", 6.5, 0, 0, 0, 0, 0, 0, 0, 0, 0],  # escluso
+                ],
+            },
+        )
+        _write_synthetic_voti_xlsx(
+            voti_dir / "g12.xlsx",
+            {
+                "Monza": [
+                    [201, "P", "GK_Monza", 6.5, 0, 0, 1, 0, 0, 0, 0, 0, 0],  # 6.5 + 3 = 9.5
+                    [202, "A", "Att_PenAndGoal", 7.5, 1, 0, 0, 0, 1, 0, 1, 0, 1],  # 7.5 + 6 + 1 - 0.5 = 14.0
+                    [203, "D", "Def_Autogol", 5.0, 0, 0, 0, 0, 0, 1, 0, 1, 0],  # 5 - 2 - 1 = 2.0
+                    [204, "C", "Mid_PenMiss", 5.5, 0, 0, 0, 1, 0, 0, 0, 0, 0],  # 5.5 - 3 = 2.5
+                    [902, "ALL", "Coach_Monza", 6.0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+                ],
+            },
+        )
+        return voti_dir
+
+    def test_loads_giornate_and_excludes_coaches(self, tmp_path: Path) -> None:
+        voti_dir = self._build_synthetic_voti_dir(tmp_path)
+        df = load_voti_giornate(voti_dir)
+        assert len(df) == 8
+        assert set(df["G"].unique()) == {9, 12}
         assert set(df["R"].unique()) == CLASSIC_ROLES
         assert "ALL" not in set(df["R"].unique())
         assert (df["Squadra"].str.len() > 0).all()
 
-    def test_handles_6_star_sv_and_events(self) -> None:
-        df = load_voti_giornate()
+    def test_handles_6_star_sv_and_events(self, tmp_path: Path) -> None:
+        voti_dir = self._build_synthetic_voti_dir(tmp_path)
+        df = load_voti_giornate(voti_dir)
         # 6* senza eventi -> SV puro (ha_voto=False, Voto=NaN, Fantavoto=NaN)
         sv_pure = df[(df["Voto_raw"] == "6*") & (~df["ha_voto"])]
-        assert len(sv_pure) > 0
+        assert len(sv_pure) == 1
         assert sv_pure["is_sv"].all()
         assert sv_pure["Voto"].isna().all()
         assert sv_pure["Fantavoto"].isna().all()
 
         # 6* con ammonizione -> voto base 6.0 - 0.5 = 5.5
         sv_amm = df[(df["Voto_raw"] == "6*") & (df["Amm"] == 1) & (df["Gf"] == 0)]
-        assert len(sv_amm) > 0
+        assert len(sv_amm) == 1
         assert sv_amm["ha_voto"].all()
         assert (sv_amm["Voto"] == 6.0).all()
         assert np.allclose(sv_amm["Fantavoto"], 5.5)
 
-    def test_computes_fantavoto_with_penalties_and_goals(self) -> None:
-        df = load_voti_giornate()
-        # G09: Carnesecchi (Voto 6, Gs 2) -> Fantavoto 4.0
-        carn = df[(df["G"] == 9) & (df["Nome"] == "Carnesecchi")].iloc[0]
-        assert carn["Voto"] == pytest.approx(6.0)
-        assert carn["Gs"] == 2
-        assert carn["Fantavoto"] == pytest.approx(4.0)
+    def test_computes_fantavoto_with_penalties_and_goals(self, tmp_path: Path) -> None:
+        voti_dir = self._build_synthetic_voti_dir(tmp_path)
+        df = load_voti_giornate(voti_dir)
 
-        # G12: Varela G. (Gf=1, Rf=1 -> 2 gol totali = +6)
-        varela = df[(df["G"] == 12) & (df["Nome"] == "Varela G.")].iloc[0]
-        assert varela["Gf"] == 1
-        assert varela["Rf"] == 1
-        expected_fv = (
-            varela["Voto"]
-            + 3.0 * (varela["Gf"] + varela["Rf"])
-            + 1.0 * varela["Ass"]
-            + 3.0 * varela["Rp"]
-            - 3.0 * varela["Rs"]
-            - 1.0 * varela["Gs"]
-            - 0.5 * varela["Amm"]
-            - 1.0 * varela["Esp"]
-            - 2.0 * varela["Au"]
-        )
-        assert varela["Fantavoto"] == pytest.approx(expected_fv)
+        gk = df[(df["G"] == 9) & (df["Nome"] == "GK_Atalanta")].iloc[0]
+        assert gk["Voto"] == pytest.approx(6.0)
+        assert gk["Gs"] == 2
+        assert gk["Fantavoto"] == pytest.approx(4.0)
+
+        att = df[(df["G"] == 12) & (df["Nome"] == "Att_PenAndGoal")].iloc[0]
+        assert att["Gf"] == 1
+        assert att["Rf"] == 1
+        assert att["Fantavoto"] == pytest.approx(14.0)
+
+        gk_rp = df[(df["G"] == 12) & (df["Nome"] == "GK_Monza")].iloc[0]
+        assert gk_rp["Fantavoto"] == pytest.approx(9.5)
+
+        def_au = df[(df["G"] == 12) & (df["Nome"] == "Def_Autogol")].iloc[0]
+        assert def_au["Fantavoto"] == pytest.approx(2.0)
+
+        mid_rs = df[(df["G"] == 12) & (df["Nome"] == "Mid_PenMiss")].iloc[0]
+        assert mid_rs["Fantavoto"] == pytest.approx(2.5)
+
+    @pytest.mark.skipif(not _HAS_LOCAL_VOTI, reason="Local private dataset not present on CI")
+    def test_loads_real_voti_giornate_if_present(self) -> None:
+        df = load_voti_giornate()
+        assert len(df) > 1500
+        assert set(df["G"].unique()) == {9, 10, 11, 12, 13}
+        assert set(df["R"].unique()) == CLASSIC_ROLES
+        assert "ALL" not in set(df["R"].unique())
 
 
 class TestParseRoseLega:
@@ -250,7 +382,12 @@ class TestUnderstatFetchAndMerge:
         assert df_fallback.loc[0, "player_name"] == "Nico Paz"
 
     def test_merge_empty_understat_leaves_nan_without_crashing(self, tmp_path: Path) -> None:
-        listone_df = load_listone().head(10)
+        listone_df = pd.DataFrame(
+            [
+                {"Id": i + 1, "R": ["P", "D", "C", "A"][i % 4], "Nome": f"Player_{i + 1}", "Squadra": "Inter", "Pv": 10, "Mv": 6.2, "Fm": 6.8}
+                for i in range(10)
+            ]
+        )
         mapping_file = tmp_path / "name_mapping.json"
         merged, mapping = merge_understat_stats(
             listone_df,

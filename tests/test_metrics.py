@@ -5,10 +5,16 @@ from __future__ import annotations
 from pathlib import Path
 
 import numpy as np
+import openpyxl
 import pandas as pd
 import pytest
 
-from engine.ingestion import load_listone, load_storico, load_voti_giornate
+from engine.ingestion import (
+    DEFAULT_LISTONE_PATH,
+    load_listone,
+    load_storico,
+    load_voti_giornate,
+)
 from engine.metrics import (
     FIA_CLIP_LIMIT,
     ROLE_ORDER,
@@ -20,9 +26,13 @@ from engine.metrics import (
     normalize_coach_name,
 )
 
+_HAS_LOCAL_LISTONE = DEFAULT_LISTONE_PATH.exists()
+
 
 @pytest.fixture(scope="module")
 def real_metrics_bundle() -> tuple[pd.DataFrame, dict[str, object]]:
+    if not _HAS_LOCAL_LISTONE:
+        pytest.skip("Local private dataset not present on CI")
     listone_df = load_listone()
     storico_df = load_storico()
     voti_df = load_voti_giornate()
@@ -35,6 +45,7 @@ def real_metrics_bundle() -> tuple[pd.DataFrame, dict[str, object]]:
     )
 
 
+@pytest.mark.skipif(not _HAS_LOCAL_LISTONE, reason="Local private dataset not present on CI")
 class TestRealDatasetMetrics:
     def test_required_columns_and_no_nans(
         self, real_metrics_bundle: tuple[pd.DataFrame, dict[str, object]]
@@ -161,6 +172,79 @@ class TestRealDatasetMetrics:
         pca_1000 = compute_pca_classic(df, budget_asta=1000, num_squadre=8)
         assert pca_1000.sum() == pytest.approx(8000.0, rel=0.02)
         assert pca_1000.max() > pca_500.max() * 1.8
+
+
+class TestDemoAndSyntheticMetricsInvariants:
+    """Verifica su dataset demo (sempre disponibile su CI) tutti gli invarianti principali delle metriche."""
+
+    def test_demo_dataset_required_columns_ranges_and_pca_invariants(self) -> None:
+        demo_path = Path("data/demo/master_listone_demo.parquet")
+        assert demo_path.exists()
+        df = pd.read_parquet(demo_path)
+        assert len(df) >= 200
+
+        no_nan_cols = [
+            "MV",
+            "FM",
+            "PV",
+            "hMV",
+            "hFM",
+            "Forma",
+            "Forma_grezza",
+            "Trend",
+            "FIA",
+            "xMV",
+            "xFM",
+            "Under/Over",
+            "xPV",
+            "PCA Classic",
+            "Overall",
+        ]
+        for col in no_nan_cols:
+            assert col in df.columns, f"Colonna mancante: {col}"
+            assert not df[col].isna().any(), f"Trovati NaN in {col}"
+
+        assert (df["Overall"] >= 40.0).all() and (df["Overall"] <= 99.0).all()
+        assert (df["Forma"] >= 0.0).all() and (df["Forma"] <= 100.0).all()
+        assert (df["xPV"] >= 0.0).all() and (df["xPV"] <= 38.0).all()
+
+        # Ordinamento per ruolo e Overall decrescente
+        role_indices = [ROLE_ORDER.index(r) for r in df["R"]]
+        assert role_indices == sorted(role_indices)
+        for role in ROLE_ORDER:
+            role_overall = df[df["R"] == role]["Overall"].to_numpy()
+            assert np.all(role_overall[:-1] >= role_overall[1:])
+            assert (df[df["R"] == role]["PV"].head(5) > 0).all()
+
+        # Coerenza segno Under/Over
+        active = df[df["PV"] > 0]
+        assert np.allclose(active["Under/Over"], active["FM"] - active["xFM"], atol=1e-2)
+        assert (df[df["PV"] == 0]["Under/Over"] == 0.0).all()
+        assert (df[df["PV"] < 3]["Trend"] == 0.0).all()
+
+        # Floor e somma PCA Classic
+        pca_500 = df["PCA Classic"]
+        assert (pca_500[pca_500 > 0] >= 1.0).all()
+        assert pca_500.sum() == pytest.approx(4000.0, rel=0.03)
+        pca_1000 = compute_pca_classic(df, budget_asta=1000, num_squadre=8)
+        assert pca_1000.sum() == pytest.approx(8000.0, rel=0.03)
+        assert pca_1000.max() > pca_500.max() * 1.8
+
+    def test_goalkeeper_xpv_weight_higher_than_outfield_ci(self) -> None:
+        base_rows = [
+            {"R": "P", "PV": 13, "xFM": 5.3, "FM": 5.3, "hFM": 5.3, "xPV": 35.0, "Forma": 60.0, "FIA": 0.0},
+            {"R": "P", "PV": 6, "xFM": 5.3, "FM": 5.3, "hFM": 5.3, "xPV": 15.0, "Forma": 60.0, "FIA": 0.0},
+            {"R": "P", "PV": 10, "xFM": 5.0, "FM": 5.0, "hFM": 5.0, "xPV": 25.0, "Forma": 50.0, "FIA": 0.0},
+            {"R": "P", "PV": 10, "xFM": 4.8, "FM": 4.8, "hFM": 4.8, "xPV": 22.0, "Forma": 45.0, "FIA": 0.0},
+            {"R": "P", "PV": 10, "xFM": 5.6, "FM": 5.6, "hFM": 5.6, "xPV": 28.0, "Forma": 65.0, "FIA": 0.0},
+        ]
+        df_p = pd.DataFrame(base_rows)
+        df_d = df_p.copy()
+        df_d["R"] = "D"
+
+        ov_p = compute_overall(df_p, current_g=13)
+        ov_d = compute_overall(df_d, current_g=13)
+        assert (ov_p.iloc[0] - ov_p.iloc[1]) > (ov_d.iloc[0] - ov_d.iloc[1])
 
 
 class TestUnderstatAndFallbackBranches:
@@ -410,8 +494,42 @@ class TestUnderstatAndFallbackBranches:
     def test_init_coaches_template_no_overwrite(self, tmp_path: Path) -> None:
         from scripts.init_coaches_template import build_coaches_template
 
+        teams_20 = [f"Club_{i:02d}" for i in range(1, 21)]
+        voti_dir = tmp_path / "voti_giornate"
+        voti_dir.mkdir(parents=True, exist_ok=True)
+        wb_v = openpyxl.Workbook()
+        ws_v = wb_v.active
+        ws_v.title = "Fantacalcio"
+        for hdr in ("Voti sintetici", "Riga 2", "Riga 3", None):
+            ws_v.append([hdr])
+        for idx, tm in enumerate(teams_20, start=1):
+            ws_v.append([tm])
+            ws_v.append(["Cod.", "Ruolo", "Nome", "Voto", "Gf", "Gs", "Rp", "Rs", "Rf", "Au", "Amm", "Esp", "Ass"])
+            ws_v.append([idx, "A", f"Player_{idx}", 6.5, 0, 0, 0, 0, 0, 0, 0, 0, 0])
+            ws_v.append([900 + idx, "ALL", f"Coach_{idx}", 6.5, 0, 0, 0, 0, 0, 0, 0, 0, 0])
+        wb_v.save(voti_dir / "g13.xlsx")
+        wb_v.close()
+
+        storico_dir = tmp_path / "storico_serie_a"
+        storico_dir.mkdir(parents=True, exist_ok=True)
+        for season in ("2023_24", "2024_25", "2025_26"):
+            wb_s = openpyxl.Workbook()
+            ws_s = wb_s.active
+            ws_s.title = "Tutti"
+            ws_s.append([f"Statistiche {season}"])
+            ws_s.append(["Id", "R", "Rm", "Nome", "Squadra", "Pv", "Mv", "Fm", "Gf", "Gs", "Rp", "Rc", "R+", "R-", "Ass", "Amm", "Esp", "Au"])
+            for idx, tm in enumerate(teams_20, start=1):
+                ws_s.append([idx, "A", "Pc", f"Hist_{idx}", tm, 20, 6.2, 7.0, 5, 0, 0, 0, 0, 0, 2, 1, 0, 0])
+            wb_s.save(storico_dir / f"{season}.xlsx")
+            wb_s.close()
+
         out_csv = tmp_path / "coaches_map.csv"
-        path1, df1, written1 = build_coaches_template(output_path=out_csv, force=False)
+        path1, df1, written1 = build_coaches_template(
+            output_path=out_csv,
+            voti_dir=voti_dir,
+            storico_dir=storico_dir,
+            force=False,
+        )
         assert written1 is True
         assert path1.exists()
         assert len(df1[df1["Stagione"] == "2026_27"]) == 20
@@ -419,7 +537,12 @@ class TestUnderstatAndFallbackBranches:
 
         # Modifica simulata dall'utente: una seconda chiamata senza force=True non deve sovrascrivere
         out_csv.write_text("Stagione,Squadra,Allenatore\n2026_27,Inter,ModificatoUtente\n", encoding="utf-8")
-        _, df2, written2 = build_coaches_template(output_path=out_csv, force=False)
+        _, df2, written2 = build_coaches_template(
+            output_path=out_csv,
+            voti_dir=voti_dir,
+            storico_dir=storico_dir,
+            force=False,
+        )
         assert written2 is False
         assert df2.loc[0, "Allenatore"] == "ModificatoUtente"
 
