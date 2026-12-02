@@ -1,0 +1,10 @@
+data,giornata,tipo_variazione,Giocatore,Ruolo,Squadra,dettaglio,delta_num
+2026-12-01,13,📈 Cambio Quotazione,Caputo F.,A,Bologna,Qt.A 29 → 31 (PCA 62.3 → 66.8),2.0
+2026-12-01,13,📉 Cambio Quotazione,Keller L.,A,Lazio,Qt.A 33 → 31 (PCA 73.4 → 69.6),-2.0
+2026-12-01,13,📈 Cambio Quotazione,Keller M.,C,Inter,Qt.A 21 → 22,1.0
+2026-11-24,12,🔄 Cambio Squadra,De Vries F.,C,Milan,Trasferito: Udinese → Milan,0.0
+2026-12-01,13,📈 Cambio Quotazione,Galli A.,D,Venezia,Qt.A 18 → 19,1.0
+2026-11-24,12,📉 Cambio Quotazione,Ricci M.,D,Inter,Qt.A 18 → 17,-1.0
+2026-12-01,13,🆕 Nuovo Arrivo,Novak M.,P,Napoli,Nuovo in listone (Qt.A 11 · PCA 18.7),18.7
+2026-11-24,12,🔄 Cambio Squadra,Brambilla L.,P,Lazio,Trasferito: Genoa → Lazio,0.0
+2026-11-24,12,🚪 Uscita / Cessione,Galli P.,A,Monza,"Uscito dal listone (cessione estero, ex PCA 8.5)",-8.5

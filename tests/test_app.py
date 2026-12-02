@@ -131,9 +131,9 @@ class TestStreamlitAppSmoke:
         assert "G = 13" in sidebar_md
         assert "Infermeria Serie A" in sidebar_md
 
-        # Verifica interazione Tab 1 (filtro ruolo + solo svincolati)
+        # Verifica interazione Tab 1 (filtro ruolo + Stato Lega solo svincolati)
         at.selectbox(key="listone_role_filter").select("A")
-        at.checkbox(key="listone_only_free").check()
+        at.selectbox(key="listone_league_status").select("🟢 Solo Svincolati")
         at.run()
         assert not at.exception
 
@@ -163,12 +163,15 @@ class TestStreamlitAppSmoke:
         rig_path = app_main._resolve_rigoristi_path(is_demo)
         assert rig_path.exists() and rig_path.name == "rigoristi_demo.csv"
 
+        cl_path = app_main._resolve_changelog_path(is_demo)
+        assert cl_path.exists() and cl_path.name == "listone_changelog_demo.csv"
+
         demo_df = pd.read_parquet(pq_path)
         demo_rosters = load_roster_file(roster_files[0])
         assert len(demo_df) >= 200
         assert len(demo_rosters["rose"]) == 8
         assert "Alpha FC" in demo_rosters["rose"]
-        for col in ("stato_infermeria", "diffidato", "rigorista_rank", "p_voto_auto", "p_start_auto", "titolarita_tag"):
+        for col in ("stato_infermeria", "diffidato", "rigorista_rank", "p_voto_auto", "p_start_auto", "titolarita_tag", "bug_badge"):
             assert col in demo_df.columns
         assert int((demo_df["stato_infermeria"] != "Disponibile").sum()) >= 8
 
@@ -180,6 +183,15 @@ class TestStreamlitAppSmoke:
         assert not at.exception, f"Eccezione in Demo Mode: {at.exception}"
         assert len(at.tabs) == 7
         assert any("Demo Mode" in info.value for info in at.sidebar.info)
+        assert any("Trend Stagionale Giocatore" in md.value for md in at.markdown)
+        assert any("Storico Variazioni Listone" in exp.label for exp in at.expander)
+
+        # Verifica interazione Tab 1 v3.1 (Stato Lega + Tag Rapidi + Changelog filter in Demo Mode)
+        at.selectbox(key="listone_league_status").select("🟢 Solo Svincolati")
+        at.multiselect(key="listone_quick_tags").select("⚡ Bug di Listone")
+        at.selectbox(key="listone_changelog_type_filter").select("Cambi Quotazione")
+        at.run()
+        assert not at.exception, f"Eccezione nei filtri v3.1 Tab 1 (Demo Mode): {at.exception}"
 
         # Verifica attivazione Capitano/Vice e Switch in Tab 3 (Demo Mode)
         at.checkbox(key="opt_use_captain_Alpha FC").check()

@@ -40,6 +40,7 @@ from engine.lineup_optimizer import (
     list_roster_files,
     load_roster_file,
 )
+from engine.listone_changelog import DEFAULT_CHANGELOG_PATH
 from engine.matchup import DEFAULT_CALENDARIO_PATH, get_calendario_metadata
 from engine.metrics import (
     detect_current_matchday,
@@ -49,6 +50,7 @@ from engine.metrics import (
 from engine.penalties import DEFAULT_RIGORISTI_PATH
 from scripts.generate_demo_data import (
     DEMO_CALENDARIO_PATH,
+    DEMO_CHANGELOG_PATH,
     DEMO_INFORTUNI_PATH,
     DEMO_PARQUET_PATH,
     DEMO_RIGORISTI_PATH,
@@ -72,6 +74,7 @@ def _resolve_runtime_paths() -> tuple[Path, list[Path], Path, bool]:
         or not DEMO_ROSTERS_PATH.exists()
         or not DEMO_INFORTUNI_PATH.exists()
         or not DEMO_RIGORISTI_PATH.exists()
+        or not DEMO_CHANGELOG_PATH.exists()
     ):
         generate_demo_dataset()
     return DEMO_PARQUET_PATH, [DEMO_ROSTERS_PATH], DEMO_CALENDARIO_PATH, True
@@ -83,6 +86,10 @@ def _resolve_infortuni_path(is_demo_mode: bool) -> Path:
 
 def _resolve_rigoristi_path(is_demo_mode: bool) -> Path:
     return DEMO_RIGORISTI_PATH if is_demo_mode else DEFAULT_RIGORISTI_PATH
+
+
+def _resolve_changelog_path(is_demo_mode: bool) -> Path:
+    return DEMO_CHANGELOG_PATH if is_demo_mode else DEFAULT_CHANGELOG_PATH
 
 
 @st.cache_data(show_spinner=False)
@@ -251,6 +258,7 @@ def main() -> None:
     current_g = detect_current_matchday(master_df)
     active_infortuni_path = _resolve_infortuni_path(is_demo_mode)
     active_rigoristi_path = _resolve_rigoristi_path(is_demo_mode)
+    active_changelog_path = _resolve_changelog_path(is_demo_mode)
 
     demo_inj_override = st.session_state.get("demo_injuries_df") if is_demo_mode else None
     demo_rig_override = st.session_state.get("demo_rigoristi_df") if is_demo_mode else None
@@ -419,6 +427,8 @@ def main() -> None:
             master_df=master_df,
             all_rostered_names=league_summary["all_rostered_names"],
             default_budget=int(roster_data.get("budget_asta", 500)),
+            changelog_path=active_changelog_path,
+            is_demo_mode=is_demo_mode,
         )
 
     with tab2:

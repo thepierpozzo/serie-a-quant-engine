@@ -27,6 +27,11 @@ from engine.injuries import (
     load_injuries,
     merge_injuries_with_manual,
 )
+from engine.listone_changelog import (
+    DEFAULT_CHANGELOG_PATH,
+    append_listone_changelog,
+    compute_listone_changelog,
+)
 from engine.matchup import get_calendario_metadata, load_calendario_quote
 from engine.metrics import N_TOT, ROLE_ORDER, compute_all_metrics, detect_current_matchday
 from engine.penalties import DEFAULT_RIGORISTI_PATH
@@ -275,6 +280,23 @@ def main(argv: list[str] | None = None) -> int:
 
     output_path: Path = args.output
     output_path.parent.mkdir(parents=True, exist_ok=True)
+    old_master_df: pd.DataFrame | None = None
+    if output_path.exists():
+        try:
+            old_master_df = pd.read_parquet(output_path)
+        except Exception:
+            old_master_df = None
+
+    changelog_entries = compute_listone_changelog(
+        old_df=old_master_df,
+        new_df=master_df,
+        giornata=int(metadata["G"]),
+    )
+    if not changelog_entries.empty:
+        changelog_target = output_path.parent / DEFAULT_CHANGELOG_PATH.name
+        append_listone_changelog(changelog_entries, path=changelog_target)
+    metadata["changelog_new_entries"] = int(len(changelog_entries))
+
     master_df.to_parquet(output_path, index=False)
 
     # Aggiorna calendario/matchup per G+1 (attivo di default se manca o giornata < G+1)

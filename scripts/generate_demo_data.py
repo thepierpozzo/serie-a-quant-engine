@@ -16,6 +16,14 @@ import pandas as pd
 
 from engine.ingestion import CALENDARIO_QUOTE_COLS
 from engine.injuries import INFORTUNI_COLS
+from engine.listone_changelog import (
+    CHANGELOG_COLS,
+    CHANGE_EXIT,
+    CHANGE_NEW,
+    CHANGE_PRICE_DOWN,
+    CHANGE_PRICE_UP,
+    CHANGE_TEAM,
+)
 from engine.metrics import (
     PRIOR_SIGMA_FM,
     PRIOR_SIGMA_MV,
@@ -30,6 +38,7 @@ DEMO_ROSTERS_PATH: Path = DEMO_DIR / "rosters_demo.json"
 DEMO_CALENDARIO_PATH: Path = DEMO_DIR / "calendario_demo.csv"
 DEMO_INFORTUNI_PATH: Path = DEMO_DIR / "infortuni_demo.csv"
 DEMO_RIGORISTI_PATH: Path = DEMO_DIR / "rigoristi_demo.csv"
+DEMO_CHANGELOG_PATH: Path = DEMO_DIR / "listone_changelog_demo.csv"
 
 DEMO_SEED: int = 42
 DEMO_CURRENT_G: int = 13
@@ -475,12 +484,141 @@ def generate_demo_dataset(
     parquet_path = out_dir / "master_listone_demo.parquet"
     master_df.to_parquet(parquet_path, index=False)
 
+    # 6. Genera listone_changelog_demo.csv (9 righe realistiche su tutti i 4 tipi di variazione)
+    top_d = master_df[master_df["R"] == "D"].head(3).reset_index(drop=True)
+    top_c = master_df[master_df["R"] == "C"].head(3).reset_index(drop=True)
+    top_a = master_df[master_df["R"] == "A"].head(3).reset_index(drop=True)
+    fa_sample = fa_df.head(2).reset_index(drop=True)
+
+    demo_changelog_rows: list[dict[str, Any]] = []
+    if len(top_a) >= 2:
+        p0, p1 = top_a.iloc[0], top_a.iloc[1]
+        demo_changelog_rows.append(
+            {
+                "data": "2026-12-01",
+                "giornata": DEMO_CURRENT_G,
+                "tipo_variazione": CHANGE_PRICE_UP,
+                "Giocatore": str(p0["Nome"]),
+                "Ruolo": "A",
+                "Squadra": str(p0["Squadra"]),
+                "dettaglio": f"Qt.A {max(1, int(p0['Qt.A']) - 2)} → {int(p0['Qt.A'])} (PCA {max(1.0, float(p0['PCA Classic']) - 4.5):.1f} → {float(p0['PCA Classic']):.1f})",
+                "delta_num": 2.0,
+            }
+        )
+        demo_changelog_rows.append(
+            {
+                "data": "2026-12-01",
+                "giornata": DEMO_CURRENT_G,
+                "tipo_variazione": CHANGE_PRICE_DOWN,
+                "Giocatore": str(p1["Nome"]),
+                "Ruolo": "A",
+                "Squadra": str(p1["Squadra"]),
+                "dettaglio": f"Qt.A {int(p1['Qt.A']) + 2} → {int(p1['Qt.A'])} (PCA {float(p1['PCA Classic']) + 3.8:.1f} → {float(p1['PCA Classic']):.1f})",
+                "delta_num": -2.0,
+            }
+        )
+    if len(top_c) >= 2:
+        c0, c1 = top_c.iloc[0], top_c.iloc[1]
+        demo_changelog_rows.append(
+            {
+                "data": "2026-12-01",
+                "giornata": DEMO_CURRENT_G,
+                "tipo_variazione": CHANGE_PRICE_UP,
+                "Giocatore": str(c0["Nome"]),
+                "Ruolo": "C",
+                "Squadra": str(c0["Squadra"]),
+                "dettaglio": f"Qt.A {max(1, int(c0['Qt.A']) - 1)} → {int(c0['Qt.A'])}",
+                "delta_num": 1.0,
+            }
+        )
+        demo_changelog_rows.append(
+            {
+                "data": "2026-11-24",
+                "giornata": DEMO_CURRENT_G - 1,
+                "tipo_variazione": CHANGE_TEAM,
+                "Giocatore": str(c1["Nome"]),
+                "Ruolo": "C",
+                "Squadra": str(c1["Squadra"]),
+                "dettaglio": f"Trasferito: Udinese → {c1['Squadra']}",
+                "delta_num": 0.0,
+            }
+        )
+    if len(top_d) >= 2:
+        d0, d1 = top_d.iloc[0], top_d.iloc[1]
+        demo_changelog_rows.append(
+            {
+                "data": "2026-12-01",
+                "giornata": DEMO_CURRENT_G,
+                "tipo_variazione": CHANGE_PRICE_UP,
+                "Giocatore": str(d0["Nome"]),
+                "Ruolo": "D",
+                "Squadra": str(d0["Squadra"]),
+                "dettaglio": f"Qt.A {max(1, int(d0['Qt.A']) - 1)} → {int(d0['Qt.A'])}",
+                "delta_num": 1.0,
+            }
+        )
+        demo_changelog_rows.append(
+            {
+                "data": "2026-11-24",
+                "giornata": DEMO_CURRENT_G - 1,
+                "tipo_variazione": CHANGE_PRICE_DOWN,
+                "Giocatore": str(d1["Nome"]),
+                "Ruolo": "D",
+                "Squadra": str(d1["Squadra"]),
+                "dettaglio": f"Qt.A {int(d1['Qt.A']) + 1} → {int(d1['Qt.A'])}",
+                "delta_num": -1.0,
+            }
+        )
+    if len(fa_sample) >= 2:
+        f0, f1 = fa_sample.iloc[0], fa_sample.iloc[1]
+        demo_changelog_rows.append(
+            {
+                "data": "2026-12-01",
+                "giornata": DEMO_CURRENT_G,
+                "tipo_variazione": CHANGE_NEW,
+                "Giocatore": str(f0["Nome"]),
+                "Ruolo": str(f0["R"]),
+                "Squadra": str(f0["Squadra"]),
+                "dettaglio": f"Nuovo in listone (Qt.A {int(f0['Qt.A'])} · PCA {float(f0['PCA Classic']):.1f})",
+                "delta_num": round(float(f0["PCA Classic"]), 2),
+            }
+        )
+        demo_changelog_rows.append(
+            {
+                "data": "2026-11-24",
+                "giornata": DEMO_CURRENT_G - 1,
+                "tipo_variazione": CHANGE_TEAM,
+                "Giocatore": str(f1["Nome"]),
+                "Ruolo": str(f1["R"]),
+                "Squadra": str(f1["Squadra"]),
+                "dettaglio": f"Trasferito: Genoa → {f1['Squadra']}",
+                "delta_num": 0.0,
+            }
+        )
+    demo_changelog_rows.append(
+        {
+            "data": "2026-11-24",
+            "giornata": DEMO_CURRENT_G - 1,
+            "tipo_variazione": CHANGE_EXIT,
+            "Giocatore": "Galli P.",
+            "Ruolo": "A",
+            "Squadra": "Monza",
+            "dettaglio": "Uscito dal listone (cessione estero, ex PCA 8.5)",
+            "delta_num": -8.5,
+        }
+    )
+
+    changelog_df = pd.DataFrame(demo_changelog_rows, columns=list(CHANGELOG_COLS))
+    changelog_path = out_dir / "listone_changelog_demo.csv"
+    changelog_df.to_csv(changelog_path, index=False)
+
     return {
         "parquet": parquet_path,
         "rosters": rosters_path,
         "calendario": cal_path,
         "infortuni": infortuni_path,
         "rigoristi": rigoristi_path,
+        "changelog": changelog_path,
     }
 
 

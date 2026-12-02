@@ -1383,6 +1383,105 @@ def apply_penalty_takers_adjustment(
     return out
 
 
+def compute_listone_bugs(
+    df: pd.DataFrame,
+    min_pv: int = 4,
+    min_p_voto: float = 0.55,
+) -> pd.Series:
+    """Rileva profili 'Bug di Listone' (Out-of-Position) e sottovalutati (`💎 Valore`).
+
+    Regole (richiedono almeno `PV >= 4` e `p_voto_auto >= 0.55` per i Bug di Listone):
+      - Difensori (`D`) con `(xG + xA) / PV >= 0.22` -> `"⚡ Bug"`
+      - Centrocampisti (`C`) con `xG / PV >= 0.28` oppure `(xG + xA) / PV >= 0.45` -> `"⚡ Bug"`
+      - Giocatori sani (`stato_infermeria == Disponibile` / `giornate_stop == 0`) con
+        `Under/Over <= -0.45`, `Overall >= 70.0` e `PCA Classic` sopra la mediana attiva di ruolo -> `"💎 Valore"`
+      - Se presenti entrambi -> `"⚡ Bug · 💎 Valore"`, altrimenti `""`.
+    """
+    if df.empty:
+        return pd.Series(dtype=str, name="bug_badge")
+
+    n = len(df)
+    roles = df["R"].astype(str).str.strip().str.upper().to_numpy()
+    pv_col = "PV" if "PV" in df.columns else "Pv"
+    pv = pd.to_numeric(df[pv_col], errors="coerce").fillna(0.0).to_numpy(dtype=float)
+
+    if "p_voto_auto" in df.columns:
+        p_voto = pd.to_numeric(df["p_voto_auto"], errors="coerce").fillna(0.0).to_numpy(dtype=float)
+    else:
+        g_est = max(int(np.nanmax(pv)) if n > 0 else 1, 1)
+        p_voto = np.where(pv > 0.0, np.minimum(0.95, pv / float(g_est)), 0.0)
+
+    xg = (
+        pd.to_numeric(df["xG"], errors="coerce").to_numpy(dtype=float)
+        if "xG" in df.columns
+        else np.full(n, np.nan)
+    )
+    xa = (
+        pd.to_numeric(df["xA"], errors="coerce").to_numpy(dtype=float)
+        if "xA" in df.columns
+        else np.full(n, np.nan)
+    )
+    uo = (
+        pd.to_numeric(df["Under/Over"], errors="coerce").fillna(0.0).to_numpy(dtype=float)
+        if "Under/Over" in df.columns
+        else np.zeros(n, dtype=float)
+    )
+    overall = (
+        pd.to_numeric(df["Overall"], errors="coerce").fillna(0.0).to_numpy(dtype=float)
+        if "Overall" in df.columns
+        else np.zeros(n, dtype=float)
+    )
+    pca = (
+        pd.to_numeric(df["PCA Classic"], errors="coerce").fillna(0.0).to_numpy(dtype=float)
+        if "PCA Classic" in df.columns
+        else np.zeros(n, dtype=float)
+    )
+    if "stato_infermeria" in df.columns:
+        healthy = df["stato_infermeria"].astype(str).str.strip().to_numpy() == STATO_DISPONIBILE
+    else:
+        healthy = np.ones(n, dtype=bool)
+    if "giornate_stop" in df.columns:
+        stops = pd.to_numeric(df["giornate_stop"], errors="coerce").fillna(0).to_numpy(dtype=float)
+        healthy = healthy & (stops <= 0.0)
+
+    # Soglia mediana PCA attiva per ruolo (usata per validare i profili 💎 Valore)
+    role_pca_floor: dict[str, float] = {}
+    for r in ROLE_ORDER:
+        r_mask = (roles == r) & (pv >= float(min_pv)) & (pca > 0.0)
+        role_pca_floor[r] = float(np.median(pca[r_mask])) if np.any(r_mask) else 0.0
+
+    badges: list[str] = []
+    for i in range(n):
+        tags: list[str] = []
+        pv_i = pv[i]
+        r_i = roles[i]
+        if pv_i >= float(min_pv) and p_voto[i] >= float(min_p_voto):
+            xg_i = xg[i]
+            xa_i = xa[i]
+            if np.isfinite(xg_i) or np.isfinite(xa_i):
+                xg_v = xg_i if np.isfinite(xg_i) else 0.0
+                xa_v = xa_i if np.isfinite(xa_i) else 0.0
+                xg_xa_per_pv = (xg_v + xa_v) / pv_i
+                xg_per_pv = xg_v / pv_i
+                if r_i == "D" and xg_xa_per_pv >= 0.22:
+                    tags.append("⚡ Bug")
+                elif r_i == "C" and (xg_per_pv >= 0.28 or xg_xa_per_pv >= 0.45):
+                    tags.append("⚡ Bug")
+
+        if (
+            healthy[i]
+            and pv_i >= float(min_pv)
+            and uo[i] <= -0.45
+            and overall[i] >= 70.0
+            and pca[i] >= role_pca_floor.get(r_i, 0.0)
+        ):
+            tags.append("💎 Valore")
+
+        badges.append(" · ".join(tags))
+
+    return pd.Series(badges, index=df.index, name="bug_badge", dtype=str)
+
+
 def recompute_metrics_after_injury_update(
     master_df: pd.DataFrame,
     injuries_df: pd.DataFrame | None,
@@ -1399,6 +1498,7 @@ def recompute_metrics_after_injury_update(
     updated["PCA Classic"] = compute_pca_classic(
         updated, budget_asta=budget_asta, num_squadre=num_squadre
     )
+    updated["bug_badge"] = compute_listone_bugs(updated)
     role_rank = {r: idx for idx, r in enumerate(ROLE_ORDER)}
     updated["_role_rank"] = updated["R"].map(role_rank)
     updated = (
@@ -1428,6 +1528,7 @@ def recompute_metrics_after_penalty_update(
     updated["PCA Classic"] = compute_pca_classic(
         updated, budget_asta=budget_asta, num_squadre=num_squadre
     )
+    updated["bug_badge"] = compute_listone_bugs(updated)
     role_rank = {r: idx for idx, r in enumerate(ROLE_ORDER)}
     updated["_role_rank"] = updated["R"].map(role_rank)
     updated = (
@@ -1553,6 +1654,7 @@ def compute_all_metrics(
     df["PCA Classic"] = compute_pca_classic(
         df, budget_asta=budget_asta, num_squadre=num_squadre
     )
+    df["bug_badge"] = compute_listone_bugs(df)
 
     # Determina sorgente avanzata effettiva (understat / fbref / fallback)
     if "advanced_source" in df.columns and df["advanced_source"].notna().any():
