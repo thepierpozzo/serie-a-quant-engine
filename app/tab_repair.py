@@ -90,6 +90,7 @@ def render_tab_repair(
             "Ruolo": cuts_df["R"].astype(str).values,
             "Nome": cuts_df["Nome"].astype(str).values,
             "Squadra": cuts_df["Squadra"].astype(str).values,
+            "Infermeria": cuts_df["infermeria_badge"].astype(str).values,
             "PV": cuts_df["PV"].astype(int).values,
             "Overall": cuts_df["Overall"].round(1).values,
             "xFM": cuts_df["xFM"].round(2).values,
@@ -109,6 +110,7 @@ def render_tab_repair(
             "Ruolo",
             "Nome",
             "Squadra",
+            "Infermeria",
             "PV",
             "Overall",
             "xFM",
@@ -154,16 +156,7 @@ def render_tab_repair(
     # Sezione B — Target Svincolati & Prezzi Asta di Riparazione
     st.markdown("### Sezione B — Target Svincolati & A quanti crediti comprarli")
 
-    free_agents = get_free_agents(master_df, rosters_dict=roster_data)
-    repair_prices_df = compute_repair_prices(
-        free_agents_df=free_agents,
-        my_budget_totale=float(budget_totale),
-        avg_league_budget=float(avg_league_budget),
-        n_teams=n_teams,
-        slots_per_team_avg=max(2.0, float(n_cuts_total) if n_cuts_total > 0 else 3.0),
-    )
-
-    f1, f2, f3 = st.columns([1.0, 1.5, 1.5])
+    f1, f2, f3, f4 = st.columns([1.0, 1.3, 1.3, 1.4])
     with f1:
         fa_role_filter = st.selectbox(
             "Filtra ruolo svincolati",
@@ -174,17 +167,34 @@ def render_tab_repair(
     with f2:
         st.write("")
         only_cut_roles = st.checkbox(
-            "Mostra solo ruoli in cui sto svincolando",
+            "Solo ruoli in cui svincolo",
             value=False,
             disabled=(n_cuts_total == 0),
             key="repair_only_cut_roles",
         )
     with f3:
+        st.write("")
+        exclude_injured_targets = st.checkbox(
+            "Escludi lungodegenti (≥4g)",
+            value=True,
+            key="repair_exclude_injured_targets",
+        )
+    with f4:
         fa_search = st.text_input(
             "Cerca svincolato",
             placeholder="Nome o squadra...",
             key="repair_fa_search",
         )
+
+    free_agents = get_free_agents(master_df, rosters_dict=roster_data)
+    repair_prices_df = compute_repair_prices(
+        free_agents_df=free_agents,
+        my_budget_totale=float(budget_totale),
+        avg_league_budget=float(avg_league_budget),
+        n_teams=n_teams,
+        slots_per_team_avg=max(2.0, float(n_cuts_total) if n_cuts_total > 0 else 3.0),
+        exclude_injured_targets=exclude_injured_targets,
+    )
 
     fa_view = repair_prices_df.copy()
     if fa_role_filter != "Tutti":
@@ -214,6 +224,7 @@ def render_tab_repair(
             "Ruolo": fa_view["R"].astype(str),
             "Nome": fa_view["Nome"].astype(str),
             "Squadra": fa_view["Squadra"].astype(str),
+            "Infermeria": fa_view["infermeria_badge"].astype(str),
             "PV": fa_view["PV"].astype(int),
             "Overall": fa_view["Overall"].round(1),
             "xFM": fa_view["xFM"].round(2),

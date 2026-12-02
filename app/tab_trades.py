@@ -7,8 +7,18 @@ from typing import Any, Literal
 import pandas as pd
 import streamlit as st
 
+from engine.injuries import STATO_DISPONIBILE, format_injury_badge
 from engine.lineup_optimizer import extract_team_player_names
 from engine.trade_engine import find_acceptable_trades, simulate_manual_trade
+
+
+def _player_label_with_badge(player: dict[str, Any]) -> str:
+    base = f"{player['nome']} ({player['ruolo']})"
+    stato = str(player.get("stato_infermeria", STATO_DISPONIBILE))
+    if stato != STATO_DISPONIBILE:
+        badge = str(player.get("infermeria_badge") or format_injury_badge(stato, player.get("giornate_stop", 0)))
+        return f"{base} {badge}"
+    return base
 
 
 def _format_trade_lineup_compare(
@@ -66,7 +76,7 @@ def render_tab_trades(
             key="trade_min_delta_user",
         )
 
-    c4, c5, c6 = st.columns([1.2, 1.5, 1.0])
+    c4, c5, c6, c7 = st.columns([1.1, 1.4, 1.1, 0.9])
     with c4:
         min_delta_opp = st.slider(
             "ΔV_reale Avversario minimo",
@@ -86,6 +96,13 @@ def render_tab_trades(
             key="trade_equity_range",
         )
     with c6:
+        st.write("")
+        exclude_long_term = st.checkbox(
+            "Escludi lungodegenti (≥4g)",
+            value=True,
+            key="trade_exclude_long_term",
+        )
+    with c7:
         st.write("")
         run_clicked = st.button("Analizza Scambi", type="primary", key="run_trades_btn")
 
@@ -110,6 +127,7 @@ def render_tab_trades(
                 min_perceived_equity=float(eq_range[0]) / 100.0,
                 max_perceived_equity=float(eq_range[1]) / 100.0,
                 top_n=15,
+                exclude_long_term_injured=exclude_long_term,
             )
         st.session_state[state_key] = results
 
@@ -124,8 +142,8 @@ def render_tab_trades(
     else:
         st.success(f"Trovate **{len(trades)}** proposte accettabili (ordinate per guadagno reale e accettabilità).")
         for idx, tr in enumerate(trades, 1):
-            ced_str = " + ".join(f"{p['nome']} ({p['ruolo']})" for p in tr["ceduti"])
-            ric_str = " + ".join(f"{p['nome']} ({p['ruolo']})" for p in tr["ricevuti"])
+            ced_str = " + ".join(_player_label_with_badge(p) for p in tr["ceduti"])
+            ric_str = " + ".join(_player_label_with_badge(p) for p in tr["ricevuti"])
             header = (
                 f"#{idx} [{tr['tipo']}] vs {tr['avversario']} | "
                 f"Cedi: {ced_str} → Ricevi: {ric_str} | "
@@ -165,9 +183,17 @@ def render_tab_trades(
     opp_players = extract_team_player_names(roster_data, manual_opp)
 
     role_lookup = dict(zip(master_df["Nome"].astype(str), master_df["R"].astype(str)))
+    badge_lookup: dict[str, str] = {}
+    if "stato_infermeria" in master_df.columns:
+        stops_s = master_df["giornate_stop"] if "giornate_stop" in master_df.columns else [0] * len(master_df)
+        for nm_k, st_k, sp_k in zip(master_df["Nome"].astype(str), master_df["stato_infermeria"], stops_s):
+            if str(st_k) != STATO_DISPONIBILE:
+                badge_lookup[nm_k] = format_injury_badge(st_k, sp_k)
 
     def _fmt_player(nm: str) -> str:
-        return f"[{role_lookup.get(nm, '?')}] {nm}"
+        badge = badge_lookup.get(nm, "")
+        suffix = f" {badge}" if badge else ""
+        return f"[{role_lookup.get(nm, '?')}] {nm}{suffix}"
 
     m1, m2 = st.columns(2)
     with m1:

@@ -20,8 +20,9 @@ from engine.ingestion import (
     fetch_fotmob_fixtures_and_table,
     run_ingestion,
 )
+from engine.injuries import DEFAULT_INFORTUNI_PATH, fetch_fotmob_injuries
 from engine.matchup import get_calendario_metadata, load_calendario_quote
-from engine.metrics import N_TOT, ROLE_ORDER, compute_all_metrics
+from engine.metrics import N_TOT, ROLE_ORDER, compute_all_metrics, detect_current_matchday
 
 DEFAULT_OUTPUT_PARQUET = DATA_PROCESSED_DIR / "master_listone.parquet"
 ROLE_LABELS: dict[str, str] = {
@@ -95,6 +96,15 @@ def print_summary(master_df: pd.DataFrame, metadata: dict[str, object], output_p
             f"| {matched_total}/{len(master_df)} totali"
         )
     print(f"  FIA Allenatori / PMA Aste  : FIA {fia_label} | PMA {pma_count}/{len(master_df)}")
+    inj_unav = int(metadata.get("injuries_unavailable", 0) or 0)
+    inj_doubt = int(metadata.get("injuries_doubtful", 0) or 0)
+    inj_susp = int(metadata.get("injuries_suspended", 0) or 0)
+    inj_long = int(metadata.get("injuries_long_term", 0) or 0)
+    inj_man = int(metadata.get("injuries_manual", 0) or 0)
+    print(
+        f"  Infermeria / Squalificati  : {inj_unav} indisponibili "
+        f"({inj_susp} squal., {inj_long} lungodegenti >=4g) | {inj_doubt} in dubbio | {inj_man} manuali"
+    )
     cal_meta = metadata.get("calendario_meta")
     if isinstance(cal_meta, dict) and cal_meta.get("disponibile"):
         g_cal = cal_meta.get("giornata")
@@ -153,6 +163,16 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Sovrascrive anche eventuali quote manuali già presenti in calendario_quote.csv.",
     )
     parser.add_argument(
+        "--refresh-injuries",
+        action="store_true",
+        help="Forza l'aggiornamento live degli infortunati/squalificati da FotMob (preservando gli override manuali).",
+    )
+    parser.add_argument(
+        "--skip-injuries",
+        action="store_true",
+        help="Salta il download live infermeria da FotMob e usa il file locale data/raw/infortuni.csv.",
+    )
+    parser.add_argument(
         "--budget",
         type=int,
         default=500,
@@ -182,12 +202,22 @@ def main(argv: list[str] | None = None) -> int:
         force_refresh_fotmob=args.refresh_fotmob,
         verbose=False,
     )
+
+    current_g_est = detect_current_matchday(ingested["listone"], ingested["voti_giornate"])
+    if not args.skip_injuries:
+        fetch_fotmob_injuries(
+            master_df=ingested["listone"],
+            current_round=current_g_est,
+            output_path=DEFAULT_INFORTUNI_PATH,
+        )
+
     master_df, metadata = compute_all_metrics(
         listone_df=ingested["listone"],
         storico_df=ingested["storico"],
         voti_giornate_df=ingested["voti_giornate"],
         budget_asta=args.budget,
         num_squadre=args.num_squadre,
+        infortuni_path=DEFAULT_INFORTUNI_PATH,
     )
 
     output_path: Path = args.output

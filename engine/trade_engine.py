@@ -12,6 +12,11 @@ import numpy as np
 import pandas as pd
 
 from engine.ingestion import DEFAULT_ROSTER_JSON_PATH
+from engine.injuries import (
+    LONG_TERM_STOP_THRESHOLD,
+    format_injury_badge,
+    normalize_injury_status,
+)
 from engine.lineup_optimizer import (
     evaluate_roster_strength_fast,
     extract_team_player_names,
@@ -151,6 +156,14 @@ def _build_player_index(listone_df: pd.DataFrame) -> tuple[
         fm = float(row.get(fm_col, 0.0))
         v_perc = float(row["V_percepito"])
 
+        stato_i = normalize_injury_status(row.get("stato_infermeria"))
+        raw_stop = row.get("giornate_stop", 0)
+        stop_i = (
+            max(0, int(round(float(raw_stop))))
+            if raw_stop is not None and pd.notna(raw_stop)
+            else 0
+        )
+
         player_meta.append(
             {
                 "idx": idx,
@@ -162,6 +175,9 @@ def _build_player_index(listone_df: pd.DataFrame) -> tuple[
                 "xMV": round(xmv, 3),
                 "xPV": round(xpv, 1),
                 "V_percepito": round(v_perc, 2),
+                "stato_infermeria": stato_i,
+                "giornate_stop": stop_i,
+                "infermeria_badge": format_injury_badge(stato_i, stop_i),
             }
         )
         fast_tuples.append((r_idx, rel, xfm, xmv, v_perc))
@@ -271,6 +287,7 @@ def find_acceptable_trades(
     max_perceived_equity: float = DEFAULT_MAX_PERCEIVED_EQUITY,
     top_n: int = 15,
     deduplicate_filler_2x2: bool = True,
+    exclude_long_term_injured: bool = True,
 ) -> list[dict[str, Any]]:
     """Trova gli scambi `1x1` e `2x2` accettabili a impatto marginale per `squadra_utente`.
 
@@ -359,6 +376,8 @@ def find_acceptable_trades(
         if "1x1" in trade_types:
             opp_by_role: dict[int, list[int]] = {r: [] for r in range(4)}
             for oid in opp_ids:
+                if exclude_long_term_injured and player_meta[oid]["giornate_stop"] >= LONG_TERM_STOP_THRESHOLD:
+                    continue
                 r_idx = fast_tuples[oid][0]
                 if 0 <= r_idx <= 3:
                     opp_by_role[r_idx].append(oid)
@@ -418,8 +437,13 @@ def find_acceptable_trades(
 
         # --- SCAMBI 2x2 (stesso multiset di ruoli) con pre-filtro bisect su equità percepita ---
         if "2x2" in trade_types:
+            opp_eligible_2x2 = (
+                [oid for oid in opp_ids if player_meta[oid]["giornate_stop"] < LONG_TERM_STOP_THRESHOLD]
+                if exclude_long_term_injured
+                else opp_ids
+            )
             opp_pairs_by_sig: dict[tuple[int, int], list[tuple[float, int, int]]] = {}
-            for o1, o2 in itertools.combinations(opp_ids, 2):
+            for o1, o2 in itertools.combinations(opp_eligible_2x2, 2):
                 r1, r2 = fast_tuples[o1][0], fast_tuples[o2][0]
                 if r1 < 0 or r2 < 0:
                     continue

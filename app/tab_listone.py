@@ -8,6 +8,7 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
+from engine.injuries import format_injury_badge
 from engine.metrics import ROLE_ORDER
 from engine.repair_auction import get_free_agents, scale_auction_prices
 
@@ -15,6 +16,7 @@ LISTONE_DISPLAY_COLS: list[str] = [
     "R",
     "Nome",
     "Squadra",
+    "Infermeria",
     "Overall",
     "Prezzo Asta (cr)",
     "Max Bid (+15%)",
@@ -154,6 +156,14 @@ def render_tab_listone(
         filtered = filtered[filtered["PV"] >= min_pv]
 
     filtered = scale_auction_prices(filtered, budget_asta=int(budget_asta), base_budget=500)
+    if "stato_infermeria" in filtered.columns:
+        stops_s = filtered["giornate_stop"] if "giornate_stop" in filtered.columns else [0] * len(filtered)
+        filtered["Infermeria"] = [
+            format_injury_badge(st_i, sp_i)
+            for st_i, sp_i in zip(filtered["stato_infermeria"], stops_s)
+        ]
+    else:
+        filtered["Infermeria"] = "✅"
     filtered = filtered.sort_values(by=["Overall", "xFM"], ascending=[False, False]).reset_index(drop=True)
 
     st.caption(

@@ -101,15 +101,15 @@ class TestEngineUIHelpers:
 
 
 class TestStreamlitAppSmoke:
-    def test_app_loads_all_four_tabs_without_exceptions(self) -> None:
+    def test_app_loads_all_six_tabs_without_exceptions(self) -> None:
         app_path = Path(__file__).resolve().parent.parent / "app" / "main.py"
         assert app_path.exists()
 
-        at = AppTest.from_file(app_path, default_timeout=20)
+        at = AppTest.from_file(app_path, default_timeout=25)
         at.run()
 
         assert not at.exception, f"Eccezione durante il caricamento di app/main.py: {at.exception}"
-        assert len(at.tabs) == 5
+        assert len(at.tabs) == 6
 
         tab_labels = [t.label for t in at.tabs]
         assert any("Listone" in lbl for lbl in tab_labels)
@@ -117,11 +117,12 @@ class TestStreamlitAppSmoke:
         assert any("Formazione" in lbl for lbl in tab_labels)
         assert any("Scambi" in lbl for lbl in tab_labels)
         assert any("Riparazione" in lbl for lbl in tab_labels)
+        assert any("Infermeria" in lbl for lbl in tab_labels)
 
         # Verifica stato sidebar
         sidebar_md = "\n".join(m.value for m in at.sidebar.markdown)
         assert "G = 13" in sidebar_md
-        assert "606" in sidebar_md
+        assert "Infermeria Serie A" in sidebar_md
 
         # Verifica interazione Tab 1 (filtro ruolo + solo svincolati)
         at.selectbox(key="listone_role_filter").select("A")
@@ -135,7 +136,7 @@ class TestStreamlitAppSmoke:
         assert not at.exception
         assert len(at.expander) >= 2  # expander rosa manuale + almeno una proposta di scambio
 
-    def test_demo_mode_fallback_when_local_data_missing(
+    def test_demo_mode_full_app_and_fallback(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         import app.main as app_main
@@ -149,8 +150,22 @@ class TestStreamlitAppSmoke:
         assert len(roster_files) == 1 and roster_files[0].name == "rosters_demo.json"
         assert cal_path.exists() and cal_path.name == "calendario_demo.csv"
 
+        inj_path = app_main._resolve_infortuni_path(is_demo)
+        assert inj_path.exists() and inj_path.name == "infortuni_demo.csv"
+
         demo_df = pd.read_parquet(pq_path)
         demo_rosters = load_roster_file(roster_files[0])
         assert len(demo_df) >= 200
         assert len(demo_rosters["rose"]) == 8
         assert "Alpha FC" in demo_rosters["rose"]
+        assert "stato_infermeria" in demo_df.columns
+        assert int((demo_df["stato_infermeria"] != "Disponibile").sum()) >= 8
+
+        # Verifica rendering end-to-end dell'app in Demo Mode su tutte le 6 tab
+        monkeypatch.setenv("QUANT_DEMO_MODE", "1")
+        app_path = Path(__file__).resolve().parent.parent / "app" / "main.py"
+        at = AppTest.from_file(app_path, default_timeout=25)
+        at.run()
+        assert not at.exception, f"Eccezione in Demo Mode: {at.exception}"
+        assert len(at.tabs) == 6
+        assert any("Demo Mode" in info.value for info in at.sidebar.info)

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import datetime as dt
 import io
+import os
 import re
 import sys
 from pathlib import Path
@@ -18,6 +19,7 @@ import openpyxl
 import pandas as pd
 import streamlit as st
 
+from app.tab_injuries import render_tab_injuries
 from app.tab_lineup import render_tab_lineup
 from app.tab_listone import render_tab_listone
 from app.tab_repair import render_tab_repair
@@ -29,15 +31,18 @@ from engine.ingestion import (
     DEFAULT_LISTONE_PATH,
     DEFAULT_VOTI_DIR,
 )
+from engine.injuries import DEFAULT_INFORTUNI_PATH, STATO_DISPONIBILE
 from engine.lineup_optimizer import (
     compute_league_department_summary,
+    extract_team_player_names,
     list_roster_files,
     load_roster_file,
 )
 from engine.matchup import DEFAULT_CALENDARIO_PATH, get_calendario_metadata
-from engine.metrics import detect_current_matchday
+from engine.metrics import detect_current_matchday, recompute_metrics_after_injury_update
 from scripts.generate_demo_data import (
     DEMO_CALENDARIO_PATH,
+    DEMO_INFORTUNI_PATH,
     DEMO_PARQUET_PATH,
     DEMO_ROSTERS_PATH,
     generate_demo_dataset,
@@ -49,13 +54,18 @@ MASTER_PARQUET_PATH: Path = DATA_PROCESSED_DIR / "master_listone.parquet"
 
 def _resolve_runtime_paths() -> tuple[Path, list[Path], Path, bool]:
     """Risolve i percorsi dati: locali se presenti, altrimenti fallback automatico in Demo Mode."""
+    force_demo = os.environ.get("QUANT_DEMO_MODE", "").strip().lower() in ("1", "true", "yes")
     local_rosters = list_roster_files(DATA_ROSTERS_DIR)
-    if MASTER_PARQUET_PATH.exists() and local_rosters:
+    if not force_demo and MASTER_PARQUET_PATH.exists() and local_rosters:
         return MASTER_PARQUET_PATH, local_rosters, DEFAULT_CALENDARIO_PATH, False
 
-    if not DEMO_PARQUET_PATH.exists() or not DEMO_ROSTERS_PATH.exists():
+    if not DEMO_PARQUET_PATH.exists() or not DEMO_ROSTERS_PATH.exists() or not DEMO_INFORTUNI_PATH.exists():
         generate_demo_dataset()
     return DEMO_PARQUET_PATH, [DEMO_ROSTERS_PATH], DEMO_CALENDARIO_PATH, True
+
+
+def _resolve_infortuni_path(is_demo_mode: bool) -> Path:
+    return DEMO_INFORTUNI_PATH if is_demo_mode else DEFAULT_INFORTUNI_PATH
 
 
 @st.cache_data(show_spinner=False)
@@ -221,6 +231,16 @@ def main() -> None:
     parquet_mtime = active_parquet_path.stat().st_mtime
     master_df = _load_master_listone(str(active_parquet_path), parquet_mtime)
     current_g = detect_current_matchday(master_df)
+    active_infortuni_path = _resolve_infortuni_path(is_demo_mode)
+
+    demo_inj_override = st.session_state.get("demo_injuries_df") if is_demo_mode else None
+    if demo_inj_override is not None:
+        master_df = recompute_metrics_after_injury_update(
+            master_df=master_df,
+            injuries_df=demo_inj_override,
+            current_g=current_g,
+        )
+
     adv_source = _detect_advanced_source(master_df)
     last_updated_str = dt.datetime.fromtimestamp(parquet_mtime).strftime("%d/%m/%Y %H:%M")
 
@@ -257,12 +277,18 @@ def main() -> None:
             if cal_meta["disponibile"] and cal_meta["giornata"] is not None
             else "⚪ Non caricato"
         )
+        inj_unav_total = (
+            int((master_df["stato_infermeria"].astype(str) != STATO_DISPONIBILE).sum())
+            if "stato_infermeria" in master_df.columns
+            else 0
+        )
         st.markdown(
             f"- **Giornata corrente**: `G = {current_g} / 38`\n"
             f"- **Giocatori nel listone**: `{len(master_df)}`\n"
             f"- **Sorgente xG/xA**: {us_badge}{match_line}\n"
             f"- **FIA Allenatori**: {fia_badge}\n"
             f"- **Calendario Matchup**: {cal_badge}\n"
+            f"- **Infermeria Serie A**: 🏥 `{inj_unav_total}` indisponibili/in dubbio\n"
             f"- **Ultimo aggiornamento**: `{last_updated_str}`"
         )
 
@@ -288,27 +314,45 @@ def main() -> None:
             key=f"sidebar_team_select_{selected_league_stem}",
         )
 
+        if "stato_infermeria" in master_df.columns:
+            my_names_l = {n.strip().lower() for n in extract_team_player_names(roster_data, active_team)}
+            my_unav_cnt = int(
+                (
+                    master_df["Nome"].astype(str).str.strip().str.lower().isin(my_names_l)
+                    & (master_df["stato_infermeria"].astype(str) != STATO_DISPONIBILE)
+                ).sum()
+            )
+            st.caption(f"🏥 Infermeria **{active_team}**: `{my_unav_cnt}` giocatori indisponibili/in dubbio")
+
         modificatore_difesa = st.toggle(
             "Modificatore Difesa",
             value=bool(roster_data.get("modificatore_difesa", True)),
             key=f"sidebar_mod_difesa_{selected_league_stem}",
         )
 
-    league_summary = _compute_summary_cached(
-        parquet_path=str(active_parquet_path),
-        roster_path=str(selected_roster_path),
-        roster_mtime=roster_mtime,
-        parquet_mtime=parquet_mtime,
-        modificatore_difesa=modificatore_difesa,
-    )
+    if demo_inj_override is not None:
+        league_summary = compute_league_department_summary(
+            roster_data=roster_data,
+            listone_df=master_df,
+            modificatore_difesa=modificatore_difesa,
+        )
+    else:
+        league_summary = _compute_summary_cached(
+            parquet_path=str(active_parquet_path),
+            roster_path=str(selected_roster_path),
+            roster_mtime=roster_mtime,
+            parquet_mtime=parquet_mtime,
+            modificatore_difesa=modificatore_difesa,
+        )
 
-    tab1, tab2, tab3, tab4, tab5 = st.tabs(
+    tab1, tab2, tab3, tab4, tab5, tab6 = st.tabs(
         [
             "📊 Listone Dinamico",
             "🏟️ Multi-Rosa & Analisi Lega",
             "📋 Formazione Weekend",
             "🔄 Radar Scambi",
             "🏷️ Asta di Riparazione",
+            "🏥 Infermeria",
         ]
     )
 
@@ -351,6 +395,18 @@ def main() -> None:
             master_df=master_df,
             roster_data=roster_data,
             active_team=active_team,
+        )
+
+    with tab6:
+        render_tab_injuries(
+            master_df=master_df,
+            roster_data=roster_data,
+            active_team=active_team,
+            all_rostered_names=league_summary["all_rostered_names"],
+            infortuni_path=active_infortuni_path,
+            parquet_path=None if is_demo_mode else active_parquet_path,
+            is_demo_mode=is_demo_mode,
+            on_data_updated=_clear_all_caches,
         )
 
 

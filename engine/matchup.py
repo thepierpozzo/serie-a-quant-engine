@@ -20,6 +20,13 @@ from engine.ingestion import (
     fetch_fotmob_fixtures_and_table,
     parse_fotmob_fixtures_and_table,
 )
+from engine.injuries import (
+    DOUBTFUL_P_VOTO_CAP,
+    STATO_DISPONIBILE,
+    STATO_IN_DUBBIO,
+    format_injury_badge,
+    normalize_injury_status,
+)
 from engine.metrics import detect_current_matchday
 
 logger = logging.getLogger(__name__)
@@ -562,6 +569,9 @@ def enrich_with_matchup(
     multipliers = np.ones(n, dtype=float)
     opponents: list[str] = ["—"] * n
     p_voto_arr = np.zeros(n, dtype=float)
+    stati_inf: list[str] = [STATO_DISPONIBILE] * n
+    stops_inf = np.zeros(n, dtype=int)
+    badges_inf: list[str] = ["✅"] * n
 
     pv_vals = pd.to_numeric(df[pv_col], errors="coerce").fillna(0).to_numpy(dtype=float)
     xfm_vals = pd.to_numeric(df["xFM"], errors="coerce").fillna(0.0).to_numpy(dtype=float)
@@ -576,6 +586,12 @@ def enrich_with_matchup(
     for idx, row in enumerate(df.to_dict(orient="records")):
         team_norm = _normalize_team(str(row.get("Squadra", "")))
         role = str(row.get("R", "")).strip().upper()
+        stato_i = normalize_injury_status(row.get("stato_infermeria"))
+        raw_stop = _safe_float(row.get("giornate_stop"))
+        stop_i = max(0, int(round(raw_stop))) if np.isfinite(raw_stop) else 0
+        stati_inf[idx] = stato_i
+        stops_inf[idx] = stop_i
+        badges_inf[idx] = format_injury_badge(stato_i, stop_i)
 
         if team_norm in cal_by_team:
             info = cal_by_team[team_norm]
@@ -607,10 +623,13 @@ def enrich_with_matchup(
             p_voto_arr[idx] = probabili[pid_str]
         else:
             pv_i = pv_vals[idx]
-            if pv_i <= 0:
+            p_default = 0.0 if pv_i <= 0 else min(DEFAULT_P_VOTO_CAP, pv_i / float(max(g, 1)))
+            if stop_i >= 1 or stato_i not in (STATO_DISPONIBILE, STATO_IN_DUBBIO):
                 p_voto_arr[idx] = 0.0
+            elif stato_i == STATO_IN_DUBBIO:
+                p_voto_arr[idx] = min(p_default, DOUBTFUL_P_VOTO_CAP)
             else:
-                p_voto_arr[idx] = min(DEFAULT_P_VOTO_CAP, pv_i / float(max(g, 1)))
+                p_voto_arr[idx] = p_default
 
     xfm_match = (0.75 * xfm_vals + 0.25 * forma_grezza_vals) * multipliers
 
@@ -620,4 +639,7 @@ def enrich_with_matchup(
     df["moltiplicatore_matchup"] = np.round(multipliers, 4)
     df["xFM_match"] = np.round(xfm_match, 3)
     df["p_voto"] = np.round(np.clip(p_voto_arr, 0.0, 1.0), 4)
+    df["stato_infermeria"] = stati_inf
+    df["giornate_stop"] = stops_inf
+    df["infermeria_badge"] = badges_inf
     return df

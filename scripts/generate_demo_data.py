@@ -15,16 +15,19 @@ import numpy as np
 import pandas as pd
 
 from engine.ingestion import CALENDARIO_QUOTE_COLS
+from engine.injuries import INFORTUNI_COLS
 from engine.metrics import (
     PRIOR_SIGMA_FM,
     PRIOR_SIGMA_MV,
     compute_all_metrics,
+    recompute_metrics_after_injury_update,
 )
 
 DEMO_DIR: Path = PROJECT_ROOT / "data" / "demo"
 DEMO_PARQUET_PATH: Path = DEMO_DIR / "master_listone_demo.parquet"
 DEMO_ROSTERS_PATH: Path = DEMO_DIR / "rosters_demo.json"
 DEMO_CALENDARIO_PATH: Path = DEMO_DIR / "calendario_demo.csv"
+DEMO_INFORTUNI_PATH: Path = DEMO_DIR / "infortuni_demo.csv"
 
 DEMO_SEED: int = 42
 DEMO_CURRENT_G: int = 13
@@ -276,6 +279,7 @@ def generate_demo_dataset(
         num_squadre=len(DEMO_FANTASY_TEAMS),
         coaches_map_path=out_dir / "_nonexistent_coaches.csv",
         pma_path=out_dir / "_nonexistent_pma.csv",
+        infortuni_path=None,
     )
 
     # Applica FIA sintetico per club/ruolo e ricalcola leggermente xMV/xFM coerenti
@@ -284,9 +288,6 @@ def generate_demo_dataset(
         for sq, r in zip(master_df["Squadra"], master_df["R"])
     ]
     master_df["advanced_source"] = "demo_synthetic"
-
-    parquet_path = out_dir / "master_listone_demo.parquet"
-    master_df.to_parquet(parquet_path, index=False)
 
     # 2. Costruisce 8 rose fittizie bilanciate (snake draft su 3P, 8D, 8C, 6A = 25 giocatori)
     quotas = {"P": 3, "D": 8, "C": 8, "A": 6}
@@ -379,10 +380,90 @@ def generate_demo_dataset(
     cal_path = out_dir / "calendario_demo.csv"
     cal_df.to_csv(cal_path, index=False)
 
+    # 4. Genera infermeria sintetica realistica (~12 giocatori, di cui 3 in Alpha FC e 2+ lungodegenti)
+    alpha_players = rose[DEMO_FANTASY_TEAMS[0]]
+    other_rostered: list[dict[str, Any]] = []
+    for tm in DEMO_FANTASY_TEAMS[1:]:
+        other_rostered.extend(rose[tm])
+    rostered_names_set = {p["nome"] for tm_list in rose.values() for p in tm_list}
+    fa_df = master_df[~master_df["Nome"].isin(rostered_names_set)].reset_index(drop=True)
+
+    # Scegli 3 giocatori di Alpha FC (1 difensore squalificato, 1 centrocampista in dubbio, 1 riserva lungodegente)
+    alpha_d = [p for p in alpha_players if p["ruolo"] == "D"]
+    alpha_c = [p for p in alpha_players if p["ruolo"] == "C"]
+    alpha_a = [p for p in alpha_players if p["ruolo"] == "A"]
+
+    demo_inj_rows: list[dict[str, Any]] = []
+    used_inj_names: set[str] = set()
+
+    def _add_inj(nome: str, squadra: str, stato: str, stop_g: int, rientro: str, motivo: str, fonte: str = "demo") -> None:
+        if nome in used_inj_names:
+            return
+        used_inj_names.add(nome)
+        demo_inj_rows.append(
+            {
+                "Nome": nome,
+                "Squadra": squadra,
+                "stato_infermeria": stato,
+                "giornate_stop": stop_g,
+                "rientro_stimato": rientro,
+                "motivo": motivo,
+                "fonte": fonte,
+            }
+        )
+
+    if alpha_d:
+        p = alpha_d[min(2, len(alpha_d) - 1)]
+        _add_inj(p["nome"], p["squadra_serie_a"], "Squalificato", 1, "G15", "Diffida (5ª ammonizione)")
+    if alpha_c:
+        p = alpha_c[min(2, len(alpha_c) - 1)]
+        _add_inj(p["nome"], p["squadra_serie_a"], "In dubbio", 0, "Da valutare", "Affaticamento muscolare")
+    if alpha_a:
+        p = alpha_a[-1]
+        _add_inj(p["nome"], p["squadra_serie_a"], "Lungo stop", 9, "2027-02-15", "Lesione bicipite femorale")
+
+    other_specs = [
+        ("Stagione finita", 25, "Fine stagione", "Rottura legamento crociato"),
+        ("Lungo stop", 7, "2027-01-25", "Distorsione caviglia"),
+        ("Infortunio breve", 2, "2026-12-18", "Distrazione adduttore"),
+        ("Infortunio breve", 3, "2026-12-22", "Lesione polpaccio"),
+        ("Squalificato", 1, "G15", "Espulsione diretta"),
+        ("In dubbio", 0, "In gruppo", "Contusione ginocchio"),
+    ]
+    for idx_sp, (stato, stop_g, rientro, motivo) in enumerate(other_specs):
+        cand = other_rostered[(idx_sp * 19 + 3) % len(other_rostered)]
+        _add_inj(cand["nome"], cand["squadra_serie_a"], stato, stop_g, rientro, motivo)
+
+    fa_specs = [
+        ("Lungo stop", 8, "2027-02-05", "Frattura metatarso"),
+        ("Infortunio breve", 2, "2026-12-16", "Affaticamento flessore"),
+        ("In dubbio", 0, "Da valutare", "Sindrome influenzale"),
+    ]
+    for idx_fa, (stato, stop_g, rientro, motivo) in enumerate(fa_specs):
+        if idx_fa < len(fa_df):
+            fa_row = fa_df.iloc[idx_fa]
+            _add_inj(str(fa_row["Nome"]), str(fa_row["Squadra"]), stato, stop_g, rientro, motivo)
+
+    infortuni_df = pd.DataFrame(demo_inj_rows, columns=list(INFORTUNI_COLS))
+    infortuni_path = out_dir / "infortuni_demo.csv"
+    infortuni_df.to_csv(infortuni_path, index=False)
+
+    # Applica lo sconto infermeria e salva il parquet demo aggiornato
+    master_df = recompute_metrics_after_injury_update(
+        master_df=master_df,
+        injuries_df=infortuni_df,
+        current_g=DEMO_CURRENT_G,
+        budget_asta=500,
+        num_squadre=len(DEMO_FANTASY_TEAMS),
+    )
+    parquet_path = out_dir / "master_listone_demo.parquet"
+    master_df.to_parquet(parquet_path, index=False)
+
     return {
         "parquet": parquet_path,
         "rosters": rosters_path,
         "calendario": cal_path,
+        "infortuni": infortuni_path,
     }
 
 

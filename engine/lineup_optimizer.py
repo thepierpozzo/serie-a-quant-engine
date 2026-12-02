@@ -13,6 +13,7 @@ import pandas as pd
 from scipy.stats import norm
 
 from engine.ingestion import DATA_ROSTERS_DIR, DEFAULT_ROSTER_JSON_PATH
+from engine.injuries import format_injury_badge, normalize_injury_status
 from engine.matchup import enrich_with_matchup
 from engine.metrics import N_TOT, PRIOR_SIGMA_FM, PRIOR_SIGMA_MV, ROLE_ORDER
 from engine.monte_carlo import (
@@ -446,6 +447,9 @@ def _build_module_lineup(
                 "sigma_MV": round(b["sigma_MV"], 3),
                 "moltiplicatore_auto": round(b["moltiplicatore_auto"], 3),
                 "moltiplicatore_matchup": round(b["moltiplicatore_matchup"], 3),
+                "stato_infermeria": b["stato_infermeria"],
+                "giornate_stop": b["giornate_stop"],
+                "infermeria_badge": b["infermeria_badge"],
             }
             for b in bn_list
         ]
@@ -462,6 +466,9 @@ def _build_module_lineup(
                 "sigma_MV": round(s["sigma_MV"], 3),
                 "moltiplicatore_auto": round(s["moltiplicatore_auto"], 3),
                 "moltiplicatore_matchup": round(s["moltiplicatore_matchup"], 3),
+                "stato_infermeria": s["stato_infermeria"],
+                "giornate_stop": s["giornate_stop"],
+                "infermeria_badge": s["infermeria_badge"],
                 "contributo_atteso": round(contrib, 3),
                 "primo_panchinaro": sub_name,
             }
@@ -558,6 +565,14 @@ def optimize_weekend_lineup(
             if raw_smv is not None and pd.notna(raw_smv) and np.isfinite(float(raw_smv))
             else PRIOR_SIGMA_MV.get(role, 0.55)
         )
+        stato_i = normalize_injury_status(row.get("stato_infermeria"))
+        raw_stop = row.get("giornate_stop", 0)
+        stop_i = (
+            max(0, int(round(float(raw_stop))))
+            if raw_stop is not None and pd.notna(raw_stop)
+            else 0
+        )
+        badge_i = str(row.get("infermeria_badge") or format_injury_badge(stato_i, stop_i))
         by_role[role].append(
             {
                 "nome": str(row["Nome"]).strip(),
@@ -574,6 +589,9 @@ def optimize_weekend_lineup(
                 "sigma_MV": max(0.0, sigma_mv),
                 "Forma": float(row.get("Forma", 50.0)),
                 "Overall": float(row.get("Overall", 60.0)),
+                "stato_infermeria": stato_i,
+                "giornate_stop": stop_i,
+                "infermeria_badge": badge_i,
             }
         )
 

@@ -20,6 +20,16 @@ from engine.ingestion import (
     _parse_fantacalcio_name,
     _score_name_match,
 )
+from engine.injuries import (
+    DEFAULT_INFORTUNI_PATH,
+    LONG_TERM_STOP_THRESHOLD,
+    STATO_DISPONIBILE,
+    STATO_IN_DUBBIO,
+    STATO_SQUALIFICATO,
+    STATO_STAGIONE_FINITA,
+    load_injuries,
+    normalize_injury_status,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -1230,6 +1240,117 @@ def compute_pca_classic(
     return pd.Series(pca, index=df.index, name="PCA Classic", dtype=float)
 
 
+def apply_injury_discount(
+    df: pd.DataFrame,
+    injuries_df: pd.DataFrame | None,
+    current_g: int,
+) -> pd.DataFrame:
+    """Fonde lo stato infermeria nel listone e sconta la componente futura di `xPV`.
+
+    Per ogni giocatore con `giornate_stop > 0`:
+      - `remaining_games = max(0, 38 - G)`
+      - `playable_games = max(0, remaining_games - giornate_stop)`
+      - `xPV = PV + max(0, xPV_base - PV) * (playable_games / remaining_games)`
+    Salva `xPV_base` (presenze attese pre-sconto) e le colonne `stato_infermeria`,
+    `giornate_stop`, `rientro_stimato`, `motivo_stop`, `fonte_infermeria`.
+    """
+    out = df.copy()
+    n = len(out)
+
+    pv_col = "PV" if "PV" in out.columns else "Pv"
+    pv = pd.to_numeric(out[pv_col], errors="coerce").fillna(0.0).to_numpy(dtype=float)
+
+    if "xPV_base" in out.columns:
+        xpv_base = pd.to_numeric(out["xPV_base"], errors="coerce").fillna(
+            pd.to_numeric(out["xPV"], errors="coerce").fillna(0.0)
+        ).to_numpy(dtype=float)
+    else:
+        xpv_base = pd.to_numeric(out["xPV"], errors="coerce").fillna(0.0).to_numpy(dtype=float)
+
+    stati: list[str] = [STATO_DISPONIBILE] * n
+    stops = np.zeros(n, dtype=int)
+    rientri: list[str] = [""] * n
+    motivi: list[str] = [""] * n
+    fonti: list[str] = [""] * n
+
+    if injuries_df is not None and not injuries_df.empty and "Nome" in injuries_df.columns:
+        inj_lookup: dict[str, dict[str, Any]] = {}
+        for rec in injuries_df.to_dict(orient="records"):
+            nm_key = str(rec.get("Nome", "")).strip().lower()
+            if nm_key:
+                inj_lookup[nm_key] = rec
+
+        remaining_cap = max(1, N_TOT - int(np.clip(current_g, 0, N_TOT - 1)))
+        for idx, raw_name in enumerate(out["Nome"].astype(str)):
+            rec = inj_lookup.get(raw_name.strip().lower())
+            if rec is None:
+                continue
+            stato = normalize_injury_status(rec.get("stato_infermeria"))
+            raw_stop = rec.get("giornate_stop", 0)
+            try:
+                stop_val = int(round(float(raw_stop))) if raw_stop is not None and pd.notna(raw_stop) else 0
+            except (TypeError, ValueError):
+                stop_val = 0
+            stop_val = max(0, stop_val)
+            if stato == STATO_STAGIONE_FINITA:
+                stop_val = max(stop_val, remaining_cap)
+            elif stato in (STATO_DISPONIBILE, STATO_IN_DUBBIO):
+                stop_val = 0
+
+            stati[idx] = stato
+            stops[idx] = stop_val
+            rientri[idx] = str(rec.get("rientro_stimato", "") or "").strip()
+            motivi[idx] = str(rec.get("motivo", rec.get("motivo_stop", "")) or "").strip()
+            fonti[idx] = str(rec.get("fonte", rec.get("fonte_infermeria", "")) or "").strip().lower()
+
+    remaining_games = float(max(0, N_TOT - int(np.clip(current_g, 0, N_TOT))))
+    if remaining_games > 0.0:
+        playable_games = np.maximum(0.0, remaining_games - stops.astype(float))
+        discount_ratio = playable_games / remaining_games
+        future_xpv = np.maximum(0.0, xpv_base - pv)
+        xpv_adj = np.where(stops > 0, pv + future_xpv * discount_ratio, xpv_base)
+    else:
+        xpv_adj = xpv_base.copy()
+
+    out["xPV_base"] = np.round(xpv_base, 2)
+    out["xPV"] = np.round(np.clip(xpv_adj, 0.0, float(N_TOT)), 2)
+    out["stato_infermeria"] = stati
+    out["giornate_stop"] = stops
+    out["rientro_stimato"] = rientri
+    out["motivo_stop"] = motivi
+    out["fonte_infermeria"] = fonti
+    return out
+
+
+def recompute_metrics_after_injury_update(
+    master_df: pd.DataFrame,
+    injuries_df: pd.DataFrame | None,
+    current_g: int | None = None,
+    budget_asta: int = 500,
+    num_squadre: int = 8,
+) -> pd.DataFrame:
+    """Riapplica lo stato infermeria a un `master_df` già calcolato e ricalcola `xPV`, `Overall` e `PCA Classic`."""
+    if master_df.empty:
+        return master_df.copy()
+    g = detect_current_matchday(master_df) if current_g is None else int(np.clip(current_g, 1, N_TOT))
+    updated = apply_injury_discount(master_df, injuries_df, current_g=g)
+    updated["Overall"] = compute_overall(updated, current_g=g)
+    updated["PCA Classic"] = compute_pca_classic(
+        updated, budget_asta=budget_asta, num_squadre=num_squadre
+    )
+    role_rank = {r: idx for idx, r in enumerate(ROLE_ORDER)}
+    updated["_role_rank"] = updated["R"].map(role_rank)
+    updated = (
+        updated.sort_values(
+            by=["_role_rank", "Overall", "xFM", "FM"],
+            ascending=[True, False, False, False],
+        )
+        .drop(columns=["_role_rank"])
+        .reset_index(drop=True)
+    )
+    return updated
+
+
 def compute_all_metrics(
     listone_df: pd.DataFrame,
     storico_df: pd.DataFrame | None = None,
@@ -1239,12 +1360,15 @@ def compute_all_metrics(
     num_squadre: int = 8,
     coaches_map_path: Path | str = DEFAULT_COACHES_MAP_PATH,
     pma_path: Path | str = DEFAULT_ASTE_PMA_PATH,
+    infortuni_path: Path | str | None = DEFAULT_INFORTUNI_PATH,
+    infortuni_df: pd.DataFrame | None = None,
 ) -> tuple[pd.DataFrame, dict[str, Any]]:
     """Calcola tutte le metriche dell'algoritmo Classic sul listone completo.
 
     Restituisce:
         - DataFrame completo ordinato per ruolo (`P`, `D`, `C`, `A`) e `Overall` decrescente.
-        - Dizionario `metadata` con `G`, `understat_active`, `budget_asta`, `num_squadre`.
+        - Dizionario `metadata` con `G`, `understat_active`, `budget_asta`, `num_squadre`,
+          e conteggi infermeria.
     """
     df = _standardize_base_columns(listone_df)
     g = detect_current_matchday(df, voti_giornate_df) if current_g is None else int(np.clip(current_g, 1, N_TOT))
@@ -1274,6 +1398,14 @@ def compute_all_metrics(
     df["xFM"] = proj_df["xFM"]
     df["Under/Over"] = proj_df["Under/Over"]
     df["xPV"] = proj_df["xPV"]
+
+    # Propaga infermeria / squalificati prima di Overall e PCA Classic
+    resolved_inj_df = (
+        infortuni_df
+        if infortuni_df is not None
+        else (load_injuries(infortuni_path) if infortuni_path is not None else None)
+    )
+    df = apply_injury_discount(df, resolved_inj_df, current_g=g)
 
     df["Overall"] = compute_overall(df, current_g=g)
     df["PMA Classic"] = load_pma_classic(df, pma_path=pma_path, budget_asta=budget_asta)
@@ -1305,6 +1437,13 @@ def compute_all_metrics(
     fia_teams_active = int(df.loc[df["FIA"].abs() > 1e-6, "Squadra"].nunique()) if "Squadra" in df.columns else 0
     total_teams = int(df["Squadra"].nunique()) if "Squadra" in df.columns else 0
 
+    non_disp_mask = df["stato_infermeria"] != STATO_DISPONIBILE
+    injuries_unavailable = int((df["giornate_stop"] >= 1).sum())
+    injuries_doubtful = int((df["stato_infermeria"] == STATO_IN_DUBBIO).sum())
+    injuries_suspended = int((df["stato_infermeria"] == STATO_SQUALIFICATO).sum())
+    injuries_long_term = int((df["giornate_stop"] >= LONG_TERM_STOP_THRESHOLD).sum())
+    injuries_manual = int((df["fonte_infermeria"] == "manual").sum())
+
     metadata: dict[str, Any] = {
         "G": g,
         "understat_active": understat_active,
@@ -1312,6 +1451,12 @@ def compute_all_metrics(
         "fia_players_active": fia_players_active,
         "fia_teams_active": fia_teams_active,
         "total_teams": total_teams,
+        "injuries_total": int(non_disp_mask.sum()),
+        "injuries_unavailable": injuries_unavailable,
+        "injuries_doubtful": injuries_doubtful,
+        "injuries_suspended": injuries_suspended,
+        "injuries_long_term": injuries_long_term,
+        "injuries_manual": injuries_manual,
         "budget_asta": budget_asta,
         "num_squadre": num_squadre,
         "num_players": len(df),

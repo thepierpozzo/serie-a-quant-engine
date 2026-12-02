@@ -8,6 +8,13 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from engine.injuries import (
+    LONG_TERM_STOP_THRESHOLD,
+    SEVERE_STOP_THRESHOLD,
+    STATO_STAGIONE_FINITA,
+    format_injury_badge,
+    normalize_injury_status,
+)
 from engine.metrics import (
     N_TOT,
     ROLE_BUDGET_SHARE,
@@ -191,10 +198,16 @@ def recommend_cuts(
             master_lookup[nm] = rec
             master_lookup.setdefault(nm.lower(), rec)
 
-    # Trova migliori svincolati schierabili per ruolo (PV >= 1 e xPV >= 8)
+    # Trova migliori svincolati schierabili per ruolo (PV >= 1, xPV >= 8 e non lungodegenti)
     best_fa_by_role: dict[str, dict[str, Any] | None] = {}
     for role in ROLE_ORDER:
         fa_r = free_agents[free_agents["R"] == role].copy()
+        if fa_r.empty:
+            best_fa_by_role[role] = None
+            continue
+        if "giornate_stop" in fa_r.columns:
+            stop_fa = pd.to_numeric(fa_r["giornate_stop"], errors="coerce").fillna(0).astype(int)
+            fa_r = fa_r[stop_fa < LONG_TERM_STOP_THRESHOLD].copy()
         if fa_r.empty:
             best_fa_by_role[role] = None
             continue
@@ -243,6 +256,9 @@ def recommend_cuts(
                 "miglior_svincolato_ruolo",
                 "delta_overall_upgrade",
                 "delta_xfm_upgrade",
+                "stato_infermeria",
+                "giornate_stop",
+                "infermeria_badge",
                 "motivazione",
             ]
         )
@@ -272,6 +288,12 @@ def recommend_cuts(
         xfm = _safe_float(item.get("xFM"), 5.5)
         pca_val = max(0.0, _safe_float(item.get("PCA Classic"), 0.0))
         costo_asta = int(item.get("_costo_asta", 0))
+        stato_inf = normalize_injury_status(item.get("stato_infermeria"))
+        stop_g = max(0, int(round(_safe_float(item.get("giornate_stop"), 0.0))))
+        motivo_stop = str(item.get("motivo_stop", item.get("motivo", "")) or "").strip()
+        badge_inf = format_injury_badge(stato_inf, stop_g)
+        is_severe_injury = (stato_inf == STATO_STAGIONE_FINITA) or (stop_g >= SEVERE_STOP_THRESHOLD)
+        is_medium_injury = (not is_severe_injury) and (stop_g >= LONG_TERM_STOP_THRESHOLD)
 
         qta_disp, crediti_rec = _resolve_qta_and_refund(item, qta_col, qti_col, refund_rule)
 
@@ -315,11 +337,18 @@ def recommend_cuts(
 
         raw_score = comp_weak + comp_avail + comp_upgrade + comp_econ
 
-        # Protezione perni di reparto / soglia min_keep_overall
-        if min_keep_overall is not None and overall >= float(min_keep_overall):
-            raw_score = min(raw_score, 39.0)
-        elif r_pos == 1 and overall >= 80.0 and avail_rate >= 0.50:
-            raw_score = min(raw_score, 35.0)
+        # Penalità esplicita per lungodegenti / stagione finita
+        if is_severe_injury:
+            raw_score = max(raw_score + 45.0, 74.0)
+        elif is_medium_injury:
+            raw_score = max(raw_score + 20.0, 45.0)
+
+        # Protezione perni di reparto / soglia min_keep_overall (disattivata per lungodegenti gravi)
+        if not is_severe_injury:
+            if min_keep_overall is not None and overall >= float(min_keep_overall):
+                raw_score = min(raw_score, 39.0)
+            elif (not is_medium_injury) and r_pos == 1 and overall >= 80.0 and avail_rate >= 0.50:
+                raw_score = min(raw_score, 35.0)
 
         cut_score = round(float(np.clip(raw_score, 0.0, 100.0)), 1)
 
@@ -332,6 +361,20 @@ def recommend_cuts(
 
         # Motivazione testuale concisa e specifica
         reasons: list[str] = []
+        if is_severe_injury:
+            if stato_inf == STATO_STAGIONE_FINITA:
+                reasons.append(f"Stagione finita ({motivo_stop})" if motivo_stop else "Stagione finita")
+            else:
+                reasons.append(
+                    f"Lungo stop ({stop_g}g — {motivo_stop})" if motivo_stop else f"Lungo stop ({stop_g}g)"
+                )
+        elif is_medium_injury:
+            reasons.append(
+                f"Infortunio medio-lungo ({stop_g}g — {motivo_stop})"
+                if motivo_stop
+                else f"Infortunio medio-lungo ({stop_g}g)"
+            )
+
         if verdetto == VERDICT_KEEP:
             if r_pos <= max(1, r_tot // 2):
                 reasons.append(f"Titolare chiave ({r_pos}° {role} in rosa, Ov {overall:.1f})")
@@ -344,7 +387,7 @@ def recommend_cuts(
                 reasons.append(f"Rendimento sotto soglia (Ov {overall:.1f})")
             if pv == 0:
                 reasons.append("0 presenze a voto")
-            elif avail_rate < 0.55:
+            elif avail_rate < 0.55 and not (is_severe_injury or is_medium_injury):
                 reasons.append(f"titolarità ridotta (PV {pv}, xPV {xpv:.1f})")
             if delta_ov >= 4.0 and best_fa is not None:
                 reasons.append(f"upgrade +{delta_ov:.1f} Ov su svincolati")
@@ -371,6 +414,9 @@ def recommend_cuts(
                 "miglior_svincolato_ruolo": fa_label,
                 "delta_overall_upgrade": delta_ov,
                 "delta_xfm_upgrade": delta_xfm,
+                "stato_infermeria": stato_inf,
+                "giornate_stop": stop_g,
+                "infermeria_badge": badge_inf,
                 "motivazione": "; ".join(reasons[:3]),
             }
         )
@@ -388,19 +434,45 @@ def compute_repair_prices(
     avg_league_budget: float = 60.0,
     n_teams: int = 8,
     slots_per_team_avg: float = 3.0,
+    exclude_injured_targets: bool = True,
 ) -> pd.DataFrame:
     """Calcola `prezzo_equo_riparazione`, `max_bid_riparazione` e `budget_share_pct` sugli svincolati.
 
     Ricalibra la scarsità per ruolo sul pool crediti stimato della lega
     (`pool = n_teams * avg_league_budget`) tramite VOR^1.35 sugli svincolati schierabili.
+    Con `exclude_injured_targets=True` (default), esclude dai target d'acquisto consigliati
+    i giocatori lungodegenti (`giornate_stop >= 4`).
     """
     if free_agents_df.empty:
         out = free_agents_df.copy()
         for col in ("Qt.A", "prezzo_equo_riparazione", "max_bid_riparazione", "budget_share_pct"):
             out[col] = pd.Series(dtype=float)
+        out["infermeria_badge"] = pd.Series(dtype=str)
         return out
 
     df = free_agents_df.copy().reset_index(drop=True)
+    stati_clean = (
+        df["stato_infermeria"].map(normalize_injury_status)
+        if "stato_infermeria" in df.columns
+        else pd.Series(["Disponibile"] * len(df))
+    )
+    stops_clean = (
+        pd.to_numeric(df["giornate_stop"], errors="coerce").fillna(0).clip(lower=0).round().astype(int)
+        if "giornate_stop" in df.columns
+        else pd.Series(np.zeros(len(df), dtype=int))
+    )
+    df["stato_infermeria"] = stati_clean.values
+    df["giornate_stop"] = stops_clean.values
+    df["infermeria_badge"] = [
+        format_injury_badge(st, sp) for st, sp in zip(df["stato_infermeria"], df["giornate_stop"])
+    ]
+
+    if exclude_injured_targets:
+        df = df[df["giornate_stop"] < LONG_TERM_STOP_THRESHOLD].copy().reset_index(drop=True)
+        if df.empty:
+            for col in ("Qt.A", "prezzo_equo_riparazione", "max_bid_riparazione", "budget_share_pct"):
+                df[col] = pd.Series(dtype=float)
+            return df
     pv_col = "PV" if "PV" in df.columns else "Pv"
     qta_col = _find_col(df, ("Qt.A", "QtA", "Qt. A", "Quotazione Attuale"))
 

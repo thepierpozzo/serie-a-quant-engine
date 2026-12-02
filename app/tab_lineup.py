@@ -115,6 +115,7 @@ def render_tab_lineup(
             "R": roster_view["R"].astype(str).values,
             "Nome": roster_view["Nome"].astype(str).values,
             "Squadra": roster_view["Squadra"].astype(str).values,
+            "Infermeria": roster_view["infermeria_badge"].astype(str).values,
             "Partita": roster_view["avversario"].astype(str).values,
             "xFM": roster_view["xFM"].round(2).values,
             "xMV": roster_view["xMV"].round(2).values,
@@ -128,7 +129,7 @@ def render_tab_lineup(
     edited_df = st.data_editor(
         editor_df,
         hide_index=True,
-        disabled=["R", "Nome", "Squadra", "Partita", "xFM", "xMV", "Mult. Auto"],
+        disabled=["R", "Nome", "Squadra", "Infermeria", "Partita", "xFM", "xMV", "Mult. Auto"],
         column_config={
             "Mult. Auto": st.column_config.NumberColumn(
                 "Mult. Auto",
