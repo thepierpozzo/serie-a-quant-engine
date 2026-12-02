@@ -28,6 +28,7 @@ from engine.injuries import (
     normalize_injury_status,
 )
 from engine.metrics import detect_current_matchday
+from engine.probabili import classify_titolarita_tag
 
 logger = logging.getLogger(__name__)
 
@@ -572,8 +573,15 @@ def enrich_with_matchup(
     stati_inf: list[str] = [STATO_DISPONIBILE] * n
     stops_inf = np.zeros(n, dtype=int)
     badges_inf: list[str] = ["✅"] * n
+    tit_tags: list[str] = [""] * n
 
     pv_vals = pd.to_numeric(df[pv_col], errors="coerce").fillna(0).to_numpy(dtype=float)
+    has_p_voto_auto = "p_voto_auto" in df.columns
+    p_auto_vals = (
+        pd.to_numeric(df["p_voto_auto"], errors="coerce").to_numpy(dtype=float)
+        if has_p_voto_auto
+        else np.full(n, np.nan, dtype=float)
+    )
     xfm_vals = pd.to_numeric(df["xFM"], errors="coerce").fillna(0.0).to_numpy(dtype=float)
     forma_grezza_vals = (
         pd.to_numeric(df["Forma_grezza"], errors="coerce").fillna(df["xFM"]).to_numpy(dtype=float)
@@ -615,6 +623,10 @@ def enrich_with_matchup(
         elif nome.lower() in mult_ov_lower:
             multipliers[idx] = mult_ov_lower[nome.lower()]
 
+        # Gerarchia rigorosa p_voto:
+        #   1. Override manuale (probabili_weekend.json / probabili_override)
+        #   2. Infermeria / Squalifiche (stop >= 1 -> 0.0; In dubbio -> min(p_base, 0.35))
+        #   3. p_voto_auto (se presente) altrimenti fallback PV / G
         if nome in probabili:
             p_voto_arr[idx] = probabili[nome]
         elif nome.lower() in probabili_lower:
@@ -623,13 +635,18 @@ def enrich_with_matchup(
             p_voto_arr[idx] = probabili[pid_str]
         else:
             pv_i = pv_vals[idx]
-            p_default = 0.0 if pv_i <= 0 else min(DEFAULT_P_VOTO_CAP, pv_i / float(max(g, 1)))
+            if has_p_voto_auto and np.isfinite(p_auto_vals[idx]):
+                p_default = float(np.clip(p_auto_vals[idx], 0.0, DEFAULT_P_VOTO_CAP))
+            else:
+                p_default = 0.0 if pv_i <= 0 else min(DEFAULT_P_VOTO_CAP, pv_i / float(max(g, 1)))
             if stop_i >= 1 or stato_i not in (STATO_DISPONIBILE, STATO_IN_DUBBIO):
                 p_voto_arr[idx] = 0.0
             elif stato_i == STATO_IN_DUBBIO:
                 p_voto_arr[idx] = min(p_default, DOUBTFUL_P_VOTO_CAP)
             else:
                 p_voto_arr[idx] = p_default
+
+        tit_tags[idx] = classify_titolarita_tag(p_voto_arr[idx])
 
     xfm_match = (0.75 * xfm_vals + 0.25 * forma_grezza_vals) * multipliers
 
@@ -642,4 +659,5 @@ def enrich_with_matchup(
     df["stato_infermeria"] = stati_inf
     df["giornate_stop"] = stops_inf
     df["infermeria_badge"] = badges_inf
+    df["titolarita_tag"] = tit_tags
     return df

@@ -16,7 +16,10 @@ LISTONE_DISPLAY_COLS: list[str] = [
     "R",
     "Nome",
     "Squadra",
+    "Titolarità",
     "Infermeria",
+    "Rigorista",
+    "Diff.",
     "Overall",
     "Prezzo Asta (cr)",
     "Max Bid (+15%)",
@@ -164,6 +167,21 @@ def render_tab_listone(
         ]
     else:
         filtered["Infermeria"] = "✅"
+    filtered["Titolarità"] = (
+        filtered["titolarita_tag"].astype(str)
+        if "titolarita_tag" in filtered.columns
+        else "—"
+    )
+    filtered["Rigorista"] = (
+        filtered["rigorista_badge"].fillna("").astype(str)
+        if "rigorista_badge" in filtered.columns
+        else ""
+    )
+    filtered["Diff."] = (
+        filtered["diffidato"].astype(bool).map(lambda d: "🟨" if d else "")
+        if "diffidato" in filtered.columns
+        else ""
+    )
     filtered = filtered.sort_values(by=["Overall", "xFM"], ascending=[False, False]).reset_index(drop=True)
 
     st.caption(

@@ -20,9 +20,17 @@ from engine.ingestion import (
     fetch_fotmob_fixtures_and_table,
     run_ingestion,
 )
-from engine.injuries import DEFAULT_INFORTUNI_PATH, fetch_fotmob_injuries
+from engine.injuries import (
+    DEFAULT_INFORTUNI_PATH,
+    detect_disciplinary_suspensions,
+    fetch_fotmob_injuries,
+    load_injuries,
+    merge_injuries_with_manual,
+)
 from engine.matchup import get_calendario_metadata, load_calendario_quote
 from engine.metrics import N_TOT, ROLE_ORDER, compute_all_metrics, detect_current_matchday
+from engine.penalties import DEFAULT_RIGORISTI_PATH
+from engine.probabili import DEFAULT_LINEUP_SIGNALS_PATH, fetch_fotmob_lineup_signals
 
 DEFAULT_OUTPUT_PARQUET = DATA_PROCESSED_DIR / "master_listone.parquet"
 ROLE_LABELS: dict[str, str] = {
@@ -99,11 +107,20 @@ def print_summary(master_df: pd.DataFrame, metadata: dict[str, object], output_p
     inj_unav = int(metadata.get("injuries_unavailable", 0) or 0)
     inj_doubt = int(metadata.get("injuries_doubtful", 0) or 0)
     inj_susp = int(metadata.get("injuries_suspended", 0) or 0)
+    inj_auto_disc = int(metadata.get("injuries_auto_disciplinary", 0) or 0)
     inj_long = int(metadata.get("injuries_long_term", 0) or 0)
     inj_man = int(metadata.get("injuries_manual", 0) or 0)
+    diff_cnt = int(metadata.get("diffidati_count", 0) or 0)
+    rig_cnt = int(metadata.get("rigoristi_rank1_count", 0) or 0)
+    xi_cnt = int(metadata.get("fotmob_xi_covered", 0) or 0)
     print(
         f"  Infermeria / Squalificati  : {inj_unav} indisponibili "
-        f"({inj_susp} squal., {inj_long} lungodegenti >=4g) | {inj_doubt} in dubbio | {inj_man} manuali"
+        f"({inj_susp} squal. [{inj_auto_disc} auto], {inj_long} lungodegenti >=4g) "
+        f"| {inj_doubt} in dubbio | {inj_man} manuali"
+    )
+    print(
+        f"  Diffidati / Rigoristi / XI : {diff_cnt} diffidati | "
+        f"{rig_cnt} rigoristi 1° | {xi_cnt} giocatori con segnale XI FotMob"
     )
     cal_meta = metadata.get("calendario_meta")
     if isinstance(cal_meta, dict) and cal_meta.get("disponibile"):
@@ -173,6 +190,16 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Salta il download live infermeria da FotMob e usa il file locale data/raw/infortuni.csv.",
     )
     parser.add_argument(
+        "--refresh-lineups",
+        action="store_true",
+        help="Forza l'aggiornamento live dei segnali XI titolari/panchina da FotMob (fallback silenzioso offline).",
+    )
+    parser.add_argument(
+        "--skip-lineups",
+        action="store_true",
+        help="Salta il download live dei segnali XI FotMob e usa la cache locale.",
+    )
+    parser.add_argument(
         "--budget",
         type=int,
         default=500,
@@ -204,11 +231,34 @@ def main(argv: list[str] | None = None) -> int:
     )
 
     current_g_est = detect_current_matchday(ingested["listone"], ingested["voti_giornate"])
+    target_round_est = min(int(current_g_est) + 1, N_TOT)
+
+    # 1. Infermeria FotMob + Auto-squalifiche deterministiche (manual > auto_disciplinary > fotmob)
     if not args.skip_injuries:
-        fetch_fotmob_injuries(
+        fm_inj = fetch_fotmob_injuries(
             master_df=ingested["listone"],
             current_round=current_g_est,
             output_path=DEFAULT_INFORTUNI_PATH,
+        )
+    else:
+        fm_inj = load_injuries(DEFAULT_INFORTUNI_PATH)
+
+    auto_disc = detect_disciplinary_suspensions(ingested["listone"], ingested["voti_giornate"])
+    fm_only = fm_inj[fm_inj["fonte"] == "fotmob"].copy() if not fm_inj.empty else fm_inj
+    merged_inj = merge_injuries_with_manual(
+        fotmob_df=fm_only,
+        existing_csv_path=DEFAULT_INFORTUNI_PATH,
+        auto_disciplinary_df=auto_disc,
+    )
+    DEFAULT_INFORTUNI_PATH.parent.mkdir(parents=True, exist_ok=True)
+    merged_inj.to_csv(DEFAULT_INFORTUNI_PATH, index=False)
+
+    # 2. Segnali XI FotMob (attivo di default con fallback silenzioso offline)
+    if not args.skip_lineups:
+        fetch_fotmob_lineup_signals(
+            master_df=ingested["listone"],
+            target_round=target_round_est,
+            output_path=DEFAULT_LINEUP_SIGNALS_PATH,
         )
 
     master_df, metadata = compute_all_metrics(
@@ -218,6 +268,9 @@ def main(argv: list[str] | None = None) -> int:
         budget_asta=args.budget,
         num_squadre=args.num_squadre,
         infortuni_path=DEFAULT_INFORTUNI_PATH,
+        rigoristi_path=DEFAULT_RIGORISTI_PATH,
+        save_rigoristi_csv=True,
+        lineup_signals_path=DEFAULT_LINEUP_SIGNALS_PATH,
     )
 
     output_path: Path = args.output

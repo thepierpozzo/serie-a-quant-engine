@@ -71,6 +71,15 @@ SEVERE_STOP_THRESHOLD: int = 8
 DOUBTFUL_P_VOTO_CAP: float = 0.35
 SEASON_TOTAL_ROUNDS: int = 38
 
+DIFFIDATI_YELLOW_COUNTS: frozenset[int] = frozenset({4, 9, 14})
+SUSPENSION_YELLOW_COUNTS: frozenset[int] = frozenset({5, 10, 15})
+INJURY_SOURCE_PRIORITY: dict[str, int] = {
+    "demo": 1,
+    "fotmob": 1,
+    "auto_disciplinary": 2,
+    "manual": 3,
+}
+
 _MONTH_NAME_TO_NUM: dict[str, int] = {
     "january": 1,
     "jan": 1,
@@ -567,19 +576,123 @@ def _normalize_injuries_df(df: pd.DataFrame) -> pd.DataFrame:
     out["rientro_stimato"] = out["rientro_stimato"].astype("object").fillna("").astype(str).str.strip()
     out["motivo"] = out["motivo"].astype("object").fillna("").astype(str).str.strip()
     out["fonte"] = out["fonte"].astype("object").fillna("manual").astype(str).str.strip().str.lower()
-    out.loc[~out["fonte"].isin(["fotmob", "manual", "demo"]), "fonte"] = "manual"
+    out.loc[~out["fonte"].isin(["fotmob", "auto_disciplinary", "manual", "demo"]), "fonte"] = "manual"
 
-    # Deduplica per Nome (case-insensitive): le righe manuali hanno precedenza
-    out["_is_manual"] = (out["fonte"] == "manual").astype(int)
+    # Deduplica per Nome (case-insensitive): priorità manual > auto_disciplinary > fotmob/demo
+    out["_src_prio"] = out["fonte"].map(INJURY_SOURCE_PRIORITY).fillna(1).astype(int)
     out["_name_key"] = out["Nome"].str.lower()
     out = (
-        out.sort_values(by=["_is_manual"], ascending=[True])
+        out.sort_values(by=["_src_prio"], ascending=[True])
         .drop_duplicates(subset=["_name_key"], keep="last")
-        .drop(columns=["_is_manual", "_name_key"])
+        .drop(columns=["_src_prio", "_name_key"])
         .sort_values(by=["giornate_stop", "Squadra", "Nome"], ascending=[False, True, True])
         .reset_index(drop=True)
     )
     return out
+
+
+def detect_disciplinary_suspensions(
+    listone_df: pd.DataFrame,
+    latest_matchday_df: pd.DataFrame | None,
+) -> pd.DataFrame:
+    """Rileva squalifiche deterministiche dall'ultima giornata e dalle ammonizioni cumulate.
+
+    Regole:
+      - Espulsione: `Esp >= 1` nell'ultima giornata -> `Squalificato`, `giornate_stop = 1`,
+        `motivo = "Espulsione ultima giornata"`, `fonte = "auto_disciplinary"`.
+      - Somma ammonizioni: `Amm in {5, 10, 15}` nel listone **e** `Amm >= 1` nell'ultima
+        giornata -> `Squalificato`, `giornate_stop = 1`,
+        `motivo = "Squalifica per somma ammonizioni"`, `fonte = "auto_disciplinary"`.
+    """
+    if listone_df is None or listone_df.empty or latest_matchday_df is None or latest_matchday_df.empty:
+        return empty_injuries_df()
+
+    latest = latest_matchday_df.copy()
+    max_g: int | None = None
+    if "G" in latest.columns:
+        g_num = pd.to_numeric(latest["G"], errors="coerce")
+        if g_num.notna().any():
+            max_g = int(g_num.max())
+            latest = latest[g_num == max_g].copy()
+
+    if latest.empty:
+        return empty_injuries_df()
+
+    latest["_esp"] = pd.to_numeric(latest["Esp"], errors="coerce").fillna(0).astype(int) if "Esp" in latest.columns else 0
+    latest["_amm"] = pd.to_numeric(latest["Amm"], errors="coerce").fillna(0).astype(int) if "Amm" in latest.columns else 0
+
+    # Aggrega per giocatore nell'ultima giornata (per Id e per Nome lower)
+    esp_by_id: set[int] = set()
+    amm_by_id: set[int] = set()
+    esp_by_name: set[str] = set()
+    amm_by_name: set[str] = set()
+    has_latest_id = "Id" in latest.columns
+
+    for rec in latest.to_dict(orient="records"):
+        nm_l = str(rec.get("Nome", "")).strip().lower()
+        pid = int(rec["Id"]) if has_latest_id and pd.notna(rec.get("Id")) else None
+        if int(rec["_esp"]) >= 1:
+            if pid is not None:
+                esp_by_id.add(pid)
+            if nm_l:
+                esp_by_name.add(nm_l)
+        if int(rec["_amm"]) >= 1:
+            if pid is not None:
+                amm_by_id.add(pid)
+            if nm_l:
+                amm_by_name.add(nm_l)
+
+    has_list_id = "Id" in listone_df.columns
+    amm_list_col = "Amm" if "Amm" in listone_df.columns else ("ammonizioni" if "ammonizioni" in listone_df.columns else None)
+    rientro_label = f"G{min(SEASON_TOTAL_ROUNDS, max_g + 2)}" if max_g is not None else "Prossimo turno"
+
+    rows: list[dict[str, Any]] = []
+    seen_names: set[str] = set()
+
+    for rec in listone_df.to_dict(orient="records"):
+        nome = str(rec.get("Nome", "")).strip()
+        if not nome:
+            continue
+        nm_l = nome.lower()
+        if nm_l in seen_names:
+            continue
+        squadra = canonical_team_name(str(rec.get("Squadra", "")).strip())
+        pid = int(rec["Id"]) if has_list_id and pd.notna(rec.get("Id")) else None
+        cum_amm = int(pd.to_numeric(rec.get(amm_list_col, 0), errors="coerce") or 0) if amm_list_col else 0
+
+        had_red = (pid is not None and pid in esp_by_id) or (nm_l in esp_by_name)
+        had_yellow_latest = (pid is not None and pid in amm_by_id) or (nm_l in amm_by_name)
+
+        if had_red:
+            seen_names.add(nm_l)
+            rows.append(
+                {
+                    "Nome": nome,
+                    "Squadra": squadra,
+                    "stato_infermeria": STATO_SQUALIFICATO,
+                    "giornate_stop": 1,
+                    "rientro_stimato": rientro_label,
+                    "motivo": "Espulsione ultima giornata",
+                    "fonte": "auto_disciplinary",
+                }
+            )
+        elif cum_amm in SUSPENSION_YELLOW_COUNTS and had_yellow_latest:
+            seen_names.add(nm_l)
+            rows.append(
+                {
+                    "Nome": nome,
+                    "Squadra": squadra,
+                    "stato_infermeria": STATO_SQUALIFICATO,
+                    "giornate_stop": 1,
+                    "rientro_stimato": rientro_label,
+                    "motivo": "Squalifica per somma ammonizioni",
+                    "fonte": "auto_disciplinary",
+                }
+            )
+
+    if not rows:
+        return empty_injuries_df()
+    return _normalize_injuries_df(pd.DataFrame(rows, columns=list(INFORTUNI_COLS)))
 
 
 def load_injuries(csv_path: Path | str = DEFAULT_INFORTUNI_PATH) -> pd.DataFrame:
@@ -598,25 +711,43 @@ def load_injuries(csv_path: Path | str = DEFAULT_INFORTUNI_PATH) -> pd.DataFrame
 def merge_injuries_with_manual(
     fotmob_df: pd.DataFrame,
     existing_csv_path: Path | str = DEFAULT_INFORTUNI_PATH,
+    auto_disciplinary_df: pd.DataFrame | None = None,
 ) -> pd.DataFrame:
-    """Fonde gli infortuni FotMob con gli override manuali esistenti.
+    """Fonde infermeria FotMob, squalifiche automatiche disciplinari e override manuali.
 
-    Regola di priorità assoluta: ogni riga con `fonte == "manual"` nel CSV esistente
-    vince sempre e non viene mai sovrascritta da un refresh FotMob (anche se l'utente
-    ha forzato manualmente il giocatore a `"Disponibile"`).
+    Gerarchia di priorità rigorosa: `manual` > `auto_disciplinary` > `fotmob`.
+    Ogni riga con `fonte == "manual"` nel CSV esistente vince sempre e non viene mai
+    sovrascritta (anche se l'utente ha forzato manualmente il giocatore a `"Disponibile"`).
     """
     existing = load_injuries(existing_csv_path)
     manual_rows = existing[existing["fonte"] == "manual"].copy() if not existing.empty else empty_injuries_df()
     manual_keys = {nm.strip().lower() for nm in manual_rows["Nome"].astype(str)} if not manual_rows.empty else set()
 
+    if auto_disciplinary_df is not None:
+        disc_rows = _normalize_injuries_df(auto_disciplinary_df)
+        if not disc_rows.empty:
+            disc_rows = disc_rows.copy()
+            disc_rows["fonte"] = "auto_disciplinary"
+    else:
+        disc_rows = (
+            existing[existing["fonte"] == "auto_disciplinary"].copy()
+            if not existing.empty
+            else empty_injuries_df()
+        )
+
+    if not disc_rows.empty and manual_keys:
+        disc_rows = disc_rows[~disc_rows["Nome"].str.lower().isin(manual_keys)].copy()
+    disc_keys = {nm.strip().lower() for nm in disc_rows["Nome"].astype(str)} if not disc_rows.empty else set()
+
     fm_clean = _normalize_injuries_df(fotmob_df)
     if not fm_clean.empty:
         fm_clean = fm_clean.copy()
         fm_clean["fonte"] = "fotmob"
-        if manual_keys:
-            fm_clean = fm_clean[~fm_clean["Nome"].str.lower().isin(manual_keys)].copy()
+        blocked_keys = manual_keys | disc_keys
+        if blocked_keys:
+            fm_clean = fm_clean[~fm_clean["Nome"].str.lower().isin(blocked_keys)].copy()
 
-    combined = pd.concat([fm_clean, manual_rows], ignore_index=True)
+    combined = pd.concat([fm_clean, disc_rows, manual_rows], ignore_index=True)
     return _normalize_injuries_df(combined)
 
 

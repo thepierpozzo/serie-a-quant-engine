@@ -2,7 +2,7 @@
 
 A quantitative analytics, Bayesian projection, and stochastic decision-optimization platform for **Italian Serie A Classic Fantasy Football** (`P / D / C / A`).
 
-Built with a strict separation between a pure Python statistical/optimization core (`engine/`) and an interactive 6-tab Streamlit dashboard (`app/`), the system turns raw match logs, live expected-goals (`xG`/`xA`/`xGA`) feeds, injury/suspension reports, historical coach data, and upcoming fixtures into actionable lineup, trade, and auction decisions.
+Built with a strict separation between a pure Python statistical/optimization core (`engine/`) and an interactive 7-tab Streamlit dashboard (`app/`), the system turns raw match logs, live expected-goals (`xG`/`xA`/`xGA`) feeds, disciplinary & injury reports, penalty-taker hierarchies, smart starting-XI probabilities, historical coach data, and upcoming fixtures into actionable lineup, trade, auction, and matchday decisions.
 
 ---
 
@@ -13,8 +13,10 @@ Built with a strict separation between a pure Python statistical/optimization co
 - **Vectorized Monte Carlo Simulation (10,000 Scenarios)**: Fully vectorized NumPy engine (`< 0.5s` across all 7 Classic formations) simulating bivariate correlated `(MV, FM)` outcomes ($\rho = 0.65$), strict no-reuse bench substitutions, and discrete Defense Modifier thresholds (`+1 / +3 / +6`).
 - **Strategic Risk Profiles**: Supports **Balanced** (expected points), **Safe** (uncovered-risk & variance minimization targeting `P(>= 66)` floor), and **Upside** (variance-seeking targeting `P(>= 72 / 78)` ceiling).
 - **Marginal-Impact Trade Discovery**: Evaluates `1x1` and cross-role `2x2` trades across the full league using true starting-XI marginal gain ($\Delta V_{\text{real}}$), market-perceived value ($V_{\text{perceived}}$), long-term injury exclusion, and strict `3P / 8D / 8C / 6A` roster quota preservation.
-- **Hybrid Injury & Suspension Propagation**: Combines automated best-effort FotMob unavailability scraping with persistent manual overrides (`fonte = manual` always wins), propagating residual-season `xPV` discounts, `p_voto` caps, trade exclusions, and repair-auction cut recommendations end-to-end.
-- **Zero-Setup Demo Mode**: Automatically boots with a deterministic synthetic dataset (`data/demo/`, `< 100 KB`) when local private league files are absent, while seamlessly switching to private local data when present.
+- **Hybrid Injury, Suspension & Disciplinary Engine**: Combines deterministic local Excel red-card and yellow-accumulation (`5 / 10 / 15` yellows + `4 / 9 / 14` booked-risk diffidati) detection with FotMob unavailability scraping and absolute-priority manual overrides (`manual > auto_disciplinary > fotmob`).
+- **Smart Starting-XI Availability & Penalty-Taker Valuation**: Blends exponentially decayed 5-matchday appearance logs (`[1.00, 0.80, 0.60, 0.45, 0.30]`) with FotMob predicted/latest XI signals (`p_voto_auto`), and calibrates residual expected penalty-kick value (`penalty_xfm_adj`) without double-counting players who have already taken penalties.
+- **Quantitative Matchday Advisor**: Dedicated 7th tab surfacing pre-matchday roster alerts (suspensions, booked-risk starters, benched penalty takers, Defense Modifier risk), disjoint `G + 1` Start/Sit recommendations, and Buy-Low / Sell-High trade targets.
+- **Zero-Setup Demo Mode**: Automatically boots with a deterministic synthetic dataset (`data/demo/`, `< 110 KB`) when local private league files are absent, while seamlessly switching to private local data when present.
 
 ---
 
@@ -39,10 +41,14 @@ Built with a strict separation between a pure Python statistical/optimization co
 - **Trade Radar**: Filters for realistic win-win deals ($\Delta V_{\text{user}} \ge +0.40$, $\Delta V_{\text{opp}} \ge -0.35$, perceived equity $\ge -5\%$) ranked by an acceptability index (`0–100`), excluding long-term injured incoming targets (`giornate_stop >= 4`) by default.
 - **Repair Auction**: Scores cut candidates (`0–100`) across roster depth, remaining availability (`xPV`), injury severity, free-agent upgrade delta, and refund efficiency (`Qt.A` / `Qt.I` / `50%` / `1 cr`), then recalibrates fair prices and max bids via $\text{VOR}^{1.35}$ over the league's remaining credit pool.
 
-### 5. Injury & Suspension Propagation Engine (`engine/injuries.py`)
-- **Hybrid Ingestion & Priority Rules**: Fetches team unavailability across all 20 Serie A clubs from FotMob (`overview.lastLineupStats.unavailable`), maps player names to the canonical listone via `rapidfuzz`, and converts return dates to missed matchdays ($\lceil \Delta\text{days}/7 \rceil$). Persistent manual entries (`fonte = manual`) in `data/raw/infortuni.csv` always take precedence over automated refreshes — even when forcing a player back to `"Disponibile"`.
+### 5. Injury, Disciplinary & Smart Availability Engines (`engine/injuries.py`, `engine/probabili.py`, `engine/penalties.py`)
+- **Deterministic Disciplinary Auto-Suspensions & Diffidati**: Automatically detects red cards (`Esp >= 1`) and 5th/10th/15th yellow-card bans from the latest matchday log (`fonte = auto_disciplinary`), flags `diffidato` players at `4 / 9 / 14` yellows, and enforces strict precedence (`manual > auto_disciplinary > fotmob`).
 - **Residual-Season Valuation Discount**: Discounts only the future portion of expected appearances ($\text{xPV} = \text{PV} + \max(0, \text{xPV}_{\text{base}} - \text{PV}) \cdot \frac{\text{playable}}{\text{remaining}}$), automatically cascading into `Overall` and `PCA Classic` without distorting short 1-match suspensions while sharply repricing long-term or season-ending injuries.
-- **Cross-Engine Propagation**: Automatically sets `p_voto = 0.0` (`giornate_stop >= 1`) or `p_voto <= 0.35` (`"In dubbio"`) in Tab 3 when no manual weekend override exists, excludes `>= 4`-match injuries from incoming trade proposals (Tab 4) and repair-auction targets (Tab 5), and boosts `cut_score` for long-term/season-ending players.
+- **Smart Availability Decay (`p_voto_auto`)**: Combines exponentially decayed 5-matchday participation (`[1.00, 0.80, 0.60, 0.45, 0.30]`, 65% weight) with season rate (35%) and FotMob `G + 1` / latest starting-XI signals (`Titolare` / `Panchina`), enforcing `manual weekend override > injury/suspension > p_voto_auto`.
+- **Anti-Double-Count Penalty Taker Valuation**: Infers 1st/2nd penalty takers across all 20 clubs (with persistent manual overrides in `rigoristi.csv`) and adds only the residual unobserved penalty expectation (`clip((0.14 - min(Rc/PV, 0.14)) * 2.0, 0, 0.28)` for 1st takers, max `+0.05` for 2nd takers) to `xFM`.
+
+### 6. Quantitative Matchday Advisor (`engine/advisor.py`)
+- Synthesizes roster-specific pre-matchday alerts (suspensions, doubtful players, `diffidato` starters, benched 1st penalty takers, `< 4` healthy Defense Modifier defenders, falling playing-time trends), strictly disjoint `G + 1` Start/Sit profiles, and Buy-Low / Sell-High trade tables.
 
 ---
 
@@ -56,10 +62,14 @@ Built with a strict separation between a pure Python statistical/optimization co
 │   ├── tab_lineup.py          # Tab 3: Matchup calendar, strategy selector & Monte Carlo simulator
 │   ├── tab_trades.py          # Tab 4: Marginal-impact 1x1/2x2 trade radar & manual simulator
 │   ├── tab_repair.py          # Tab 5: Repair auction cut advisor & free-agent max-bid pricing
-│   └── tab_injuries.py        # Tab 6: Injury/suspension monitor & persistent manual overrides
+│   ├── tab_injuries.py        # Tab 6: Injury/suspension monitor & persistent manual overrides
+│   └── tab_advisor.py         # Tab 7: Pre-matchday alerts, Start/Sit G+1, Buy-Low/Sell-High & penalties
 ├── engine/
 │   ├── ingestion.py           # Excel parsers, FotMob/Understat/FBref loaders & fuzzy matching
-│   ├── injuries.py            # FotMob unavailability fetcher, manual priority merge & badges
+│   ├── injuries.py            # FotMob unavailability fetcher, disciplinary auto-bans & manual merge
+│   ├── penalties.py           # Automatic 20-club penalty hierarchy, manual overrides & xFM adjustment
+│   ├── probabili.py           # 5-matchday exponential decay availability & FotMob XI signal fetcher
+│   ├── advisor.py             # Roster alerts, Start/Sit matchday signals & Buy-Low/Sell-High engine
 │   ├── metrics.py             # Bayesian xMV/xFM, FIA, EMA Forma, Overall, PCA Classic, volatility
 │   ├── matchup.py             # Fixture lambdas, bookmaker Poisson inversion & role multipliers
 │   ├── monte_carlo.py         # Vectorized 10k-scenario correlated simulator
@@ -67,13 +77,13 @@ Built with a strict separation between a pure Python statistical/optimization co
 │   ├── trade_engine.py        # Marginal roster valuation & acceptable trade search
 │   └── repair_auction.py      # Free-agent extraction, cut-score engine & VOR repair pricing
 ├── scripts/
-│   ├── weekly_update.py       # End-to-end weekly CLI pipeline (FotMob stats, injuries & fixtures)
+│   ├── weekly_update.py       # End-to-end weekly CLI pipeline (FotMob stats, injuries, lineups & fixtures)
 │   ├── init_coaches_template.py # Matchday coach extraction + Wikipedia historical manager scraper
 │   └── generate_demo_data.py  # Deterministic anonymous synthetic dataset generator
 ├── data/
-│   └── demo/                  # Tracked lightweight synthetic dataset (< 100 KB) for instant Demo Mode
+│   └── demo/                  # Tracked lightweight synthetic dataset (< 110 KB) for instant Demo Mode
 ├── docs/                      # Mathematical & architectural specifications
-└── tests/                     # 75+ unit, integration, Monte Carlo & headless Streamlit AppTest tests
+└── tests/                     # 80+ unit, integration, Monte Carlo & headless Streamlit AppTest tests
 ```
 
 ---
@@ -97,7 +107,7 @@ pip install -r requirements.txt
 ```
 
 ### 2. Launch Dashboard (Instant Demo Mode)
-No private files are required to explore the full 6-tab platform:
+No private files are required to explore the full 7-tab platform:
 ```bash
 streamlit run app/main.py
 ```
@@ -124,9 +134,9 @@ All private league files under `data/raw/`, `data/processed/`, and `data/rosters
    ```bash
    python scripts/init_coaches_template.py --fetch-wikipedia --force
    ```
-4. **Run the weekly pipeline** (ingestion, FotMob live `xG`/`xA`, injuries/suspensions, `G + 1` fixtures, and Parquet build):
+4. **Run the weekly pipeline** (ingestion, FotMob live `xG`/`xA`, disciplinary & FotMob injuries, starting-XI signals, `G + 1` fixtures, and Parquet build):
    ```bash
-   python scripts/weekly_update.py --refresh-fotmob --refresh-fixtures --refresh-injuries
+   python scripts/weekly_update.py --refresh-fotmob --refresh-fixtures --refresh-injuries --refresh-lineups
    ```
 5. **Restart or refresh the dashboard** (`streamlit run app/main.py`): as soon as `data/processed/master_listone.parquet` and `data/rosters/*.json` exist, the app automatically switches from Demo Mode to your private local league.
 

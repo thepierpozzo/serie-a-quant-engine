@@ -22,12 +22,14 @@ from engine.metrics import (
     compute_all_metrics,
     recompute_metrics_after_injury_update,
 )
+from engine.penalties import infer_penalty_takers
 
 DEMO_DIR: Path = PROJECT_ROOT / "data" / "demo"
 DEMO_PARQUET_PATH: Path = DEMO_DIR / "master_listone_demo.parquet"
 DEMO_ROSTERS_PATH: Path = DEMO_DIR / "rosters_demo.json"
 DEMO_CALENDARIO_PATH: Path = DEMO_DIR / "calendario_demo.csv"
 DEMO_INFORTUNI_PATH: Path = DEMO_DIR / "infortuni_demo.csv"
+DEMO_RIGORISTI_PATH: Path = DEMO_DIR / "rigoristi_demo.csv"
 
 DEMO_SEED: int = 42
 DEMO_CURRENT_G: int = 13
@@ -154,9 +156,15 @@ def generate_demo_dataset(
             base_mv = {"P": 6.18, "D": 6.02, "C": 6.08, "A": 6.12}[role]
             mv = round(float(np.clip(base_mv + 0.35 * tier + 0.15 * c_str + rng.normal(0.0, 0.14), 5.20, 7.15)), 2) if pv > 0 else 0.0
 
-            amm = int(rng.binomial(max(pv, 0), 0.18 if role in ("D", "C") else 0.09)) if pv > 0 else 0
+            amm = int(rng.binomial(max(pv, 0), 0.22 if role in ("D", "C") else 0.11)) if pv > 0 else 0
+            # Assicura un numero realistico di diffidati (Amm == 4) per test e Demo Mode
+            if role in ("D", "C") and pv >= 10 and (pid % 17 == 0):
+                amm = 4
             esp = int(rng.binomial(max(pv, 0), 0.02)) if pv > 0 else 0
             au = 0
+            rc_pen = int(rng.binomial(2, 0.35)) if (role in ("A", "C") and tier > 0.45 and pv >= 8 and (pid % 3 == 0)) else 0
+            r_plus = int(rng.binomial(rc_pen, 0.80)) if rc_pen > 0 else 0
+            r_minus = rc_pen - r_plus
 
             if role == "P":
                 xga_per_90 = float(np.clip(1.28 - 0.35 * tier - 0.25 * c_str + rng.normal(0.0, 0.18), 0.55, 2.20))
@@ -194,9 +202,9 @@ def generate_demo_dataset(
                     "Gf": gf,
                     "Gs": gs,
                     "Rp": rp,
-                    "Rc": 0,
-                    "R+": 0,
-                    "R-": 0,
+                    "Rc": rc_pen,
+                    "R+": r_plus,
+                    "R-": r_minus,
                     "Ass": ass,
                     "Amm": amm,
                     "Esp": esp,
@@ -280,6 +288,8 @@ def generate_demo_dataset(
         coaches_map_path=out_dir / "_nonexistent_coaches.csv",
         pma_path=out_dir / "_nonexistent_pma.csv",
         infortuni_path=None,
+        rigoristi_path=None,
+        lineup_signals_path=None,
     )
 
     # Applica FIA sintetico per club/ruolo e ricalcola leggermente xMV/xFM coerenti
@@ -448,6 +458,12 @@ def generate_demo_dataset(
     infortuni_path = out_dir / "infortuni_demo.csv"
     infortuni_df.to_csv(infortuni_path, index=False)
 
+    # 5. Genera rigoristi_demo.csv (20 squadre)
+    rigoristi_df = infer_penalty_takers(master_df)
+    rigoristi_df["fonte"] = "demo"
+    rigoristi_path = out_dir / "rigoristi_demo.csv"
+    rigoristi_df.to_csv(rigoristi_path, index=False)
+
     # Applica lo sconto infermeria e salva il parquet demo aggiornato
     master_df = recompute_metrics_after_injury_update(
         master_df=master_df,
@@ -464,6 +480,7 @@ def generate_demo_dataset(
         "rosters": rosters_path,
         "calendario": cal_path,
         "infortuni": infortuni_path,
+        "rigoristi": rigoristi_path,
     }
 
 

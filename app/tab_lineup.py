@@ -110,12 +110,31 @@ def render_tab_lineup(
         preset = saved_presets.get(nm_clean) or saved_presets_lower.get(nm_clean.lower()) or MATCHUP_AUTO_LABEL
         initial_presets.append(preset if preset in MATCHUP_DIFFICULTY_PRESETS else MATCHUP_AUTO_LABEL)
 
+    rig_col = (
+        roster_view["rigorista_badge"].fillna("").astype(str).values
+        if "rigorista_badge" in roster_view.columns
+        else [""] * len(roster_view)
+    )
+    diff_col = (
+        roster_view["diffidato"].astype(bool).map(lambda d: "🟨" if d else "").values
+        if "diffidato" in roster_view.columns
+        else [""] * len(roster_view)
+    )
+    tit_col = (
+        roster_view["titolarita_tag"].astype(str).values
+        if "titolarita_tag" in roster_view.columns
+        else ["—"] * len(roster_view)
+    )
+
     editor_df = pd.DataFrame(
         {
             "R": roster_view["R"].astype(str).values,
             "Nome": roster_view["Nome"].astype(str).values,
             "Squadra": roster_view["Squadra"].astype(str).values,
+            "Titolarità": tit_col,
             "Infermeria": roster_view["infermeria_badge"].astype(str).values,
+            "Rig.": rig_col,
+            "Diff.": diff_col,
             "Partita": roster_view["avversario"].astype(str).values,
             "xFM": roster_view["xFM"].round(2).values,
             "xMV": roster_view["xMV"].round(2).values,
@@ -129,7 +148,7 @@ def render_tab_lineup(
     edited_df = st.data_editor(
         editor_df,
         hide_index=True,
-        disabled=["R", "Nome", "Squadra", "Infermeria", "Partita", "xFM", "xMV", "Mult. Auto"],
+        disabled=["R", "Nome", "Squadra", "Titolarità", "Infermeria", "Rig.", "Diff.", "Partita", "xFM", "xMV", "Mult. Auto"],
         column_config={
             "Mult. Auto": st.column_config.NumberColumn(
                 "Mult. Auto",

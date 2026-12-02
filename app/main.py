@@ -19,6 +19,7 @@ import openpyxl
 import pandas as pd
 import streamlit as st
 
+from app.tab_advisor import render_tab_advisor
 from app.tab_injuries import render_tab_injuries
 from app.tab_lineup import render_tab_lineup
 from app.tab_listone import render_tab_listone
@@ -39,11 +40,17 @@ from engine.lineup_optimizer import (
     load_roster_file,
 )
 from engine.matchup import DEFAULT_CALENDARIO_PATH, get_calendario_metadata
-from engine.metrics import detect_current_matchday, recompute_metrics_after_injury_update
+from engine.metrics import (
+    detect_current_matchday,
+    recompute_metrics_after_injury_update,
+    recompute_metrics_after_penalty_update,
+)
+from engine.penalties import DEFAULT_RIGORISTI_PATH
 from scripts.generate_demo_data import (
     DEMO_CALENDARIO_PATH,
     DEMO_INFORTUNI_PATH,
     DEMO_PARQUET_PATH,
+    DEMO_RIGORISTI_PATH,
     DEMO_ROSTERS_PATH,
     generate_demo_dataset,
 )
@@ -59,13 +66,22 @@ def _resolve_runtime_paths() -> tuple[Path, list[Path], Path, bool]:
     if not force_demo and MASTER_PARQUET_PATH.exists() and local_rosters:
         return MASTER_PARQUET_PATH, local_rosters, DEFAULT_CALENDARIO_PATH, False
 
-    if not DEMO_PARQUET_PATH.exists() or not DEMO_ROSTERS_PATH.exists() or not DEMO_INFORTUNI_PATH.exists():
+    if (
+        not DEMO_PARQUET_PATH.exists()
+        or not DEMO_ROSTERS_PATH.exists()
+        or not DEMO_INFORTUNI_PATH.exists()
+        or not DEMO_RIGORISTI_PATH.exists()
+    ):
         generate_demo_dataset()
     return DEMO_PARQUET_PATH, [DEMO_ROSTERS_PATH], DEMO_CALENDARIO_PATH, True
 
 
 def _resolve_infortuni_path(is_demo_mode: bool) -> Path:
     return DEMO_INFORTUNI_PATH if is_demo_mode else DEFAULT_INFORTUNI_PATH
+
+
+def _resolve_rigoristi_path(is_demo_mode: bool) -> Path:
+    return DEMO_RIGORISTI_PATH if is_demo_mode else DEFAULT_RIGORISTI_PATH
 
 
 @st.cache_data(show_spinner=False)
@@ -232,14 +248,25 @@ def main() -> None:
     master_df = _load_master_listone(str(active_parquet_path), parquet_mtime)
     current_g = detect_current_matchday(master_df)
     active_infortuni_path = _resolve_infortuni_path(is_demo_mode)
+    active_rigoristi_path = _resolve_rigoristi_path(is_demo_mode)
 
     demo_inj_override = st.session_state.get("demo_injuries_df") if is_demo_mode else None
+    demo_rig_override = st.session_state.get("demo_rigoristi_df") if is_demo_mode else None
+    demo_mutated = False
     if demo_inj_override is not None:
         master_df = recompute_metrics_after_injury_update(
             master_df=master_df,
             injuries_df=demo_inj_override,
             current_g=current_g,
         )
+        demo_mutated = True
+    if demo_rig_override is not None:
+        master_df = recompute_metrics_after_penalty_update(
+            master_df=master_df,
+            rigoristi_df=demo_rig_override,
+            current_g=current_g,
+        )
+        demo_mutated = True
 
     adv_source = _detect_advanced_source(master_df)
     last_updated_str = dt.datetime.fromtimestamp(parquet_mtime).strftime("%d/%m/%Y %H:%M")
@@ -330,7 +357,7 @@ def main() -> None:
             key=f"sidebar_mod_difesa_{selected_league_stem}",
         )
 
-    if demo_inj_override is not None:
+    if demo_mutated:
         league_summary = compute_league_department_summary(
             roster_data=roster_data,
             listone_df=master_df,
@@ -345,7 +372,7 @@ def main() -> None:
             modificatore_difesa=modificatore_difesa,
         )
 
-    tab1, tab2, tab3, tab4, tab5, tab6 = st.tabs(
+    tab1, tab2, tab3, tab4, tab5, tab6, tab7 = st.tabs(
         [
             "📊 Listone Dinamico",
             "🏟️ Multi-Rosa & Analisi Lega",
@@ -353,6 +380,7 @@ def main() -> None:
             "🔄 Radar Scambi",
             "🏷️ Asta di Riparazione",
             "🏥 Infermeria",
+            "💡 Consigli",
         ]
     )
 
@@ -404,6 +432,19 @@ def main() -> None:
             active_team=active_team,
             all_rostered_names=league_summary["all_rostered_names"],
             infortuni_path=active_infortuni_path,
+            parquet_path=None if is_demo_mode else active_parquet_path,
+            is_demo_mode=is_demo_mode,
+            on_data_updated=_clear_all_caches,
+        )
+
+    with tab7:
+        render_tab_advisor(
+            master_df=master_df,
+            roster_data=roster_data,
+            active_team=active_team,
+            modificatore_difesa=modificatore_difesa,
+            calendario_path=active_cal_path,
+            rigoristi_path=active_rigoristi_path,
             parquet_path=None if is_demo_mode else active_parquet_path,
             is_demo_mode=is_demo_mode,
             on_data_updated=_clear_all_caches,

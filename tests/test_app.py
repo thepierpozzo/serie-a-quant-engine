@@ -101,7 +101,7 @@ class TestEngineUIHelpers:
 
 
 class TestStreamlitAppSmoke:
-    def test_app_loads_all_six_tabs_without_exceptions(self) -> None:
+    def test_app_loads_all_seven_tabs_without_exceptions(self) -> None:
         app_path = Path(__file__).resolve().parent.parent / "app" / "main.py"
         assert app_path.exists()
 
@@ -109,7 +109,7 @@ class TestStreamlitAppSmoke:
         at.run()
 
         assert not at.exception, f"Eccezione durante il caricamento di app/main.py: {at.exception}"
-        assert len(at.tabs) == 6
+        assert len(at.tabs) == 7
 
         tab_labels = [t.label for t in at.tabs]
         assert any("Listone" in lbl for lbl in tab_labels)
@@ -118,6 +118,7 @@ class TestStreamlitAppSmoke:
         assert any("Scambi" in lbl for lbl in tab_labels)
         assert any("Riparazione" in lbl for lbl in tab_labels)
         assert any("Infermeria" in lbl for lbl in tab_labels)
+        assert any("Consigli" in lbl for lbl in tab_labels)
 
         # Verifica stato sidebar
         sidebar_md = "\n".join(m.value for m in at.sidebar.markdown)
@@ -153,19 +154,23 @@ class TestStreamlitAppSmoke:
         inj_path = app_main._resolve_infortuni_path(is_demo)
         assert inj_path.exists() and inj_path.name == "infortuni_demo.csv"
 
+        rig_path = app_main._resolve_rigoristi_path(is_demo)
+        assert rig_path.exists() and rig_path.name == "rigoristi_demo.csv"
+
         demo_df = pd.read_parquet(pq_path)
         demo_rosters = load_roster_file(roster_files[0])
         assert len(demo_df) >= 200
         assert len(demo_rosters["rose"]) == 8
         assert "Alpha FC" in demo_rosters["rose"]
-        assert "stato_infermeria" in demo_df.columns
+        for col in ("stato_infermeria", "diffidato", "rigorista_rank", "p_voto_auto", "titolarita_tag"):
+            assert col in demo_df.columns
         assert int((demo_df["stato_infermeria"] != "Disponibile").sum()) >= 8
 
-        # Verifica rendering end-to-end dell'app in Demo Mode su tutte le 6 tab
+        # Verifica rendering end-to-end dell'app in Demo Mode su tutte le 7 tab
         monkeypatch.setenv("QUANT_DEMO_MODE", "1")
         app_path = Path(__file__).resolve().parent.parent / "app" / "main.py"
         at = AppTest.from_file(app_path, default_timeout=25)
         at.run()
         assert not at.exception, f"Eccezione in Demo Mode: {at.exception}"
-        assert len(at.tabs) == 6
+        assert len(at.tabs) == 7
         assert any("Demo Mode" in info.value for info in at.sidebar.info)

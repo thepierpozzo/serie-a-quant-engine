@@ -1,11 +1,11 @@
 Giornata,Casa,Trasferta,Data_Ora,lambda_casa,lambda_trasferta,quota_1,quota_X,quota_2,quota_over25,fonte
-14,Genoa,Cagliari,2026-12-04 20:45,0.813,1.675,,,,,demo
-14,Venezia,Juventus,2026-12-05 15:00,1.433,1.168,,,,,demo
-14,Inter,Atalanta,2026-12-05 18:00,1.701,0.948,,,,,demo
-14,Como,Bologna,2026-12-05 20:45,0.952,1.561,,,,,demo
-14,Lecce,Monza,2026-12-06 12:30,1.114,1.429,,,,,demo
-14,Torino,Udinese,2026-12-06 15:00,1.431,1.169,,,,,demo
-14,Milan,Fiorentina,2026-12-06 18:00,1.701,0.948,,,,,demo
-14,Lazio,Napoli,2026-12-06 20:45,1.548,1.073,,,,,demo
-14,Sassuolo,Frosinone,2026-12-07 18:30,1.149,1.4,,,,,demo
-14,Roma,Parma,2026-12-07 20:45,1.437,1.164,,,,,demo
+14,Venezia,Frosinone,2026-12-04 20:45,1.39,1.203,,,,,demo
+14,Monza,Genoa,2026-12-05 15:00,1.942,0.751,,,,,demo
+14,Cagliari,Como,2026-12-05 18:00,2.14,0.589,,,,,demo
+14,Sassuolo,Juventus,2026-12-05 20:45,1.192,1.365,,,,,demo
+14,Inter,Lecce,2026-12-06 12:30,1.825,0.847,,,,,demo
+14,Parma,Fiorentina,2026-12-06 15:00,1.589,1.04,,,,,demo
+14,Lazio,Udinese,2026-12-06 18:00,1.623,1.012,,,,,demo
+14,Bologna,Milan,2026-12-06 20:45,1.353,1.233,,,,,demo
+14,Atalanta,Napoli,2026-12-07 18:30,1.399,1.195,,,,,demo
+14,Torino,Roma,2026-12-07 20:45,1.349,1.236,,,,,demo

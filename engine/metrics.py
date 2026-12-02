@@ -22,13 +22,26 @@ from engine.ingestion import (
 )
 from engine.injuries import (
     DEFAULT_INFORTUNI_PATH,
+    DIFFIDATI_YELLOW_COUNTS,
     LONG_TERM_STOP_THRESHOLD,
     STATO_DISPONIBILE,
     STATO_IN_DUBBIO,
     STATO_SQUALIFICATO,
     STATO_STAGIONE_FINITA,
+    detect_disciplinary_suspensions,
     load_injuries,
+    merge_injuries_with_manual,
     normalize_injury_status,
+)
+from engine.penalties import (
+    DEFAULT_RIGORISTI_PATH,
+    compute_penalty_adjustments,
+    resolve_penalty_takers,
+)
+from engine.probabili import (
+    DEFAULT_LINEUP_SIGNALS_PATH,
+    classify_titolarita_tag,
+    compute_smart_probabili,
 )
 
 logger = logging.getLogger(__name__)
@@ -1319,6 +1332,54 @@ def apply_injury_discount(
     out["rientro_stimato"] = rientri
     out["motivo_stop"] = motivi
     out["fonte_infermeria"] = fonti
+
+    # Aggiorna il tag titolarità se p_voto_auto è presente
+    if "p_voto_auto" in out.columns:
+        p_auto_vals = pd.to_numeric(out["p_voto_auto"], errors="coerce").fillna(0.0).to_numpy(dtype=float)
+        new_tags: list[str] = []
+        for p_a, st_i, sp_i in zip(p_auto_vals, stati, stops):
+            if sp_i >= 1:
+                p_eff = 0.0
+            elif st_i == STATO_IN_DUBBIO:
+                p_eff = min(float(p_a), 0.35)
+            else:
+                p_eff = float(p_a)
+            new_tags.append(classify_titolarita_tag(p_eff))
+        out["titolarita_tag"] = new_tags
+
+    return out
+
+
+def apply_penalty_takers_adjustment(
+    df: pd.DataFrame,
+    rigoristi_df: pd.DataFrame | None,
+) -> pd.DataFrame:
+    """Applica `rigorista_rank`, `rigorista_badge` e `penalty_xfm_adj` a `xFM` senza doppio conteggio."""
+    out = df.copy()
+    if out.empty:
+        return out
+
+    if "xFM_base" in out.columns:
+        xfm_base = pd.to_numeric(out["xFM_base"], errors="coerce").fillna(
+            pd.to_numeric(out["xFM"], errors="coerce").fillna(0.0)
+        ).to_numpy(dtype=float)
+    else:
+        xfm_base = pd.to_numeric(out["xFM"], errors="coerce").fillna(0.0).to_numpy(dtype=float)
+
+    pen_df = compute_penalty_adjustments(out, rigoristi_df)
+    adjs = pen_df["penalty_xfm_adj"].to_numpy(dtype=float)
+    xfm_new = xfm_base + adjs
+
+    pv_col = "PV" if "PV" in out.columns else "Pv"
+    pv_vals = pd.to_numeric(out[pv_col], errors="coerce").fillna(0.0).to_numpy(dtype=float)
+    fm_vals = pd.to_numeric(out["FM"], errors="coerce").fillna(0.0).to_numpy(dtype=float)
+
+    out["xFM_base"] = np.round(xfm_base, 3)
+    out["rigorista_rank"] = pen_df["rigorista_rank"].to_numpy(dtype=int)
+    out["rigorista_badge"] = pen_df["rigorista_badge"].astype(str).values
+    out["penalty_xfm_adj"] = np.round(adjs, 4)
+    out["xFM"] = np.round(xfm_new, 3)
+    out["Under/Over"] = np.round(np.where(pv_vals > 0, fm_vals - xfm_new, 0.0), 3)
     return out
 
 
@@ -1351,6 +1412,35 @@ def recompute_metrics_after_injury_update(
     return updated
 
 
+def recompute_metrics_after_penalty_update(
+    master_df: pd.DataFrame,
+    rigoristi_df: pd.DataFrame | None,
+    current_g: int | None = None,
+    budget_asta: int = 500,
+    num_squadre: int = 8,
+) -> pd.DataFrame:
+    """Riapplica la gerarchia rigoristi a `master_df` (senza doppio conteggio) e ricalcola `xFM`, `Overall`, `PCA Classic`."""
+    if master_df.empty:
+        return master_df.copy()
+    g = detect_current_matchday(master_df) if current_g is None else int(np.clip(current_g, 1, N_TOT))
+    updated = apply_penalty_takers_adjustment(master_df, rigoristi_df)
+    updated["Overall"] = compute_overall(updated, current_g=g)
+    updated["PCA Classic"] = compute_pca_classic(
+        updated, budget_asta=budget_asta, num_squadre=num_squadre
+    )
+    role_rank = {r: idx for idx, r in enumerate(ROLE_ORDER)}
+    updated["_role_rank"] = updated["R"].map(role_rank)
+    updated = (
+        updated.sort_values(
+            by=["_role_rank", "Overall", "xFM", "FM"],
+            ascending=[True, False, False, False],
+        )
+        .drop(columns=["_role_rank"])
+        .reset_index(drop=True)
+    )
+    return updated
+
+
 def compute_all_metrics(
     listone_df: pd.DataFrame,
     storico_df: pd.DataFrame | None = None,
@@ -1362,16 +1452,30 @@ def compute_all_metrics(
     pma_path: Path | str = DEFAULT_ASTE_PMA_PATH,
     infortuni_path: Path | str | None = DEFAULT_INFORTUNI_PATH,
     infortuni_df: pd.DataFrame | None = None,
+    rigoristi_path: Path | str | None = DEFAULT_RIGORISTI_PATH,
+    rigoristi_df: pd.DataFrame | None = None,
+    save_rigoristi_csv: bool = False,
+    lineup_signals_path: Path | str | None = DEFAULT_LINEUP_SIGNALS_PATH,
+    lineup_signals_df: pd.DataFrame | None = None,
 ) -> tuple[pd.DataFrame, dict[str, Any]]:
     """Calcola tutte le metriche dell'algoritmo Classic sul listone completo.
 
     Restituisce:
         - DataFrame completo ordinato per ruolo (`P`, `D`, `C`, `A`) e `Overall` decrescente.
         - Dizionario `metadata` con `G`, `understat_active`, `budget_asta`, `num_squadre`,
-          e conteggi infermeria.
+          conteggi infermeria, diffidati, rigoristi e probabili smart.
     """
     df = _standardize_base_columns(listone_df)
     g = detect_current_matchday(df, voti_giornate_df) if current_g is None else int(np.clip(current_g, 1, N_TOT))
+
+    # Colonne disciplinari (ammonizioni cumulate e stato diffidato)
+    amm_vals = (
+        pd.to_numeric(df["Amm"], errors="coerce").fillna(0).clip(lower=0).astype(int)
+        if "Amm" in df.columns
+        else pd.Series(0, index=df.index, dtype=int)
+    )
+    df["ammonizioni"] = amm_vals
+    df["diffidato"] = amm_vals.isin(DIFFIDATI_YELLOW_COUNTS)
 
     role_mv_prior, role_fm_prior, role_bonus_prior = _compute_role_priors(df)
 
@@ -1399,13 +1503,49 @@ def compute_all_metrics(
     df["Under/Over"] = proj_df["Under/Over"]
     df["xPV"] = proj_df["xPV"]
 
-    # Propaga infermeria / squalificati prima di Overall e PCA Classic
-    resolved_inj_df = (
-        infortuni_df
-        if infortuni_df is not None
-        else (load_injuries(infortuni_path) if infortuni_path is not None else None)
-    )
+    # Auto-squalifiche deterministiche + infermeria (manual > auto_disciplinary > fotmob)
+    auto_disc_df = detect_disciplinary_suspensions(df, voti_giornate_df)
+    if infortuni_df is not None:
+        resolved_inj_df = infortuni_df
+    elif infortuni_path is not None:
+        existing_inj = load_injuries(infortuni_path)
+        if not auto_disc_df.empty:
+            resolved_inj_df = merge_injuries_with_manual(
+                fotmob_df=existing_inj[existing_inj["fonte"].isin(["fotmob", "demo"])] if not existing_inj.empty else existing_inj,
+                existing_csv_path=infortuni_path,
+                auto_disciplinary_df=auto_disc_df,
+            )
+        else:
+            resolved_inj_df = existing_inj
+    else:
+        resolved_inj_df = auto_disc_df if not auto_disc_df.empty else None
+
     df = apply_injury_discount(df, resolved_inj_df, current_g=g)
+
+    # Probabili smart (decay 5G + segnali XI FotMob + tag titolarità)
+    prob_df = compute_smart_probabili(
+        listone_df=df,
+        voti_giornate_df=voti_giornate_df,
+        current_g=g,
+        lineup_signals_df=lineup_signals_df,
+        lineup_signals_path=lineup_signals_path,
+    )
+    df["p_voto_auto"] = prob_df["p_voto_auto"]
+    df["p_voto_recente"] = prob_df["p_voto_recente"]
+    df["trend_titolarita"] = prob_df["trend_titolarita"]
+    df["fotmob_xi_status"] = prob_df["fotmob_xi_status"]
+    df["titolarita_tag"] = prob_df["titolarita_tag"]
+
+    # Rigoristi automatici + override manuali + calibrazione anti-doppio conteggio su xFM
+    # Calcola un Overall preliminare per supportare il fallback offensivo su squadre a 0 rigori
+    df["Overall"] = compute_overall(df, current_g=g)
+    resolved_rig_df = resolve_penalty_takers(
+        master_df=df,
+        csv_path=rigoristi_path,
+        rigoristi_df=rigoristi_df,
+        save_csv=save_rigoristi_csv,
+    )
+    df = apply_penalty_takers_adjustment(df, resolved_rig_df)
 
     df["Overall"] = compute_overall(df, current_g=g)
     df["PMA Classic"] = load_pma_classic(df, pma_path=pma_path, budget_asta=budget_asta)
@@ -1441,8 +1581,12 @@ def compute_all_metrics(
     injuries_unavailable = int((df["giornate_stop"] >= 1).sum())
     injuries_doubtful = int((df["stato_infermeria"] == STATO_IN_DUBBIO).sum())
     injuries_suspended = int((df["stato_infermeria"] == STATO_SQUALIFICATO).sum())
+    injuries_auto_disciplinary = int((df["fonte_infermeria"] == "auto_disciplinary").sum())
     injuries_long_term = int((df["giornate_stop"] >= LONG_TERM_STOP_THRESHOLD).sum())
     injuries_manual = int((df["fonte_infermeria"] == "manual").sum())
+    diffidati_count = int(df["diffidato"].sum())
+    rigoristi_rank1_count = int((df["rigorista_rank"] == 1).sum())
+    fotmob_xi_covered = int((df["fotmob_xi_status"] != "Sconosciuto").sum())
 
     metadata: dict[str, Any] = {
         "G": g,
@@ -1455,8 +1599,12 @@ def compute_all_metrics(
         "injuries_unavailable": injuries_unavailable,
         "injuries_doubtful": injuries_doubtful,
         "injuries_suspended": injuries_suspended,
+        "injuries_auto_disciplinary": injuries_auto_disciplinary,
         "injuries_long_term": injuries_long_term,
         "injuries_manual": injuries_manual,
+        "diffidati_count": diffidati_count,
+        "rigoristi_rank1_count": rigoristi_rank1_count,
+        "fotmob_xi_covered": fotmob_xi_covered,
         "budget_asta": budget_asta,
         "num_squadre": num_squadre,
         "num_players": len(df),
