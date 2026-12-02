@@ -1,0 +1,22 @@
+# Python & virtual environment
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# OS & environment
+.DS_Store
+.env
+*.log
+
+# Private local league data (never commit)
+data/raw/
+data/processed/
+data/rosters/
+*.xlsx
+*.parquet
+
+# Track lightweight anonymous demo dataset
+!data/demo/
+!data/demo/**
+GEMINI.md

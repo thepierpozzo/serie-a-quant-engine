@@ -1,0 +1,224 @@
+"""Aggiornamento settimanale: ingestion dati + calcolo metriche -> master_listone.parquet."""
+
+from __future__ import annotations
+
+import argparse
+import logging
+import sys
+from pathlib import Path
+
+# Garantisce l'import di `engine/` anche quando eseguito come `python scripts/weekly_update.py`
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+
+import pandas as pd
+
+from engine.ingestion import (
+    DATA_PROCESSED_DIR,
+    DEFAULT_CALENDARIO_QUOTE_PATH,
+    fetch_fotmob_fixtures_and_table,
+    run_ingestion,
+)
+from engine.matchup import get_calendario_metadata, load_calendario_quote
+from engine.metrics import N_TOT, ROLE_ORDER, compute_all_metrics
+
+DEFAULT_OUTPUT_PARQUET = DATA_PROCESSED_DIR / "master_listone.parquet"
+ROLE_LABELS: dict[str, str] = {
+    "P": "PORTIERI (P)",
+    "D": "DIFENSORI (D)",
+    "C": "CENTROCAMPISTI (C)",
+    "A": "ATTACCANTI (A)",
+}
+
+
+def _format_table(df: pd.DataFrame, columns: list[str]) -> str:
+    view = df[columns].copy()
+    for col in view.columns:
+        if pd.api.types.is_float_dtype(view[col]):
+            if col == "Overall":
+                view[col] = view[col].map(lambda v: f"{v:5.1f}" if pd.notna(v) else "  NaN")
+            elif col in ("Forma", "PCA Classic"):
+                view[col] = view[col].map(lambda v: f"{v:5.1f}" if pd.notna(v) else "  NaN")
+            elif col == "Under/Over":
+                view[col] = view[col].map(lambda v: f"{v:+6.2f}" if pd.notna(v) else "   NaN")
+            else:
+                view[col] = view[col].map(lambda v: f"{v:5.2f}" if pd.notna(v) else "  NaN")
+    return view.to_string(index=False)
+
+
+def print_summary(master_df: pd.DataFrame, metadata: dict[str, object], output_path: Path) -> None:
+    """Stampa un riepilogo leggibile della pipeline settimanale."""
+    g = metadata["G"]
+    adv_source = str(metadata.get("advanced_source", "fallback")).lower()
+    source_labels = {
+        "understat": "UNDERSTAT LIVE (xG/xA)",
+        "fotmob_live": "FOTMOB LIVE (xG/xA/xGA)",
+        "fotmob_cache": "FOTMOB CACHE (xG/xA/xGA)",
+        "fbref": "FBREF CSV — Piano B (xG/xAG/PSxG)",
+        "fallback": "FALLBACK CONSERVATIVO (shrinkage bonus/malus)",
+    }
+    us_status = source_labels.get(adv_source, adv_source.upper())
+    has_adv_val = pd.Series(False, index=master_df.index)
+    if "xG" in master_df.columns:
+        has_adv_val = has_adv_val | master_df["xG"].notna()
+    if "xGA" in master_df.columns:
+        has_adv_val = has_adv_val | master_df["xGA"].notna()
+    pv_pos_mask = master_df["PV"] >= 1
+    matched_active = int((pv_pos_mask & has_adv_val).sum())
+    active_total = int(pv_pos_mask.sum())
+    matched_total = int(has_adv_val.sum())
+
+    fia_players = int((master_df["FIA"].abs() > 1e-6).sum()) if "FIA" in master_df.columns else 0
+    fia_teams = (
+        int(master_df.loc[master_df["FIA"].abs() > 1e-6, "Squadra"].nunique())
+        if "FIA" in master_df.columns and "Squadra" in master_df.columns
+        else 0
+    )
+    total_teams = int(master_df["Squadra"].nunique()) if "Squadra" in master_df.columns else 0
+    fia_label = (
+        f"ATTIVO ({fia_teams}/{total_teams} allenatori, {fia_players}/{len(master_df)} giocatori)"
+        if fia_players > 0
+        else "inattivo (0.0)"
+    )
+    pma_count = int(master_df["PMA Classic"].notna().sum()) if "PMA Classic" in master_df.columns else 0
+
+    print("\n" + "=" * 84)
+    print("  SERIE A QUANT ENGINE — AGGIORNAMENTO SETTIMANALE")
+    print("=" * 84)
+    print(f"  Giornata corrente rilevata : G = {g} / 38")
+    print(f"  Sorgente xG / xA           : {us_status}")
+    if adv_source != "fallback":
+        pct = (100.0 * matched_active / active_total) if active_total > 0 else 0.0
+        print(
+            f"  Copertura match xG/xA/xGA  : {matched_active}/{active_total} con PV>=1 ({pct:.1f}%) "
+            f"| {matched_total}/{len(master_df)} totali"
+        )
+    print(f"  FIA Allenatori / PMA Aste  : FIA {fia_label} | PMA {pma_count}/{len(master_df)}")
+    cal_meta = metadata.get("calendario_meta")
+    if isinstance(cal_meta, dict) and cal_meta.get("disponibile"):
+        g_cal = cal_meta.get("giornata")
+        g_str = f"Giornata {g_cal}" if g_cal is not None else "Giornata N/D"
+        print(
+            f"  Calendario Matchup         : {g_str} ({cal_meta.get('num_partite', 0)} partite — {cal_meta.get('fonte', 'FotMob')})"
+        )
+    else:
+        print("  Calendario Matchup         : non disponibile (moltiplicatore neutro 1.00)")
+    print(f"  Giocatori elaborati        : {len(master_df)}")
+    print(f"  Budget / Squadre PCA       : {metadata['budget_asta']} crediti × {metadata['num_squadre']} squadre")
+    print(f"  Dataset salvato in         : {output_path}")
+    print("=" * 84)
+
+    top_cols = ["Nome", "Squadra", "PV", "FM", "xFM", "Under/Over", "Forma", "PCA Classic", "Overall"]
+    for role in ROLE_ORDER:
+        sub = master_df[master_df["R"] == role].head(5)
+        print(f"\n--- TOP 5 {ROLE_LABELS[role]} (per Overall) ---")
+        print(_format_table(sub, top_cols))
+
+    active = master_df[master_df["PV"] >= 5].copy()
+    movers_cols = ["R", "Nome", "Squadra", "PV", "FM", "xFM", "Under/Over", "Forma", "Overall"]
+
+    print("\n--- TOP 5 BUY-LOW (Under/Over più negativo, PV >= 5) ---")
+    buy_low = active.sort_values("Under/Over", ascending=True).head(5)
+    print(_format_table(buy_low, movers_cols))
+
+    print("\n--- TOP 5 SELL-HIGH (Under/Over più positivo, PV >= 5) ---")
+    sell_high = active.sort_values("Under/Over", ascending=False).head(5)
+    print(_format_table(sell_high, movers_cols))
+    print("")
+
+
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description="Esegue ingestion dati e calcolo metriche del listone Fantacalcio Classic."
+    )
+    parser.add_argument(
+        "--refresh-understat",
+        action="store_true",
+        help="Forza un nuovo tentativo di download da Understat (ignora eventuale cache).",
+    )
+    parser.add_argument(
+        "--refresh-fotmob",
+        action="store_true",
+        help="Forza il download live da FotMob (di default si aggiorna se la cache manca o ha >5 giorni).",
+    )
+    parser.add_argument(
+        "--refresh-fixtures",
+        action="store_true",
+        help="Forza il download del calendario/forza squadre della prossima giornata (G+1) da FotMob.",
+    )
+    parser.add_argument(
+        "--force-fixtures",
+        action="store_true",
+        help="Sovrascrive anche eventuali quote manuali già presenti in calendario_quote.csv.",
+    )
+    parser.add_argument(
+        "--budget",
+        type=int,
+        default=500,
+        help="Budget asta per squadra usato nel calcolo PCA Classic (default: 500).",
+    )
+    parser.add_argument(
+        "--num-squadre",
+        type=int,
+        default=8,
+        help="Numero di squadre nella lega per il calcolo VOR/PCA (default: 8).",
+    )
+    parser.add_argument(
+        "--output",
+        type=Path,
+        default=DEFAULT_OUTPUT_PARQUET,
+        help=f"Percorso output Parquet (default: {DEFAULT_OUTPUT_PARQUET}).",
+    )
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> int:
+    logging.basicConfig(level=logging.WARNING, format="%(levelname)s: %(message)s")
+    args = parse_args(argv)
+
+    ingested = run_ingestion(
+        force_refresh_understat=args.refresh_understat,
+        force_refresh_fotmob=args.refresh_fotmob,
+        verbose=False,
+    )
+    master_df, metadata = compute_all_metrics(
+        listone_df=ingested["listone"],
+        storico_df=ingested["storico"],
+        voti_giornate_df=ingested["voti_giornate"],
+        budget_asta=args.budget,
+        num_squadre=args.num_squadre,
+    )
+
+    output_path: Path = args.output
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    master_df.to_parquet(output_path, index=False)
+
+    # Aggiorna calendario/matchup per G+1 (attivo di default se manca o giornata < G+1)
+    target_round = min(int(metadata["G"]) + 1, N_TOT)
+    existing_cal = load_calendario_quote(DEFAULT_CALENDARIO_QUOTE_PATH)
+    existing_meta = get_calendario_metadata(existing_cal)
+    existing_round = existing_meta.get("giornata")
+    needs_fixtures = (
+        bool(args.refresh_fixtures)
+        or bool(args.force_fixtures)
+        or not existing_meta.get("disponibile")
+        or existing_round is None
+        or int(existing_round) < target_round
+    )
+    if needs_fixtures:
+        cal_df = fetch_fotmob_fixtures_and_table(
+            target_round=target_round,
+            output_path=DEFAULT_CALENDARIO_QUOTE_PATH,
+            force_fixtures=bool(args.force_fixtures),
+        )
+        metadata["calendario_meta"] = get_calendario_metadata(cal_df)
+    else:
+        metadata["calendario_meta"] = existing_meta
+
+    print_summary(master_df, metadata, output_path)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

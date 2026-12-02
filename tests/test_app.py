@@ -1,0 +1,156 @@
+"""Smoke test headless Streamlit (AppTest) e test helper UI in engine/."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pandas as pd
+import pytest
+from streamlit.testing.v1 import AppTest
+
+from engine.lineup_optimizer import compute_league_department_summary, load_roster_file
+from engine.matchup import enrich_with_matchup
+from engine.trade_engine import simulate_manual_trade
+
+
+def _resolve_active_dataset_paths() -> tuple[Path, Path]:
+    real_master = Path("data/processed/master_listone.parquet")
+    real_roster = Path("data/rosters/lega_principale.json")
+    if real_master.exists() and real_roster.exists():
+        return real_master, real_roster
+    return Path("data/demo/master_listone_demo.parquet"), Path("data/demo/rosters_demo.json")
+
+
+class TestEngineUIHelpers:
+    def test_league_department_summary_real_data(self) -> None:
+        master_path, roster_path = _resolve_active_dataset_paths()
+        master_df = pd.read_parquet(master_path)
+        league = load_roster_file(roster_path)
+        teams = list(league["rose"].keys())
+        first_team = teams[0]
+
+        summary = compute_league_department_summary(league, master_df, modificatore_difesa=True)
+        assert len(summary["teams"]) == len(teams)
+        assert len(summary["all_rostered_names"]) > 0
+        assert first_team in summary["teams"]
+
+        for role in ("P", "D", "C", "A"):
+            assert summary["league_avg"][role] > 40.0
+            assert summary["league_best"][role]["valore"] >= summary["league_avg"][role]
+            assert summary["league_best"][role]["squadra"] in summary["teams"]
+
+    def test_simulate_manual_trade_valid_and_role_mismatch(self) -> None:
+        master_path, roster_path = _resolve_active_dataset_paths()
+        master_df = pd.read_parquet(master_path)
+        league = load_roster_file(roster_path)
+        teams = list(league["rose"].keys())
+        team_u, team_o = teams[0], teams[1]
+
+        by_name = master_df.set_index("Nome")
+
+        def _pick_by_role(team_key: str, role: str) -> str:
+            for item in league["rose"][team_key]:
+                nm = item["nome"] if isinstance(item, dict) else str(item)
+                if nm in by_name.index and str(by_name.loc[nm, "R"]) == role:
+                    return nm
+            raise AssertionError(f"Nessun {role} trovato in {team_key}")
+
+        u_c, u_a = _pick_by_role(team_u, "C"), _pick_by_role(team_u, "A")
+        o_c, o_a = _pick_by_role(team_o, "C"), _pick_by_role(team_o, "A")
+
+        # Scambio valido 2x2 trasversale (C+A <-> C+A)
+        sim_ok = simulate_manual_trade(
+            listone_df=master_df,
+            roster_data=league,
+            squadra_utente=team_u,
+            avversario=team_o,
+            ceduti_names=[u_c, u_a],
+            ricevuti_names=[o_c, o_a],
+            modificatore_difesa=True,
+        )
+        assert sim_ok["valido"] is True
+        assert sim_ok["errore"] is None
+        assert len(sim_ok["titolari_utente_dopo"]["titolari"]) == 11
+        assert len(sim_ok["titolari_avversario_dopo"]["titolari"]) == 11
+
+        # Scambio non valido (quote ruoli diverse: C per A)
+        sim_bad = simulate_manual_trade(
+            listone_df=master_df,
+            roster_data=league,
+            squadra_utente=team_u,
+            avversario=team_o,
+            ceduti_names=[u_c],
+            ricevuti_names=[o_a],
+            modificatore_difesa=True,
+        )
+        assert sim_bad["valido"] is False
+        assert "Quote ruoli" in str(sim_bad["errore"])
+
+    def test_multiplier_override_in_matchup(self) -> None:
+        master_path, _ = _resolve_active_dataset_paths()
+        master_df = pd.read_parquet(master_path).head(5)
+        target_name = str(master_df.iloc[0]["Nome"])
+        enriched = enrich_with_matchup(
+            master_df,
+            multiplier_override={target_name: 1.10},
+        )
+        row = enriched[enriched["Nome"] == target_name].iloc[0]
+        assert row["moltiplicatore_matchup"] == pytest.approx(1.10)
+        expected_xfm_m = (0.75 * row["xFM"] + 0.25 * row["Forma_grezza"]) * 1.10
+        assert row["xFM_match"] == pytest.approx(expected_xfm_m, abs=1e-2)
+
+
+class TestStreamlitAppSmoke:
+    def test_app_loads_all_four_tabs_without_exceptions(self) -> None:
+        app_path = Path(__file__).resolve().parent.parent / "app" / "main.py"
+        assert app_path.exists()
+
+        at = AppTest.from_file(app_path, default_timeout=20)
+        at.run()
+
+        assert not at.exception, f"Eccezione durante il caricamento di app/main.py: {at.exception}"
+        assert len(at.tabs) == 5
+
+        tab_labels = [t.label for t in at.tabs]
+        assert any("Listone" in lbl for lbl in tab_labels)
+        assert any("Multi-Rosa" in lbl for lbl in tab_labels)
+        assert any("Formazione" in lbl for lbl in tab_labels)
+        assert any("Scambi" in lbl for lbl in tab_labels)
+        assert any("Riparazione" in lbl for lbl in tab_labels)
+
+        # Verifica stato sidebar
+        sidebar_md = "\n".join(m.value for m in at.sidebar.markdown)
+        assert "G = 13" in sidebar_md
+        assert "606" in sidebar_md
+
+        # Verifica interazione Tab 1 (filtro ruolo + solo svincolati)
+        at.selectbox(key="listone_role_filter").select("A")
+        at.checkbox(key="listone_only_free").check()
+        at.run()
+        assert not at.exception
+
+        # Verifica interazione Tab 4 (clic su "Analizza Scambi")
+        at.button(key="run_trades_btn").click()
+        at.run()
+        assert not at.exception
+        assert len(at.expander) >= 2  # expander rosa manuale + almeno una proposta di scambio
+
+    def test_demo_mode_fallback_when_local_data_missing(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import app.main as app_main
+
+        monkeypatch.setattr(app_main, "MASTER_PARQUET_PATH", tmp_path / "missing.parquet")
+        monkeypatch.setattr(app_main, "DATA_ROSTERS_DIR", tmp_path / "empty_rosters")
+
+        pq_path, roster_files, cal_path, is_demo = app_main._resolve_runtime_paths()
+        assert is_demo is True
+        assert pq_path.exists() and pq_path.name == "master_listone_demo.parquet"
+        assert len(roster_files) == 1 and roster_files[0].name == "rosters_demo.json"
+        assert cal_path.exists() and cal_path.name == "calendario_demo.csv"
+
+        demo_df = pd.read_parquet(pq_path)
+        demo_rosters = load_roster_file(roster_files[0])
+        assert len(demo_df) >= 200
+        assert len(demo_rosters["rose"]) == 8
+        assert "Alpha FC" in demo_rosters["rose"]

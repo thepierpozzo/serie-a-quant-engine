@@ -1,0 +1,1424 @@
+{
+  "nome_lega": "Demo League (Synthetic)",
+  "budget_asta": 500,
+  "modificatore_difesa": true,
+  "squadra_utente": "Alpha FC",
+  "rose": {
+    "Alpha FC": [
+      {
+        "nome": "Bergstrom",
+        "costo": 23,
+        "id_fantacalcio": 1016,
+        "ruolo": "P",
+        "squadra_serie_a": "Milan"
+      },
+      {
+        "nome": "Leone A.",
+        "costo": 9,
+        "id_fantacalcio": 1014,
+        "ruolo": "P",
+        "squadra_serie_a": "Inter"
+      },
+      {
+        "nome": "Conti A.",
+        "costo": 5,
+        "id_fantacalcio": 1009,
+        "ruolo": "P",
+        "squadra_serie_a": "Torino"
+      },
+      {
+        "nome": "Greco A.",
+        "costo": 6,
+        "id_fantacalcio": 1085,
+        "ruolo": "D",
+        "squadra_serie_a": "Torino"
+      },
+      {
+        "nome": "Moretti A.",
+        "costo": 12,
+        "id_fantacalcio": 1035,
+        "ruolo": "D",
+        "squadra_serie_a": "Torino"
+      },
+      {
+        "nome": "Messina",
+        "costo": 8,
+        "id_fantacalcio": 1052,
+        "ruolo": "D",
+        "squadra_serie_a": "Milan"
+      },
+      {
+        "nome": "Sanna A.",
+        "costo": 8,
+        "id_fantacalcio": 1071,
+        "ruolo": "D",
+        "squadra_serie_a": "Lazio"
+      },
+      {
+        "nome": "Riva L.",
+        "costo": 10,
+        "id_fantacalcio": 1043,
+        "ruolo": "D",
+        "squadra_serie_a": "Napoli"
+      },
+      {
+        "nome": "Rossi M.",
+        "costo": 9,
+        "id_fantacalcio": 1053,
+        "ruolo": "D",
+        "squadra_serie_a": "Napoli"
+      },
+      {
+        "nome": "Barone",
+        "costo": 7,
+        "id_fantacalcio": 1055,
+        "ruolo": "D",
+        "squadra_serie_a": "Torino"
+      },
+      {
+        "nome": "Sorrentino M.",
+        "costo": 5,
+        "id_fantacalcio": 1102,
+        "ruolo": "D",
+        "squadra_serie_a": "Milan"
+      },
+      {
+        "nome": "Keller M.",
+        "costo": 34,
+        "id_fantacalcio": 1122,
+        "ruolo": "C",
+        "squadra_serie_a": "Inter"
+      },
+      {
+        "nome": "Mendez L.",
+        "costo": 24,
+        "id_fantacalcio": 1156,
+        "ruolo": "C",
+        "squadra_serie_a": "Roma"
+      },
+      {
+        "nome": "Valenti A.",
+        "costo": 12,
+        "id_fantacalcio": 1186,
+        "ruolo": "C",
+        "squadra_serie_a": "Roma"
+      },
+      {
+        "nome": "Villa M.",
+        "costo": 1,
+        "id_fantacalcio": 1185,
+        "ruolo": "C",
+        "squadra_serie_a": "Napoli"
+      },
+      {
+        "nome": "De Vries A.",
+        "costo": 13,
+        "id_fantacalcio": 1137,
+        "ruolo": "C",
+        "squadra_serie_a": "Torino"
+      },
+      {
+        "nome": "Sorensen",
+        "costo": 2,
+        "id_fantacalcio": 1178,
+        "ruolo": "C",
+        "squadra_serie_a": "Venezia"
+      },
+      {
+        "nome": "Giordano A.",
+        "costo": 2,
+        "id_fantacalcio": 1173,
+        "ruolo": "C",
+        "squadra_serie_a": "Lazio"
+      },
+      {
+        "nome": "Longo",
+        "costo": 1,
+        "id_fantacalcio": 1182,
+        "ruolo": "C",
+        "squadra_serie_a": "Inter"
+      },
+      {
+        "nome": "Fabbri A.",
+        "costo": 61,
+        "id_fantacalcio": 1197,
+        "ruolo": "A",
+        "squadra_serie_a": "Torino"
+      },
+      {
+        "nome": "Palmieri M.",
+        "costo": 39,
+        "id_fantacalcio": 1223,
+        "ruolo": "A",
+        "squadra_serie_a": "Lazio"
+      },
+      {
+        "nome": "Morales",
+        "costo": 44,
+        "id_fantacalcio": 1204,
+        "ruolo": "A",
+        "squadra_serie_a": "Milan"
+      },
+      {
+        "nome": "Santoro M.",
+        "costo": 23,
+        "id_fantacalcio": 1237,
+        "ruolo": "A",
+        "squadra_serie_a": "Torino"
+      },
+      {
+        "nome": "Testa M.",
+        "costo": 38,
+        "id_fantacalcio": 1233,
+        "ruolo": "A",
+        "squadra_serie_a": "Lazio"
+      },
+      {
+        "nome": "Messina L.",
+        "costo": 2,
+        "id_fantacalcio": 1247,
+        "ruolo": "A",
+        "squadra_serie_a": "Torino"
+      }
+    ],
+    "Beta United": [
+      {
+        "nome": "Navarro F.",
+        "costo": 22,
+        "id_fantacalcio": 1001,
+        "ruolo": "P",
+        "squadra_serie_a": "Bologna"
+      },
+      {
+        "nome": "Amato L.",
+        "costo": 13,
+        "id_fantacalcio": 1018,
+        "ruolo": "P",
+        "squadra_serie_a": "Roma"
+      },
+      {
+        "nome": "Silva F.",
+        "costo": 3,
+        "id_fantacalcio": 1026,
+        "ruolo": "P",
+        "squadra_serie_a": "Milan"
+      },
+      {
+        "nome": "Galli A.",
+        "costo": 25,
+        "id_fantacalcio": 1036,
+        "ruolo": "D",
+        "squadra_serie_a": "Venezia"
+      },
+      {
+        "nome": "D'Amico L.",
+        "costo": 11,
+        "id_fantacalcio": 1083,
+        "ruolo": "D",
+        "squadra_serie_a": "Napoli"
+      },
+      {
+        "nome": "Moreau",
+        "costo": 1,
+        "id_fantacalcio": 1105,
+        "ruolo": "D",
+        "squadra_serie_a": "Torino"
+      },
+      {
+        "nome": "Keller A.",
+        "costo": 14,
+        "id_fantacalcio": 1058,
+        "ruolo": "D",
+        "squadra_serie_a": "Como"
+      },
+      {
+        "nome": "Keller F.",
+        "costo": 3,
+        "id_fantacalcio": 1057,
+        "ruolo": "D",
+        "squadra_serie_a": "Bologna"
+      },
+      {
+        "nome": "Mendez",
+        "costo": 7,
+        "id_fantacalcio": 1088,
+        "ruolo": "D",
+        "squadra_serie_a": "Como"
+      },
+      {
+        "nome": "Mazza",
+        "costo": 1,
+        "id_fantacalcio": 1092,
+        "ruolo": "D",
+        "squadra_serie_a": "Milan"
+      },
+      {
+        "nome": "Kone F.",
+        "costo": 8,
+        "id_fantacalcio": 1087,
+        "ruolo": "D",
+        "squadra_serie_a": "Bologna"
+      },
+      {
+        "nome": "Santoro A.",
+        "costo": 30,
+        "id_fantacalcio": 1127,
+        "ruolo": "C",
+        "squadra_serie_a": "Torino"
+      },
+      {
+        "nome": "Fontana",
+        "costo": 31,
+        "id_fantacalcio": 1147,
+        "ruolo": "C",
+        "squadra_serie_a": "Torino"
+      },
+      {
+        "nome": "Simeoni M.",
+        "costo": 26,
+        "id_fantacalcio": 1146,
+        "ruolo": "C",
+        "squadra_serie_a": "Roma"
+      },
+      {
+        "nome": "Coppola M.",
+        "costo": 7,
+        "id_fantacalcio": 1160,
+        "ruolo": "C",
+        "squadra_serie_a": "Como"
+      },
+      {
+        "nome": "De Luca A.",
+        "costo": 9,
+        "id_fantacalcio": 1162,
+        "ruolo": "C",
+        "squadra_serie_a": "Inter"
+      },
+      {
+        "nome": "Colombo L.",
+        "costo": 5,
+        "id_fantacalcio": 1174,
+        "ruolo": "C",
+        "squadra_serie_a": "Milan"
+      },
+      {
+        "nome": "De Vries M.",
+        "costo": 22,
+        "id_fantacalcio": 1166,
+        "ruolo": "C",
+        "squadra_serie_a": "Roma"
+      },
+      {
+        "nome": "Dupont",
+        "costo": 1,
+        "id_fantacalcio": 1180,
+        "ruolo": "C",
+        "squadra_serie_a": "Como"
+      },
+      {
+        "nome": "Navarro L.",
+        "costo": 78,
+        "id_fantacalcio": 1201,
+        "ruolo": "A",
+        "squadra_serie_a": "Frosinone"
+      },
+      {
+        "nome": "Novak L.",
+        "costo": 43,
+        "id_fantacalcio": 1238,
+        "ruolo": "A",
+        "squadra_serie_a": "Venezia"
+      },
+      {
+        "nome": "Palumbo M.",
+        "costo": 37,
+        "id_fantacalcio": 1222,
+        "ruolo": "A",
+        "squadra_serie_a": "Inter"
+      },
+      {
+        "nome": "Cattaneo A.",
+        "costo": 38,
+        "id_fantacalcio": 1234,
+        "ruolo": "A",
+        "squadra_serie_a": "Milan"
+      },
+      {
+        "nome": "Ferri",
+        "costo": 33,
+        "id_fantacalcio": 1224,
+        "ruolo": "A",
+        "squadra_serie_a": "Milan"
+      },
+      {
+        "nome": "Alvarez A.",
+        "costo": 29,
+        "id_fantacalcio": 1218,
+        "ruolo": "A",
+        "squadra_serie_a": "Venezia"
+      }
+    ],
+    "Gamma Athletic": [
+      {
+        "nome": "Ferrara F.",
+        "costo": 15,
+        "id_fantacalcio": 1004,
+        "ruolo": "P",
+        "squadra_serie_a": "Inter"
+      },
+      {
+        "nome": "Fiore F.",
+        "costo": 13,
+        "id_fantacalcio": 1015,
+        "ruolo": "P",
+        "squadra_serie_a": "Lazio"
+      },
+      {
+        "nome": "Lombardi M.",
+        "costo": 1,
+        "id_fantacalcio": 1025,
+        "ruolo": "P",
+        "squadra_serie_a": "Lazio"
+      },
+      {
+        "nome": "Ricci M.",
+        "costo": 22,
+        "id_fantacalcio": 1040,
+        "ruolo": "D",
+        "squadra_serie_a": "Inter"
+      },
+      {
+        "nome": "Bianchi M.",
+        "costo": 12,
+        "id_fantacalcio": 1075,
+        "ruolo": "D",
+        "squadra_serie_a": "Torino"
+      },
+      {
+        "nome": "Moreau M.",
+        "costo": 20,
+        "id_fantacalcio": 1044,
+        "ruolo": "D",
+        "squadra_serie_a": "Roma"
+      },
+      {
+        "nome": "Silva A.",
+        "costo": 13,
+        "id_fantacalcio": 1061,
+        "ruolo": "D",
+        "squadra_serie_a": "Lazio"
+      },
+      {
+        "nome": "Fontana F.",
+        "costo": 17,
+        "id_fantacalcio": 1050,
+        "ruolo": "D",
+        "squadra_serie_a": "Inter"
+      },
+      {
+        "nome": "Amato M.",
+        "costo": 1,
+        "id_fantacalcio": 1101,
+        "ruolo": "D",
+        "squadra_serie_a": "Lazio"
+      },
+      {
+        "nome": "Bianchi F.",
+        "costo": 1,
+        "id_fantacalcio": 1104,
+        "ruolo": "D",
+        "squadra_serie_a": "Roma"
+      },
+      {
+        "nome": "Grassi",
+        "costo": 1,
+        "id_fantacalcio": 1098,
+        "ruolo": "D",
+        "squadra_serie_a": "Como"
+      },
+      {
+        "nome": "Sanna L.",
+        "costo": 19,
+        "id_fantacalcio": 1121,
+        "ruolo": "C",
+        "squadra_serie_a": "Frosinone"
+      },
+      {
+        "nome": "Navarro M.",
+        "costo": 26,
+        "id_fantacalcio": 1125,
+        "ruolo": "C",
+        "squadra_serie_a": "Napoli"
+      },
+      {
+        "nome": "Moreau A.",
+        "costo": 22,
+        "id_fantacalcio": 1131,
+        "ruolo": "C",
+        "squadra_serie_a": "Frosinone"
+      },
+      {
+        "nome": "Pellegrini M.",
+        "costo": 9,
+        "id_fantacalcio": 1183,
+        "ruolo": "C",
+        "squadra_serie_a": "Lazio"
+      },
+      {
+        "nome": "Testa F.",
+        "costo": 21,
+        "id_fantacalcio": 1138,
+        "ruolo": "C",
+        "squadra_serie_a": "Venezia"
+      },
+      {
+        "nome": "Serra A.",
+        "costo": 18,
+        "id_fantacalcio": 1129,
+        "ruolo": "C",
+        "squadra_serie_a": "Bologna"
+      },
+      {
+        "nome": "Traore A.",
+        "costo": 28,
+        "id_fantacalcio": 1132,
+        "ruolo": "C",
+        "squadra_serie_a": "Inter"
+      },
+      {
+        "nome": "Morales A.",
+        "costo": 15,
+        "id_fantacalcio": 1157,
+        "ruolo": "C",
+        "squadra_serie_a": "Torino"
+      },
+      {
+        "nome": "Costa M.",
+        "costo": 54,
+        "id_fantacalcio": 1202,
+        "ruolo": "A",
+        "squadra_serie_a": "Inter"
+      },
+      {
+        "nome": "Neri F.",
+        "costo": 51,
+        "id_fantacalcio": 1205,
+        "ruolo": "A",
+        "squadra_serie_a": "Napoli"
+      },
+      {
+        "nome": "Ferri L.",
+        "costo": 54,
+        "id_fantacalcio": 1220,
+        "ruolo": "A",
+        "squadra_serie_a": "Como"
+      },
+      {
+        "nome": "Novak A.",
+        "costo": 43,
+        "id_fantacalcio": 1219,
+        "ruolo": "A",
+        "squadra_serie_a": "Bologna"
+      },
+      {
+        "nome": "Silva M.",
+        "costo": 18,
+        "id_fantacalcio": 1240,
+        "ruolo": "A",
+        "squadra_serie_a": "Como"
+      },
+      {
+        "nome": "Greco",
+        "costo": 26,
+        "id_fantacalcio": 1239,
+        "ruolo": "A",
+        "squadra_serie_a": "Bologna"
+      }
+    ],
+    "Delta Sporting": [
+      {
+        "nome": "Silva",
+        "costo": 14,
+        "id_fantacalcio": 1002,
+        "ruolo": "P",
+        "squadra_serie_a": "Como"
+      },
+      {
+        "nome": "Mancini F.",
+        "costo": 8,
+        "id_fantacalcio": 1008,
+        "ruolo": "P",
+        "squadra_serie_a": "Roma"
+      },
+      {
+        "nome": "Mancini M.",
+        "costo": 8,
+        "id_fantacalcio": 1011,
+        "ruolo": "P",
+        "squadra_serie_a": "Bologna"
+      },
+      {
+        "nome": "Sorensen M.",
+        "costo": 20,
+        "id_fantacalcio": 1041,
+        "ruolo": "D",
+        "squadra_serie_a": "Lazio"
+      },
+      {
+        "nome": "Rossi A.",
+        "costo": 10,
+        "id_fantacalcio": 1079,
+        "ruolo": "D",
+        "squadra_serie_a": "Frosinone"
+      },
+      {
+        "nome": "Cattaneo L.",
+        "costo": 15,
+        "id_fantacalcio": 1046,
+        "ruolo": "D",
+        "squadra_serie_a": "Venezia"
+      },
+      {
+        "nome": "Gomez A.",
+        "costo": 5,
+        "id_fantacalcio": 1076,
+        "ruolo": "D",
+        "squadra_serie_a": "Venezia"
+      },
+      {
+        "nome": "Cattani A.",
+        "costo": 6,
+        "id_fantacalcio": 1080,
+        "ruolo": "D",
+        "squadra_serie_a": "Inter"
+      },
+      {
+        "nome": "Fabbri L.",
+        "costo": 4,
+        "id_fantacalcio": 1084,
+        "ruolo": "D",
+        "squadra_serie_a": "Roma"
+      },
+      {
+        "nome": "Bergstrom F.",
+        "costo": 9,
+        "id_fantacalcio": 1082,
+        "ruolo": "D",
+        "squadra_serie_a": "Milan"
+      },
+      {
+        "nome": "De Luca F.",
+        "costo": 11,
+        "id_fantacalcio": 1066,
+        "ruolo": "D",
+        "squadra_serie_a": "Venezia"
+      },
+      {
+        "nome": "Kone M.",
+        "costo": 27,
+        "id_fantacalcio": 1165,
+        "ruolo": "C",
+        "squadra_serie_a": "Napoli"
+      },
+      {
+        "nome": "Laurent M.",
+        "costo": 31,
+        "id_fantacalcio": 1123,
+        "ruolo": "C",
+        "squadra_serie_a": "Lazio"
+      },
+      {
+        "nome": "Larsen L.",
+        "costo": 3,
+        "id_fantacalcio": 1169,
+        "ruolo": "C",
+        "squadra_serie_a": "Bologna"
+      },
+      {
+        "nome": "Testa L.",
+        "costo": 13,
+        "id_fantacalcio": 1152,
+        "ruolo": "C",
+        "squadra_serie_a": "Inter"
+      },
+      {
+        "nome": "Bauer L.",
+        "costo": 7,
+        "id_fantacalcio": 1176,
+        "ruolo": "C",
+        "squadra_serie_a": "Roma"
+      },
+      {
+        "nome": "Monti F.",
+        "costo": 8,
+        "id_fantacalcio": 1153,
+        "ruolo": "C",
+        "squadra_serie_a": "Lazio"
+      },
+      {
+        "nome": "Bernardi L.",
+        "costo": 23,
+        "id_fantacalcio": 1150,
+        "ruolo": "C",
+        "squadra_serie_a": "Como"
+      },
+      {
+        "nome": "Testa A.",
+        "costo": 19,
+        "id_fantacalcio": 1151,
+        "ruolo": "C",
+        "squadra_serie_a": "Frosinone"
+      },
+      {
+        "nome": "Keller L.",
+        "costo": 62,
+        "id_fantacalcio": 1203,
+        "ruolo": "A",
+        "squadra_serie_a": "Lazio"
+      },
+      {
+        "nome": "Greco M.",
+        "costo": 45,
+        "id_fantacalcio": 1208,
+        "ruolo": "A",
+        "squadra_serie_a": "Venezia"
+      },
+      {
+        "nome": "Longo A.",
+        "costo": 35,
+        "id_fantacalcio": 1217,
+        "ruolo": "A",
+        "squadra_serie_a": "Torino"
+      },
+      {
+        "nome": "Marino L.",
+        "costo": 57,
+        "id_fantacalcio": 1225,
+        "ruolo": "A",
+        "squadra_serie_a": "Napoli"
+      },
+      {
+        "nome": "Vogel F.",
+        "costo": 39,
+        "id_fantacalcio": 1235,
+        "ruolo": "A",
+        "squadra_serie_a": "Napoli"
+      },
+      {
+        "nome": "Battaglia",
+        "costo": 1,
+        "id_fantacalcio": 1244,
+        "ruolo": "A",
+        "squadra_serie_a": "Milan"
+      }
+    ],
+    "Epsilon City": [
+      {
+        "nome": "Novak M.",
+        "costo": 18,
+        "id_fantacalcio": 1007,
+        "ruolo": "P",
+        "squadra_serie_a": "Napoli"
+      },
+      {
+        "nome": "Simeoni",
+        "costo": 11,
+        "id_fantacalcio": 1010,
+        "ruolo": "P",
+        "squadra_serie_a": "Venezia"
+      },
+      {
+        "nome": "Vargas",
+        "costo": 1,
+        "id_fantacalcio": 1028,
+        "ruolo": "P",
+        "squadra_serie_a": "Roma"
+      },
+      {
+        "nome": "Weber M.",
+        "costo": 14,
+        "id_fantacalcio": 1034,
+        "ruolo": "D",
+        "squadra_serie_a": "Roma"
+      },
+      {
+        "nome": "Battaglia F.",
+        "costo": 17,
+        "id_fantacalcio": 1033,
+        "ruolo": "D",
+        "squadra_serie_a": "Napoli"
+      },
+      {
+        "nome": "Ruggiero F.",
+        "costo": 1,
+        "id_fantacalcio": 1089,
+        "ruolo": "D",
+        "squadra_serie_a": "Frosinone"
+      },
+      {
+        "nome": "Sartori L.",
+        "costo": 10,
+        "id_fantacalcio": 1049,
+        "ruolo": "D",
+        "squadra_serie_a": "Frosinone"
+      },
+      {
+        "nome": "Bernardi A.",
+        "costo": 2,
+        "id_fantacalcio": 1096,
+        "ruolo": "D",
+        "squadra_serie_a": "Venezia"
+      },
+      {
+        "nome": "Serra",
+        "costo": 8,
+        "id_fantacalcio": 1060,
+        "ruolo": "D",
+        "squadra_serie_a": "Inter"
+      },
+      {
+        "nome": "Kovacic F.",
+        "costo": 9,
+        "id_fantacalcio": 1073,
+        "ruolo": "D",
+        "squadra_serie_a": "Napoli"
+      },
+      {
+        "nome": "Caruso F.",
+        "costo": 10,
+        "id_fantacalcio": 1090,
+        "ruolo": "D",
+        "squadra_serie_a": "Inter"
+      },
+      {
+        "nome": "Orlando F.",
+        "costo": 30,
+        "id_fantacalcio": 1120,
+        "ruolo": "C",
+        "squadra_serie_a": "Como"
+      },
+      {
+        "nome": "Navarro",
+        "costo": 17,
+        "id_fantacalcio": 1126,
+        "ruolo": "C",
+        "squadra_serie_a": "Roma"
+      },
+      {
+        "nome": "Ferreira M.",
+        "costo": 11,
+        "id_fantacalcio": 1145,
+        "ruolo": "C",
+        "squadra_serie_a": "Napoli"
+      },
+      {
+        "nome": "Santoro L.",
+        "costo": 31,
+        "id_fantacalcio": 1149,
+        "ruolo": "C",
+        "squadra_serie_a": "Bologna"
+      },
+      {
+        "nome": "De Vries F.",
+        "costo": 10,
+        "id_fantacalcio": 1134,
+        "ruolo": "C",
+        "squadra_serie_a": "Milan"
+      },
+      {
+        "nome": "Lindholm F.",
+        "costo": 10,
+        "id_fantacalcio": 1140,
+        "ruolo": "C",
+        "squadra_serie_a": "Como"
+      },
+      {
+        "nome": "Serra M.",
+        "costo": 19,
+        "id_fantacalcio": 1159,
+        "ruolo": "C",
+        "squadra_serie_a": "Bologna"
+      },
+      {
+        "nome": "Conti L.",
+        "costo": 6,
+        "id_fantacalcio": 1135,
+        "ruolo": "C",
+        "squadra_serie_a": "Napoli"
+      },
+      {
+        "nome": "Caputo F.",
+        "costo": 49,
+        "id_fantacalcio": 1199,
+        "ruolo": "A",
+        "squadra_serie_a": "Bologna"
+      },
+      {
+        "nome": "Barbieri F.",
+        "costo": 60,
+        "id_fantacalcio": 1221,
+        "ruolo": "A",
+        "squadra_serie_a": "Frosinone"
+      },
+      {
+        "nome": "Farina",
+        "costo": 45,
+        "id_fantacalcio": 1210,
+        "ruolo": "A",
+        "squadra_serie_a": "Como"
+      },
+      {
+        "nome": "Villa F.",
+        "costo": 46,
+        "id_fantacalcio": 1214,
+        "ruolo": "A",
+        "squadra_serie_a": "Milan"
+      },
+      {
+        "nome": "Marchetti F.",
+        "costo": 28,
+        "id_fantacalcio": 1231,
+        "ruolo": "A",
+        "squadra_serie_a": "Frosinone"
+      },
+      {
+        "nome": "Bellini M.",
+        "costo": 1,
+        "id_fantacalcio": 1242,
+        "ruolo": "A",
+        "squadra_serie_a": "Inter"
+      }
+    ],
+    "Zeta Calcio": [
+      {
+        "nome": "Dupont L.",
+        "costo": 18,
+        "id_fantacalcio": 1017,
+        "ruolo": "P",
+        "squadra_serie_a": "Napoli"
+      },
+      {
+        "nome": "Serra F.",
+        "costo": 15,
+        "id_fantacalcio": 1027,
+        "ruolo": "P",
+        "squadra_serie_a": "Napoli"
+      },
+      {
+        "nome": "Bakker M.",
+        "costo": 13,
+        "id_fantacalcio": 1013,
+        "ruolo": "P",
+        "squadra_serie_a": "Frosinone"
+      },
+      {
+        "nome": "Bauer F.",
+        "costo": 9,
+        "id_fantacalcio": 1097,
+        "ruolo": "D",
+        "squadra_serie_a": "Bologna"
+      },
+      {
+        "nome": "Fiore L.",
+        "costo": 24,
+        "id_fantacalcio": 1042,
+        "ruolo": "D",
+        "squadra_serie_a": "Milan"
+      },
+      {
+        "nome": "Sala L.",
+        "costo": 7,
+        "id_fantacalcio": 1086,
+        "ruolo": "D",
+        "squadra_serie_a": "Venezia"
+      },
+      {
+        "nome": "Laurent F.",
+        "costo": 14,
+        "id_fantacalcio": 1067,
+        "ruolo": "D",
+        "squadra_serie_a": "Bologna"
+      },
+      {
+        "nome": "Piras A.",
+        "costo": 15,
+        "id_fantacalcio": 1077,
+        "ruolo": "D",
+        "squadra_serie_a": "Bologna"
+      },
+      {
+        "nome": "Sartori A.",
+        "costo": 9,
+        "id_fantacalcio": 1064,
+        "ruolo": "D",
+        "squadra_serie_a": "Roma"
+      },
+      {
+        "nome": "Santoro F.",
+        "costo": 16,
+        "id_fantacalcio": 1054,
+        "ruolo": "D",
+        "squadra_serie_a": "Roma"
+      },
+      {
+        "nome": "Martini F.",
+        "costo": 1,
+        "id_fantacalcio": 1094,
+        "ruolo": "D",
+        "squadra_serie_a": "Roma"
+      },
+      {
+        "nome": "Mendes A.",
+        "costo": 36,
+        "id_fantacalcio": 1163,
+        "ruolo": "C",
+        "squadra_serie_a": "Lazio"
+      },
+      {
+        "nome": "Palumbo F.",
+        "costo": 13,
+        "id_fantacalcio": 1172,
+        "ruolo": "C",
+        "squadra_serie_a": "Inter"
+      },
+      {
+        "nome": "Keller",
+        "costo": 27,
+        "id_fantacalcio": 1139,
+        "ruolo": "C",
+        "squadra_serie_a": "Bologna"
+      },
+      {
+        "nome": "Valenti L.",
+        "costo": 6,
+        "id_fantacalcio": 1184,
+        "ruolo": "C",
+        "squadra_serie_a": "Milan"
+      },
+      {
+        "nome": "D'Amico",
+        "costo": 16,
+        "id_fantacalcio": 1154,
+        "ruolo": "C",
+        "squadra_serie_a": "Milan"
+      },
+      {
+        "nome": "Bergstrom M.",
+        "costo": 17,
+        "id_fantacalcio": 1168,
+        "ruolo": "C",
+        "squadra_serie_a": "Venezia"
+      },
+      {
+        "nome": "Coppola",
+        "costo": 22,
+        "id_fantacalcio": 1155,
+        "ruolo": "C",
+        "squadra_serie_a": "Napoli"
+      },
+      {
+        "nome": "Pereira M.",
+        "costo": 1,
+        "id_fantacalcio": 1175,
+        "ruolo": "C",
+        "squadra_serie_a": "Napoli"
+      },
+      {
+        "nome": "Neri M.",
+        "costo": 52,
+        "id_fantacalcio": 1227,
+        "ruolo": "A",
+        "squadra_serie_a": "Torino"
+      },
+      {
+        "nome": "Messina A.",
+        "costo": 59,
+        "id_fantacalcio": 1209,
+        "ruolo": "A",
+        "squadra_serie_a": "Bologna"
+      },
+      {
+        "nome": "Palmieri F.",
+        "costo": 35,
+        "id_fantacalcio": 1215,
+        "ruolo": "A",
+        "squadra_serie_a": "Napoli"
+      },
+      {
+        "nome": "Mendes L.",
+        "costo": 36,
+        "id_fantacalcio": 1229,
+        "ruolo": "A",
+        "squadra_serie_a": "Bologna"
+      },
+      {
+        "nome": "Vogel",
+        "costo": 29,
+        "id_fantacalcio": 1241,
+        "ruolo": "A",
+        "squadra_serie_a": "Frosinone"
+      },
+      {
+        "nome": "Weber L.",
+        "costo": 1,
+        "id_fantacalcio": 1245,
+        "ruolo": "A",
+        "squadra_serie_a": "Napoli"
+      }
+    ],
+    "Eta Wanderers": [
+      {
+        "nome": "Fabbri M.",
+        "costo": 15,
+        "id_fantacalcio": 1003,
+        "ruolo": "P",
+        "squadra_serie_a": "Frosinone"
+      },
+      {
+        "nome": "Sanna",
+        "costo": 12,
+        "id_fantacalcio": 1012,
+        "ruolo": "P",
+        "squadra_serie_a": "Como"
+      },
+      {
+        "nome": "Costa A.",
+        "costo": 1,
+        "id_fantacalcio": 1023,
+        "ruolo": "P",
+        "squadra_serie_a": "Frosinone"
+      },
+      {
+        "nome": "Colombo A.",
+        "costo": 13,
+        "id_fantacalcio": 1070,
+        "ruolo": "D",
+        "squadra_serie_a": "Inter"
+      },
+      {
+        "nome": "Ruggiero M.",
+        "costo": 13,
+        "id_fantacalcio": 1037,
+        "ruolo": "D",
+        "squadra_serie_a": "Bologna"
+      },
+      {
+        "nome": "Barone A.",
+        "costo": 11,
+        "id_fantacalcio": 1072,
+        "ruolo": "D",
+        "squadra_serie_a": "Milan"
+      },
+      {
+        "nome": "Navarro A.",
+        "costo": 8,
+        "id_fantacalcio": 1056,
+        "ruolo": "D",
+        "squadra_serie_a": "Venezia"
+      },
+      {
+        "nome": "De Luca",
+        "costo": 1,
+        "id_fantacalcio": 1100,
+        "ruolo": "D",
+        "squadra_serie_a": "Inter"
+      },
+      {
+        "nome": "Rizzi M.",
+        "costo": 12,
+        "id_fantacalcio": 1048,
+        "ruolo": "D",
+        "squadra_serie_a": "Como"
+      },
+      {
+        "nome": "Palumbo A.",
+        "costo": 2,
+        "id_fantacalcio": 1063,
+        "ruolo": "D",
+        "squadra_serie_a": "Napoli"
+      },
+      {
+        "nome": "Kone",
+        "costo": 14,
+        "id_fantacalcio": 1047,
+        "ruolo": "D",
+        "squadra_serie_a": "Bologna"
+      },
+      {
+        "nome": "Rizzi A.",
+        "costo": 32,
+        "id_fantacalcio": 1143,
+        "ruolo": "C",
+        "squadra_serie_a": "Lazio"
+      },
+      {
+        "nome": "Gomez F.",
+        "costo": 32,
+        "id_fantacalcio": 1124,
+        "ruolo": "C",
+        "squadra_serie_a": "Milan"
+      },
+      {
+        "nome": "Jansen M.",
+        "costo": 19,
+        "id_fantacalcio": 1141,
+        "ruolo": "C",
+        "squadra_serie_a": "Frosinone"
+      },
+      {
+        "nome": "Villa L.",
+        "costo": 18,
+        "id_fantacalcio": 1117,
+        "ruolo": "C",
+        "squadra_serie_a": "Torino"
+      },
+      {
+        "nome": "Messina F.",
+        "costo": 17,
+        "id_fantacalcio": 1144,
+        "ruolo": "C",
+        "squadra_serie_a": "Milan"
+      },
+      {
+        "nome": "Fiore A.",
+        "costo": 11,
+        "id_fantacalcio": 1148,
+        "ruolo": "C",
+        "squadra_serie_a": "Venezia"
+      },
+      {
+        "nome": "Kovacic A.",
+        "costo": 6,
+        "id_fantacalcio": 1181,
+        "ruolo": "C",
+        "squadra_serie_a": "Frosinone"
+      },
+      {
+        "nome": "Messina M.",
+        "costo": 23,
+        "id_fantacalcio": 1136,
+        "ruolo": "C",
+        "squadra_serie_a": "Roma"
+      },
+      {
+        "nome": "Grassi A.",
+        "costo": 57,
+        "id_fantacalcio": 1206,
+        "ruolo": "A",
+        "squadra_serie_a": "Roma"
+      },
+      {
+        "nome": "Mendes",
+        "costo": 47,
+        "id_fantacalcio": 1212,
+        "ruolo": "A",
+        "squadra_serie_a": "Inter"
+      },
+      {
+        "nome": "Diallo F.",
+        "costo": 48,
+        "id_fantacalcio": 1216,
+        "ruolo": "A",
+        "squadra_serie_a": "Roma"
+      },
+      {
+        "nome": "Sorensen L.",
+        "costo": 33,
+        "id_fantacalcio": 1211,
+        "ruolo": "A",
+        "squadra_serie_a": "Frosinone"
+      },
+      {
+        "nome": "Moretti M.",
+        "costo": 29,
+        "id_fantacalcio": 1230,
+        "ruolo": "A",
+        "squadra_serie_a": "Como"
+      },
+      {
+        "nome": "Grassi L.",
+        "costo": 1,
+        "id_fantacalcio": 1248,
+        "ruolo": "A",
+        "squadra_serie_a": "Venezia"
+      }
+    ],
+    "Theta Rovers": [
+      {
+        "nome": "Jansen",
+        "costo": 19,
+        "id_fantacalcio": 1006,
+        "ruolo": "P",
+        "squadra_serie_a": "Milan"
+      },
+      {
+        "nome": "Orlando M.",
+        "costo": 19,
+        "id_fantacalcio": 1020,
+        "ruolo": "P",
+        "squadra_serie_a": "Venezia"
+      },
+      {
+        "nome": "Lindholm A.",
+        "costo": 6,
+        "id_fantacalcio": 1021,
+        "ruolo": "P",
+        "squadra_serie_a": "Bologna"
+      },
+      {
+        "nome": "Grassi M.",
+        "costo": 16,
+        "id_fantacalcio": 1078,
+        "ruolo": "D",
+        "squadra_serie_a": "Como"
+      },
+      {
+        "nome": "Piras F.",
+        "costo": 6,
+        "id_fantacalcio": 1069,
+        "ruolo": "D",
+        "squadra_serie_a": "Frosinone"
+      },
+      {
+        "nome": "Leone M.",
+        "costo": 18,
+        "id_fantacalcio": 1039,
+        "ruolo": "D",
+        "squadra_serie_a": "Frosinone"
+      },
+      {
+        "nome": "Kovacic L.",
+        "costo": 15,
+        "id_fantacalcio": 1065,
+        "ruolo": "D",
+        "squadra_serie_a": "Torino"
+      },
+      {
+        "nome": "De Vries L.",
+        "costo": 6,
+        "id_fantacalcio": 1074,
+        "ruolo": "D",
+        "squadra_serie_a": "Roma"
+      },
+      {
+        "nome": "Barbieri A.",
+        "costo": 10,
+        "id_fantacalcio": 1038,
+        "ruolo": "D",
+        "squadra_serie_a": "Como"
+      },
+      {
+        "nome": "Martini A.",
+        "costo": 1,
+        "id_fantacalcio": 1099,
+        "ruolo": "D",
+        "squadra_serie_a": "Frosinone"
+      },
+      {
+        "nome": "Traore L.",
+        "costo": 2,
+        "id_fantacalcio": 1045,
+        "ruolo": "D",
+        "squadra_serie_a": "Torino"
+      },
+      {
+        "nome": "Sanna F.",
+        "costo": 18,
+        "id_fantacalcio": 1167,
+        "ruolo": "C",
+        "squadra_serie_a": "Torino"
+      },
+      {
+        "nome": "Petrov",
+        "costo": 23,
+        "id_fantacalcio": 1119,
+        "ruolo": "C",
+        "squadra_serie_a": "Bologna"
+      },
+      {
+        "nome": "Greco F.",
+        "costo": 16,
+        "id_fantacalcio": 1164,
+        "ruolo": "C",
+        "squadra_serie_a": "Milan"
+      },
+      {
+        "nome": "Sorensen F.",
+        "costo": 20,
+        "id_fantacalcio": 1158,
+        "ruolo": "C",
+        "squadra_serie_a": "Venezia"
+      },
+      {
+        "nome": "Bellini F.",
+        "costo": 14,
+        "id_fantacalcio": 1130,
+        "ruolo": "C",
+        "squadra_serie_a": "Como"
+      },
+      {
+        "nome": "Colombo M.",
+        "costo": 15,
+        "id_fantacalcio": 1161,
+        "ruolo": "C",
+        "squadra_serie_a": "Frosinone"
+      },
+      {
+        "nome": "Valenti",
+        "costo": 1,
+        "id_fantacalcio": 1171,
+        "ruolo": "C",
+        "squadra_serie_a": "Frosinone"
+      },
+      {
+        "nome": "Larsen M.",
+        "costo": 13,
+        "id_fantacalcio": 1133,
+        "ruolo": "C",
+        "squadra_serie_a": "Lazio"
+      },
+      {
+        "nome": "Marchetti M.",
+        "costo": 45,
+        "id_fantacalcio": 1200,
+        "ruolo": "A",
+        "squadra_serie_a": "Como"
+      },
+      {
+        "nome": "Costa F.",
+        "costo": 47,
+        "id_fantacalcio": 1207,
+        "ruolo": "A",
+        "squadra_serie_a": "Torino"
+      },
+      {
+        "nome": "Bernardi",
+        "costo": 43,
+        "id_fantacalcio": 1228,
+        "ruolo": "A",
+        "squadra_serie_a": "Venezia"
+      },
+      {
+        "nome": "Giordano L.",
+        "costo": 33,
+        "id_fantacalcio": 1213,
+        "ruolo": "A",
+        "squadra_serie_a": "Lazio"
+      },
+      {
+        "nome": "Rinaldi A.",
+        "costo": 1,
+        "id_fantacalcio": 1243,
+        "ruolo": "A",
+        "squadra_serie_a": "Lazio"
+      },
+      {
+        "nome": "Ruggiero L.",
+        "costo": 1,
+        "id_fantacalcio": 1246,
+        "ruolo": "A",
+        "squadra_serie_a": "Roma"
+      }
+    ]
+  }
+}
