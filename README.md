@@ -1,5 +1,5 @@
 # Serie A Quant Engine — Fantasy Football Analytics & Decision Optimizer
-
+[![CI](https://github.com/thepierpozzo/serie-a-quant-engine/actions/workflows/ci.yml/badge.svg)](https://github.com/thepierpozzo/serie-a-quant-engine/actions/workflows/ci.yml)
 A quantitative analytics, Bayesian projection, and stochastic decision-optimization platform for **Italian Serie A Classic Fantasy Football** (`P / D / C / A`).
 
 Built with a strict separation between a pure Python statistical/optimization core (`engine/`) and an interactive 7-tab Streamlit dashboard (`app/`), the system turns raw match logs, live expected-goals (`xG`/`xA`/`xGA`) feeds, disciplinary & injury reports, penalty-taker hierarchies, smart starting-XI probabilities, historical coach data, and upcoming fixtures into actionable lineup, trade, auction, and matchday decisions.
