@@ -1,8 +1,9 @@
-"""Tab 4 — Radar Scambi Accettabili e Simulatore Scambio Manuale."""
+"""Tab 4 — Analizzatore Scambi a Lungo Termine, Controproposte e Simulatore Manuale."""
 
 from __future__ import annotations
 
 import html
+from pathlib import Path
 from typing import Any, Literal
 
 import pandas as pd
@@ -11,7 +12,16 @@ import streamlit as st
 from app.ui_theme import ROLE_PILL_LABELS, render_empty_state, render_kpi_row
 from engine.injuries import STATO_DISPONIBILE, format_injury_badge
 from engine.lineup_optimizer import extract_team_player_names
-from engine.trade_engine import find_acceptable_trades, simulate_manual_trade
+from engine.matchup import DEFAULT_CALENDARIO_PATH
+from engine.metrics import ROLE_ORDER
+from engine.trade_engine import (
+    DEFAULT_MAX_ANCHOR_GAP,
+    compute_team_remaining_credits,
+    evaluate_trade,
+    find_acceptable_trades,
+    get_structural_best_xi,
+    suggest_counter_offers,
+)
 
 
 def _player_label_with_badge(player: dict[str, Any]) -> str:
@@ -23,19 +33,29 @@ def _player_label_with_badge(player: dict[str, Any]) -> str:
     return base
 
 
+def _format_credit_tag(credit_delta: int) -> str:
+    if credit_delta < 0:
+        return f" + {-credit_delta} cr"
+    if credit_delta > 0:
+        return f" (ricevi +{credit_delta} cr)"
+    return ""
+
+
 def _render_trade_comparison_box(
     ceduti: list[dict[str, Any]],
     ricevuti: list[dict[str, Any]],
     active_team: str,
     avversario: str,
+    credit_delta: int = 0,
 ) -> None:
-    def _render_side(players: list[dict[str, Any]]) -> str:
+    def _render_side(players: list[dict[str, Any]], cash_amt: int) -> str:
         lines: list[str] = []
         for p in players:
             role_pill = ROLE_PILL_LABELS.get(str(p.get("ruolo", "")), str(p.get("ruolo", "")))
             nm = html.escape(str(p.get("nome", "")))
             xfm = float(p.get("xFM", 0.0) or 0.0)
             ov = float(p.get("Overall", 0.0) or 0.0)
+            sos = float(p.get("sos_mult_6g", 1.0) or 1.0)
             stato = str(p.get("stato_infermeria", STATO_DISPONIBILE))
             badge = (
                 f" {html.escape(str(p.get('infermeria_badge') or format_injury_badge(stato, p.get('giornate_stop', 0))))}"
@@ -45,21 +65,29 @@ def _render_trade_comparison_box(
             lines.append(
                 f'<div class="q-trade-player">{html.escape(role_pill)} {nm}{badge} '
                 f'<span class="q-mono" style="color:#94A3B8; font-size:0.78rem;">'
-                f'(xFM {xfm:.2f} · OV {ov:.1f})</span></div>'
+                f'(xFM {xfm:.2f} · OV {ov:.1f} · SoS {sos:.2f})</span></div>'
+            )
+        if cash_amt > 0:
+            lines.append(
+                f'<div class="q-trade-player" style="color:#FCD34D; margin-top:0.2rem;">'
+                f'💰 +{cash_amt} crediti conguaglio</div>'
             )
         return "".join(lines)
+
+    cash_out = -credit_delta if credit_delta < 0 else 0
+    cash_in = credit_delta if credit_delta > 0 else 0
 
     st.markdown(
         f"""
 <div class="q-trade-box">
   <div>
     <div class="q-trade-side-label" style="color:#FB7185;">Cedi ({html.escape(active_team)})</div>
-    {_render_side(ceduti)}
+    {_render_side(ceduti, cash_out)}
   </div>
   <div style="font-size:1.25rem; color:#94A3B8; font-weight:700;">⇄</div>
   <div>
     <div class="q-trade-side-label" style="color:#34D399;">Ricevi ({html.escape(avversario)})</div>
-    {_render_side(ricevuti)}
+    {_render_side(ricevuti, cash_in)}
   </div>
 </div>
         """,
@@ -72,14 +100,110 @@ def _format_trade_lineup_compare(
     before: dict[str, Any],
     after: dict[str, Any],
 ) -> None:
-    st.markdown(f"**{label}** (`{before['modulo']}` → `{after['modulo']}` | `V_reale`: {before['V_reale']:.2f} → **{after['V_reale']:.2f}**)")
+    xi_b = float(before.get("xi_score", before.get("V_reale", 0.0)))
+    xi_a = float(after.get("xi_score", after.get("V_reale", 0.0)))
+    st.markdown(
+        f"**{label}** (`{before['modulo']}` → `{after['modulo']}` | "
+        f"Best-11: `{xi_b:.2f}` → **`{xi_a:.2f}`**)"
+    )
+
+    def _clean_tit_df(snap: dict[str, Any]) -> pd.DataFrame:
+        df = pd.DataFrame(snap.get("titolari", []))
+        if df.empty:
+            return df
+        if "ruolo" in df.columns:
+            df["ruolo"] = df["ruolo"].astype(str).map(lambda r: ROLE_PILL_LABELS.get(r, r))
+        cols = [c for c in ("ruolo", "nome", "xFM", "sos_mult_6g", "Overall") if c in df.columns]
+        return df[cols].rename(
+            columns={
+                "ruolo": "Ruolo",
+                "nome": "Giocatore",
+                "xFM": "xFM",
+                "sos_mult_6g": "SoS 6G",
+                "Overall": "Overall",
+            }
+        )
+
     c1, c2 = st.columns(2)
     with c1:
         st.caption("Prima")
-        st.dataframe(pd.DataFrame(before["titolari"]), hide_index=True, height=250, width="stretch")
+        st.dataframe(_clean_tit_df(before), hide_index=True, height=250, width="stretch")
     with c2:
         st.caption("Dopo")
-        st.dataframe(pd.DataFrame(after["titolari"]), hide_index=True, height=250, width="stretch")
+        st.dataframe(_clean_tit_df(after), hide_index=True, height=250, width="stretch")
+
+
+def _render_trade_card_body(
+    tr: dict[str, Any],
+    active_team: str,
+) -> None:
+    """Renderizza il corpo completo di una card scambio (pacchetto, KPI, campetto diff, motivazione)."""
+    c_delta = int(tr.get("credit_delta", 0) or 0)
+    _render_trade_comparison_box(
+        ceduti=tr["ceduti"],
+        ricevuti=tr["ricevuti"],
+        active_team=active_team,
+        avversario=tr["avversario"],
+        credit_delta=c_delta,
+    )
+
+    d_xi_u = float(tr.get("delta_xi_user", tr.get("Delta_V_reale_utente", 0.0)))
+    d_xi_o = float(tr.get("delta_xi_opp", tr.get("Delta_V_reale_avversario", 0.0)))
+    sos_e = float(tr.get("sos_edge", 0.0))
+    acc = float(tr.get("Indice_Accettabilita", 0.0))
+    perc_pct = float(tr.get("Delta_V_percepito_pct", 0.0))
+    slot_d = float(tr.get("slot_value_delta", 0.0))
+
+    render_kpi_row(
+        [
+            {
+                "label": "Δ Best-11 (Tu)",
+                "value": f"{d_xi_u:+.2f} pt/g",
+                "delta": f"ΔV rosa {tr['Delta_V_reale_utente']:+.2f}",
+                "accent": "emerald" if d_xi_u > 0 else "rose",
+            },
+            {
+                "label": "Δ Best-11 (Avv.)",
+                "value": f"{d_xi_o:+.2f} pt/g",
+                "delta": "Rinforza reparto carente" if tr.get("opp_weak_dept_upgrade") else f"ΔV rosa {tr['Delta_V_reale_avversario']:+.2f}",
+                "accent": "cyan" if d_xi_o >= 0 else "amber",
+            },
+            {
+                "label": "SoS 6G (Edge)",
+                "value": f"{sos_e:+.3f}",
+                "delta": f"Slot Δ {slot_d:+.1f} · Gap OV {float(tr.get('anchor_gap', 0.0)):.1f}",
+                "accent": "emerald" if sos_e > 0.003 else ("rose" if sos_e < -0.003 else "slate"),
+            },
+            {
+                "label": "Accettabilità",
+                "value": f"{acc:.1f} / 100",
+                "delta": f"Equità perc. {perc_pct:+.1f}%",
+                "accent": "emerald" if acc >= 68 else "amber",
+            },
+        ]
+    )
+
+    xi_in = tr.get("xi_in_user") or []
+    xi_out = tr.get("xi_out_user") or []
+    diff_bits: list[str] = []
+    if xi_in:
+        diff_bits.append(f"🟢 **Entra nel tuo Best-11**: {', '.join(xi_in)}")
+    if xi_out:
+        diff_bits.append(f"🔴 **Esce dal tuo Best-11**: {', '.join(xi_out)}")
+    if diff_bits:
+        st.markdown(" &nbsp;|&nbsp; ".join(diff_bits))
+    if tr.get("rationale"):
+        st.caption(f"💡 {tr['rationale']}")
+
+    col_u, col_o = st.columns(2)
+    with col_u:
+        _format_trade_lineup_compare(
+            active_team, tr["titolari_utente_prima"], tr["titolari_utente_dopo"]
+        )
+    with col_o:
+        _format_trade_lineup_compare(
+            tr["avversario"], tr["titolari_avversario_prima"], tr["titolari_avversario_dopo"]
+        )
 
 
 def render_tab_trades(
@@ -87,9 +211,10 @@ def render_tab_trades(
     roster_data: dict[str, Any],
     active_team: str,
     modificatore_difesa: bool,
+    calendario_path: Path | str = DEFAULT_CALENDARIO_PATH,
 ) -> None:
-    """Renderizza la Tab 4: ricerca scambi accettabili + simulatore manuale."""
-    st.subheader(f"Radar Scambi — {active_team}")
+    """Renderizza la Tab 4: Baseline XI strutturale, Scambi Automatici, Controproposte e Simulatore."""
+    st.subheader(f"🔄 Analizzatore Scambi a Lungo Termine — {active_team}")
 
     opponents = [sq for sq in roster_data.get("rose", {}).keys() if sq != active_team]
     if not opponents:
@@ -100,167 +225,369 @@ def render_tab_trades(
         )
         return
 
-    # Controlli filtro
-    c1, c2, c3 = st.columns([1.0, 1.3, 1.2])
-    with c1:
-        trade_mode = st.selectbox(
-            "Tipo scambio",
-            options=["Entrambi", "1x1", "2x2"],
-            index=0,
-            key="trade_type_select",
-        )
-    with c2:
-        opp_filter_choice = st.selectbox(
-            "Squadra avversaria",
-            options=["Tutte", *opponents],
-            index=0,
-            key="trade_opp_select",
-        )
-    with c3:
-        min_delta_user = st.slider(
-            "ΔV_reale Utente minimo",
-            min_value=0.0,
-            max_value=2.0,
-            value=0.35,
-            step=0.05,
-            key="trade_min_delta_user",
-        )
-
-    c4, c5, c6, c7 = st.columns([1.1, 1.4, 1.1, 0.9])
-    with c4:
-        min_delta_opp = st.slider(
-            "ΔV_reale Avversario minimo",
-            min_value=-1.0,
-            max_value=0.5,
-            value=-0.35,
-            step=0.05,
-            key="trade_min_delta_opp",
-        )
-    with c5:
-        eq_range = st.slider(
-            "Range Equità Percepita %",
-            min_value=-25,
-            max_value=40,
-            value=(-5, 20),
-            step=1,
-            key="trade_equity_range",
-        )
-    with c6:
-        st.write("")
-        exclude_long_term = st.checkbox(
-            "Escludi lungodegenti (≥4g)",
-            value=True,
-            key="trade_exclude_long_term",
-        )
-    with c7:
-        st.write("")
-        run_clicked = st.button("Analizza Scambi", type="primary", key="run_trades_btn")
-
-    state_key = f"trade_results_{active_team}"
-    if run_clicked:
-        trade_types: tuple[Literal["1x1", "2x2"], ...] = (
-            ("1x1", "2x2")
-            if trade_mode == "Entrambi"
-            else (("1x1",) if trade_mode == "1x1" else ("2x2",))
-        )
-        opp_arg = None if opp_filter_choice == "Tutte" else opp_filter_choice
-        with st.spinner("Scansione scambi in corso..."):
-            results = find_acceptable_trades(
-                listone_df=master_df,
-                roster_data=roster_data,
-                squadra_utente=active_team,
-                avversario_filter=opp_arg,
-                modificatore_difesa=modificatore_difesa,
-                trade_types=trade_types,
-                min_delta_user=float(min_delta_user),
-                min_delta_opp=float(min_delta_opp),
-                min_perceived_equity=float(eq_range[0]) / 100.0,
-                max_perceived_equity=float(eq_range[1]) / 100.0,
-                top_n=15,
-                exclude_long_term_injured=exclude_long_term,
-            )
-        st.session_state[state_key] = results
-
-    trades: list[dict[str, Any]] | None = st.session_state.get(state_key)
-    if trades is None:
-        render_empty_state(
-            "🔍",
-            "Pronto per la scansione scambi",
-            "Imposta i parametri desiderati qui sopra e clicca 'Analizza Scambi' per scoprire le proposte più vantaggiose.",
-        )
-    elif not trades:
-        render_empty_state(
-            "⚖️",
-            "Nessuno scambio trovato con le soglie attuali",
-            "Prova ad abbassare leggermente ΔV_reale Utente minimo o ad allargare il range di equità percepita.",
-        )
-    else:
-        st.success(f"Trovate **{len(trades)}** proposte accettabili (ordinate per guadagno reale e accettabilità).")
-        for idx, tr in enumerate(trades, 1):
-            ced_str = " + ".join(_player_label_with_badge(p) for p in tr["ceduti"])
-            ric_str = " + ".join(_player_label_with_badge(p) for p in tr["ricevuti"])
-            header = (
-                f"#{idx} [{tr['tipo']}] vs {tr['avversario']} | "
-                f"Cedi: {ced_str} → Ricevi: {ric_str} | "
-                f"ΔV Utente {tr['Delta_V_reale_utente']:+.2f} | "
-                f"ΔV Avv {tr['Delta_V_reale_avversario']:+.2f} | "
-                f"Accettabilità {tr['Indice_Accettabilita']:.1f}/100"
-            )
-            with st.expander(header, expanded=(idx == 1)):
-                _render_trade_comparison_box(
-                    ceduti=tr["ceduti"],
-                    ricevuti=tr["ricevuti"],
-                    active_team=active_team,
-                    avversario=tr["avversario"],
-                )
-                render_kpi_row(
-                    [
-                        {
-                            "label": "ΔV_reale Utente",
-                            "value": f"{tr['Delta_V_reale_utente']:+.3f} pt/g",
-                            "delta": f"Impatto reale {active_team}",
-                            "accent": "emerald" if tr["Delta_V_reale_utente"] >= 0 else "rose",
-                        },
-                        {
-                            "label": "ΔV_reale Avversario",
-                            "value": f"{tr['Delta_V_reale_avversario']:+.3f} pt/g",
-                            "delta": f"Impatto reale {tr['avversario']}",
-                            "accent": "cyan" if tr["Delta_V_reale_avversario"] >= 0 else "amber",
-                        },
-                        {
-                            "label": "ΔV Percepito (Avv.)",
-                            "value": f"{tr['Delta_V_percepito_pct']:+.1f}%",
-                            "delta": "Equità percepita di mercato",
-                            "accent": "slate",
-                        },
-                        {
-                            "label": "Indice Accettabilità",
-                            "value": f"{tr['Indice_Accettabilita']:.1f} / 100",
-                            "delta": "Probabilità chiusura",
-                            "accent": "emerald" if tr["Indice_Accettabilita"] >= 70 else "amber",
-                        },
-                    ]
-                )
-
-                col_u, col_o = st.columns(2)
-                with col_u:
-                    _format_trade_lineup_compare(
-                        active_team, tr["titolari_utente_prima"], tr["titolari_utente_dopo"]
-                    )
-                with col_o:
-                    _format_trade_lineup_compare(
-                        tr["avversario"], tr["titolari_avversario_prima"], tr["titolari_avversario_dopo"]
-                    )
-
-    # Sezione Simula Scambio Manuale
-    st.divider()
-    st.markdown("### Simula Scambio Manuale")
-    manual_opp = st.selectbox(
-        "Seleziona squadra avversaria per la simulazione",
-        options=opponents,
-        index=0,
-        key="manual_trade_opp",
+    # ------------------------------------------------------------------
+    # Sezione 1 — Baseline Campetto: XI Titolare Strutturale
+    # ------------------------------------------------------------------
+    st.markdown("### 🏛️ XI Titolare Strutturale (Orizzonte Stagionale)")
+    st.caption(
+        "Valutato su xFM stagionale, titolarità e calendario prossime 6 giornate — "
+        "indipendente da singola partita o stop brevi."
     )
+
+    baseline = get_structural_best_xi(
+        listone_df=master_df,
+        roster_data=roster_data,
+        team_name=active_team,
+        modificatore_difesa=modificatore_difesa,
+        calendario_path=calendario_path,
+    )
+    user_rem_credits = int(baseline["crediti_residui"])
+
+    render_kpi_row(
+        [
+            {
+                "label": "Modulo Strutturale",
+                "value": str(baseline["modulo"] or "—"),
+                "delta": f"Modificatore {'ON' if modificatore_difesa else 'OFF'} (+{baseline['bonus_modificatore']:.2f})",
+                "accent": "emerald",
+            },
+            {
+                "label": "Best-11 Strutturale",
+                "value": f"{baseline['xi_score']:.2f} pt/g",
+                "delta": f"Valore rosa V_reale: {baseline['V_reale']:.2f}",
+                "accent": "cyan",
+            },
+            {
+                "label": "SoS Medio 6G",
+                "value": f"{baseline['sos_media_6g']:.3f}",
+                "delta": "Calendario prossime 6 giornate",
+                "accent": "emerald" if baseline["sos_media_6g"] > 1.003 else ("rose" if baseline["sos_media_6g"] < 0.997 else "slate"),
+            },
+            {
+                "label": "Crediti Residui",
+                "value": f"{user_rem_credits} cr",
+                "delta": "Disponibili per conguagli",
+                "accent": "amber",
+            },
+        ]
+    )
+
+    base_df = baseline["titolari_df"].copy()
+    if not base_df.empty:
+        base_df["Ruolo"] = base_df["Ruolo"].astype(str).map(lambda r: ROLE_PILL_LABELS.get(r, r))
+        st.dataframe(
+            base_df[["Giocatore", "Ruolo", "Squadra", "xFM Stagionale", "SoS 6G", "Overall", "Titolarità", "Infermeria"]],
+            hide_index=True,
+            height=330,
+            width="stretch",
+            column_config={
+                "xFM Stagionale": st.column_config.NumberColumn("xFM Stagionale", format="%.2f"),
+                "SoS 6G": st.column_config.NumberColumn("SoS 6G", format="%.3f"),
+                "Overall": st.column_config.ProgressColumn("Overall", min_value=40.0, max_value=99.0, format="%.1f"),
+            },
+        )
+
+    st.divider()
+
+    # ------------------------------------------------------------------
+    # Sezione 2 — Modalità: Scambi Automatici vs Suggeritore Controproposte
+    # ------------------------------------------------------------------
+    mode_auto = "🔍 Migliori Scambi Automatici (1x1 / 2x2)"
+    mode_counter = "🤝 Suggeritore Controproposte"
+    selected_mode = st.radio(
+        "Modalità di ricerca scambi",
+        options=[mode_auto, mode_counter],
+        index=0,
+        horizontal=True,
+        key=f"trade_mode_selector_{active_team}",
+    )
+
+    if selected_mode == mode_auto:
+        c1, c2, c3, c4 = st.columns([0.9, 1.1, 1.2, 1.1])
+        with c1:
+            trade_mode = st.selectbox(
+                "Tipo scambio",
+                options=["Entrambi", "1x1", "2x2"],
+                index=0,
+                key="trade_type_select",
+            )
+        with c2:
+            opp_filter_choice = st.selectbox(
+                "Squadra avversaria",
+                options=["Tutte", *opponents],
+                index=0,
+                key="trade_opp_select",
+            )
+        with c3:
+            target_roles_sel = st.multiselect(
+                "Reparto target (vuoto = tutti)",
+                options=list(ROLE_ORDER),
+                default=[],
+                key="trade_target_roles",
+            )
+        with c4:
+            min_delta_user = st.slider(
+                "ΔV_reale Utente minimo",
+                min_value=0.0,
+                max_value=2.0,
+                value=0.35,
+                step=0.05,
+                key="trade_min_delta_user",
+            )
+
+        c5, c6, c7, c8, c9 = st.columns([1.0, 1.2, 1.0, 1.0, 0.9])
+        with c5:
+            min_delta_opp = st.slider(
+                "ΔV_reale Avversario min",
+                min_value=-1.0,
+                max_value=0.5,
+                value=-0.35,
+                step=0.05,
+                key="trade_min_delta_opp",
+            )
+        with c6:
+            eq_range = st.slider(
+                "Range Equità Percepita %",
+                min_value=-25,
+                max_value=40,
+                value=(-5, 20),
+                step=1,
+                key="trade_equity_range",
+            )
+        with c7:
+            st.write("")
+            exclude_long_term = st.checkbox(
+                "Escludi lungodegenti (≥4g)",
+                value=True,
+                key="trade_exclude_long_term",
+            )
+        with c8:
+            st.write("")
+            allow_credits_auto = st.toggle(
+                "Includi conguaglio crediti",
+                value=False,
+                key="trade_allow_credits_auto",
+            )
+        with c9:
+            st.write("")
+            run_clicked = st.button("Analizza Scambi", type="primary", key="run_trades_btn", width="stretch")
+
+        max_credit_auto = 30
+        if allow_credits_auto:
+            max_credit_auto = int(
+                st.slider(
+                    "Max conguaglio crediti (± cr)",
+                    min_value=5,
+                    max_value=max(30, min(150, max(user_rem_credits, 30))),
+                    value=min(30, max(5, user_rem_credits)) if user_rem_credits >= 5 else 15,
+                    step=5,
+                    key="trade_max_credit_auto",
+                )
+            )
+
+        state_key = f"trade_results_{active_team}"
+        if run_clicked:
+            trade_types: tuple[Literal["1x1", "2x2"], ...] = (
+                ("1x1", "2x2")
+                if trade_mode == "Entrambi"
+                else (("1x1",) if trade_mode == "1x1" else ("2x2",))
+            )
+            opp_arg = None if opp_filter_choice == "Tutte" else opp_filter_choice
+            with st.spinner("Scansione scambi strutturali in corso..."):
+                results = find_acceptable_trades(
+                    listone_df=master_df,
+                    roster_data=roster_data,
+                    squadra_utente=active_team,
+                    avversario_filter=opp_arg,
+                    modificatore_difesa=modificatore_difesa,
+                    trade_types=trade_types,
+                    min_delta_user=float(min_delta_user),
+                    min_delta_opp=float(min_delta_opp),
+                    min_perceived_equity=float(eq_range[0]) / 100.0,
+                    max_perceived_equity=float(eq_range[1]) / 100.0,
+                    top_n=15,
+                    exclude_long_term_injured=exclude_long_term,
+                    allow_credits=bool(allow_credits_auto),
+                    max_credit_offer=int(max_credit_auto),
+                    target_roles=target_roles_sel or None,
+                    calendario_path=calendario_path,
+                )
+            st.session_state[state_key] = results
+
+        trades: list[dict[str, Any]] | None = st.session_state.get(state_key)
+        if trades is None:
+            render_empty_state(
+                "🔍",
+                "Pronto per la scansione scambi strutturali",
+                "Imposta i filtri (reparto target, avversario, conguaglio crediti) e clicca 'Analizza Scambi'.",
+            )
+        elif not trades:
+            render_empty_state(
+                "⚖️",
+                "Nessuno scambio trovato con le soglie attuali",
+                "Prova ad abilitare il conguaglio crediti, allargare il range di equità percepita o ridurre ΔV_reale Utente minimo.",
+            )
+        else:
+            st.success(f"Trovate **{len(trades)}** proposte strutturali accettabili (protette da Top Player gap ≤ {DEFAULT_MAX_ANCHOR_GAP:.1f}).")
+            for idx, tr in enumerate(trades, 1):
+                ced_str = " + ".join(_player_label_with_badge(p) for p in tr["ceduti"])
+                ric_str = " + ".join(_player_label_with_badge(p) for p in tr["ricevuti"])
+                cr_tag = _format_credit_tag(int(tr.get("credit_delta", 0) or 0))
+                header = (
+                    f"#{idx} [{tr['tipo']}] vs {tr['avversario']} | "
+                    f"Cedi: {ced_str}{cr_tag} → Ricevi: {ric_str} | "
+                    f"Δ Best-11 {tr.get('delta_xi_user', tr['Delta_V_reale_utente']):+.2f} | "
+                    f"Avv {tr.get('delta_xi_opp', tr['Delta_V_reale_avversario']):+.2f} | "
+                    f"Accettabilità {tr['Indice_Accettabilita']:.1f}/100"
+                )
+                with st.expander(header, expanded=(idx == 1)):
+                    _render_trade_card_body(tr, active_team=active_team)
+
+    else:
+        # Modalità 2: Suggeritore Controproposte
+        role_lookup = dict(zip(master_df["Nome"].astype(str), master_df["R"].astype(str)))
+        ov_lookup = dict(zip(master_df["Nome"].astype(str), pd.to_numeric(master_df["Overall"], errors="coerce").fillna(60.0)))
+
+        direction = st.radio(
+            "Cosa vuoi fare?",
+            options=["🎯 Acquista un giocatore avversario", "📤 Cedi un giocatore della tua rosa"],
+            index=0,
+            horizontal=True,
+            key=f"counter_direction_{active_team}",
+        )
+
+        cc1, cc2, cc3, cc4 = st.columns([2.0, 1.0, 1.1, 1.0])
+        if direction.startswith("🎯"):
+            opp_player_opts: list[tuple[str, str]] = []
+            for opp in opponents:
+                for nm in extract_team_player_names(roster_data, opp):
+                    opp_player_opts.append((nm, opp))
+            opp_player_opts.sort(key=lambda item: float(ov_lookup.get(item[0], 0.0)), reverse=True)
+            labels_map = {
+                f"[{role_lookup.get(nm, '?')}] {nm} ({opp} · OV {float(ov_lookup.get(nm, 60.0)):.1f})": nm
+                for nm, opp in opp_player_opts
+            }
+        else:
+            my_players = sorted(
+                extract_team_player_names(roster_data, active_team),
+                key=lambda nm: float(ov_lookup.get(nm, 0.0)),
+                reverse=True,
+            )
+            labels_map = {
+                f"[{role_lookup.get(nm, '?')}] {nm} (OV {float(ov_lookup.get(nm, 60.0)):.1f})": nm
+                for nm in my_players
+            }
+
+        with cc1:
+            sel_target_label = st.selectbox(
+                "Giocatore obiettivo",
+                options=list(labels_map.keys()),
+                index=0,
+                key=f"counter_target_player_{active_team}_{direction[:2]}",
+            )
+            target_player_name = labels_map[str(sel_target_label)]
+        with cc2:
+            st.write("")
+            allow_cr_counter = st.toggle(
+                "Conguaglio crediti",
+                value=True,
+                key=f"counter_allow_credits_{active_team}",
+            )
+        with cc3:
+            max_cr_counter = st.number_input(
+                "Max crediti (±)",
+                min_value=5,
+                max_value=200,
+                value=30,
+                step=5,
+                disabled=(not allow_cr_counter),
+                key=f"counter_max_credits_{active_team}",
+            )
+        with cc4:
+            st.write("")
+            run_counter_btn = st.button(
+                "Genera Controproposte",
+                type="primary",
+                key="run_counter_offers_btn",
+                width="stretch",
+            )
+
+        counter_state_key = f"counter_offers_{active_team}"
+        if run_counter_btn:
+            with st.spinner(f"Ricerca controproposte per {target_player_name}..."):
+                offers = suggest_counter_offers(
+                    user_team=active_team,
+                    target_player_name=target_player_name,
+                    master_df=master_df,
+                    rosters_dict=roster_data,
+                    allow_credits=bool(allow_cr_counter),
+                    max_credit_offer=int(max_cr_counter),
+                    modificatore_difesa=modificatore_difesa,
+                    calendario_path=calendario_path,
+                    top_n=5,
+                )
+            st.session_state[counter_state_key] = (target_player_name, offers)
+
+        stored_counter = st.session_state.get(counter_state_key)
+        if stored_counter is None:
+            render_empty_state(
+                "🤝",
+                "Suggeritore Controproposte",
+                "Scegli un giocatore di un'altra rosa da puntare (o uno tuo da cedere) e genera le 5 controproposte più equilibrate.",
+            )
+        else:
+            last_target, offers = stored_counter
+            if not offers:
+                render_empty_state(
+                    "⚖️",
+                    f"Nessuna controproposta equilibrata trovata per {last_target}",
+                    "Prova ad attivare il conguaglio crediti o ad aumentare il tetto massimo di crediti offerti.",
+                )
+            else:
+                st.success(f"Top **{len(offers)}** controproposte equilibrate per **{last_target}**:")
+                for idx, tr in enumerate(offers, 1):
+                    ced_str = " + ".join(_player_label_with_badge(p) for p in tr["ceduti"])
+                    ric_str = " + ".join(_player_label_with_badge(p) for p in tr["ricevuti"])
+                    cr_tag = _format_credit_tag(int(tr.get("credit_delta", 0) or 0))
+                    header = (
+                        f"#{idx} [{tr['tipo']}] vs {tr['avversario']} | "
+                        f"Cedi: {ced_str}{cr_tag} → Ricevi: {ric_str} | "
+                        f"Δ Best-11 {tr['delta_xi_user']:+.2f} | "
+                        f"Avv {tr['delta_xi_opp']:+.2f} | "
+                        f"Accettabilità {tr['Indice_Accettabilita']:.1f}/100"
+                    )
+                    with st.expander(header, expanded=(idx == 1)):
+                        _render_trade_card_body(tr, active_team=active_team)
+
+    # ------------------------------------------------------------------
+    # Sezione 3 — Simula Scambio Manuale (con Conguaglio Crediti)
+    # ------------------------------------------------------------------
+    st.divider()
+    st.markdown("### 🧪 Simula Scambio Manuale")
+    ms1, ms2 = st.columns([1.4, 1.6])
+    with ms1:
+        manual_opp = st.selectbox(
+            "Seleziona squadra avversaria per la simulazione",
+            options=opponents,
+            index=0,
+            key="manual_trade_opp",
+        )
+    opp_rem_credits = compute_team_remaining_credits(roster_data, manual_opp)
+    with ms2:
+        min_cr_slider = -max(0, user_rem_credits)
+        max_cr_slider = max(0, opp_rem_credits)
+        if min_cr_slider < max_cr_slider:
+            manual_credit_delta = st.slider(
+                f"Conguaglio crediti (negativo = paghi tu [max {user_rem_credits}], positivo = ricevi [max {opp_rem_credits}])",
+                min_value=int(min_cr_slider),
+                max_value=int(max_cr_slider),
+                value=0,
+                step=1,
+                key=f"manual_trade_credit_delta_{active_team}_{manual_opp}",
+            )
+        else:
+            manual_credit_delta = 0
+            st.caption("Nessun credito residuo disponibile per conguagli tra queste due squadre.")
 
     user_players = extract_team_player_names(roster_data, active_team)
     opp_players = extract_team_player_names(roster_data, manual_opp)
@@ -297,7 +624,7 @@ def render_tab_trades(
         )
 
     if st.button("Valuta Scambio Manuale", key="eval_manual_trade_btn"):
-        sim = simulate_manual_trade(
+        sim = evaluate_trade(
             listone_df=master_df,
             roster_data=roster_data,
             squadra_utente=active_team,
@@ -305,45 +632,15 @@ def render_tab_trades(
             ceduti_names=ceduti_sel,
             ricevuti_names=ricevuti_sel,
             modificatore_difesa=modificatore_difesa,
+            credit_delta=int(manual_credit_delta),
+            calendario_path=calendario_path,
         )
         if not sim["valido"]:
             st.error(sim["errore"])
         else:
-            render_kpi_row(
-                [
-                    {
-                        "label": "ΔV_reale Utente",
-                        "value": f"{sim['Delta_V_reale_utente']:+.3f} pt/g",
-                        "delta": active_team,
-                        "accent": "emerald" if sim["Delta_V_reale_utente"] >= 0 else "rose",
-                    },
-                    {
-                        "label": "ΔV_reale Avversario",
-                        "value": f"{sim['Delta_V_reale_avversario']:+.3f} pt/g",
-                        "delta": manual_opp,
-                        "accent": "cyan" if sim["Delta_V_reale_avversario"] >= 0 else "amber",
-                    },
-                    {
-                        "label": "ΔV Percepito (Avv.)",
-                        "value": f"{sim['Delta_V_percepito_pct']:+.1f}%",
-                        "delta": "Equità percepita",
-                        "accent": "slate",
-                    },
-                    {
-                        "label": "Indice Accettabilità",
-                        "value": f"{sim['Indice_Accettabilita']:.1f} / 100",
-                        "delta": "Score chiusura",
-                        "accent": "emerald" if sim["Indice_Accettabilita"] >= 70 else "amber",
-                    },
-                ]
-            )
-
-            col_su, col_so = st.columns(2)
-            with col_su:
-                _format_trade_lineup_compare(
-                    active_team, sim["titolari_utente_prima"], sim["titolari_utente_dopo"]
+            if not sim.get("anchor_gap_ok", True):
+                st.warning(
+                    f"⚠️ **Protezione Top Player**: gap Overall tra i migliori giocatori del pacchetto = "
+                    f"`{sim['anchor_gap']:.1f}` (> `{DEFAULT_MAX_ANCHOR_GAP:.1f}`). Proposta difficilmente accettabile."
                 )
-            with col_so:
-                _format_trade_lineup_compare(
-                    manual_opp, sim["titolari_avversario_prima"], sim["titolari_avversario_dopo"]
-                )
+            _render_trade_card_body(sim, active_team=active_team)

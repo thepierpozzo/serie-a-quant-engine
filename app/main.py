@@ -447,6 +447,7 @@ def main() -> None:
             roster_data=roster_data,
             active_team=active_team,
             modificatore_difesa=modificatore_difesa,
+            calendario_path=active_cal_path,
         )
 
     with tab5:

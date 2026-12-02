@@ -131,10 +131,20 @@ from engine.repair_auction import (
     scale_auction_prices,
 )
 from engine.trade_engine import (
+    DEFAULT_MAX_ANCHOR_GAP,
+    DEFAULT_MIN_P_VOTO,
+    DEFAULT_MIN_PV,
+    DEFAULT_SOS_HORIZON,
     compute_acceptability_index,
     compute_perceived_value,
+    compute_remaining_sos,
+    compute_slot_value,
+    compute_team_remaining_credits,
+    evaluate_trade,
     find_acceptable_trades,
+    get_structural_best_xi,
     simulate_manual_trade,
+    suggest_counter_offers,
 )
 
 __all__ = [
@@ -240,8 +250,18 @@ __all__ = [
     "compute_league_department_summary",
     "optimize_weekend_lineup",
     "evaluate_roster_strength",
+    "DEFAULT_MAX_ANCHOR_GAP",
+    "DEFAULT_MIN_P_VOTO",
+    "DEFAULT_MIN_PV",
+    "DEFAULT_SOS_HORIZON",
     "compute_perceived_value",
     "compute_acceptability_index",
+    "compute_remaining_sos",
+    "compute_slot_value",
+    "compute_team_remaining_credits",
+    "evaluate_trade",
     "find_acceptable_trades",
+    "get_structural_best_xi",
     "simulate_manual_trade",
+    "suggest_counter_offers",
 ]

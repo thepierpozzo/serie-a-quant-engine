@@ -28,7 +28,12 @@ from engine.matchup import (
 from engine.trade_engine import (
     compute_acceptability_index,
     compute_perceived_value,
+    compute_remaining_sos,
+    compute_slot_value,
+    evaluate_trade,
     find_acceptable_trades,
+    get_structural_best_xi,
+    suggest_counter_offers,
 )
 
 
@@ -391,3 +396,287 @@ class TestTradeEngine:
 
         # Verifica anche monotonicità Indice_Accettabilita
         assert compute_acceptability_index(0.5, 0.10) > compute_acceptability_index(-0.30, -0.04)
+
+    def test_convex_slot_value_and_max_anchor_gap_protection(self) -> None:
+        """Verifica curva convessa del valore dello slot e blocco 2x2 '2 medi <-> 1 top + 1 riserva'."""
+        star = {"Overall": 91.0, "PCA Classic": 115.0, "p_voto_auto": 0.95, "sos_mult_6g": 1.0}
+        med_a = {"Overall": 72.0, "PCA Classic": 24.0, "p_voto_auto": 0.85, "sos_mult_6g": 1.0}
+        med_b = {"Overall": 71.0, "PCA Classic": 22.0, "p_voto_auto": 0.85, "sos_mult_6g": 1.0}
+        bench = {"Overall": 55.0, "PCA Classic": 3.0, "p_voto_auto": 0.55, "sos_mult_6g": 1.0}
+
+        val_star = compute_slot_value(star, max_pca=120.0)
+        val_med_sum = compute_slot_value(med_a, max_pca=120.0) + compute_slot_value(med_b, max_pca=120.0)
+        val_star_plus_bench = val_star + compute_slot_value(bench, max_pca=120.0)
+        assert val_star > val_med_sum, f"Atteso slot top ({val_star}) > somma 2 medi ({val_med_sum})"
+        assert val_star_plus_bench > val_med_sum
+
+        # Costruisce due rose dove U ha 2 medi (OV 73, 72) con alto V_percepito e O ha 1 Top (OV 91) + 1 riserva (OV 56)
+        rows: list[dict[str, object]] = []
+        pid = 1
+        for tag in ("U", "O"):
+            for i in range(3):
+                r = _make_player(pid, "P", f"{tag}_P{i}", xfm=5.2, xmv=6.1, fm=5.2, hfm=5.2, xpv=34.0, pca=8.0)
+                r["Overall"] = 66.0
+                rows.append(r)
+                pid += 1
+            for i in range(8):
+                r = _make_player(pid, "D", f"{tag}_D{i}", xfm=6.2, xmv=6.1, fm=6.2, hfm=6.2, xpv=34.0, pca=10.0)
+                r["Overall"] = 66.0
+                rows.append(r)
+                pid += 1
+        # Team U: 2 medi (C0 OV 73, A0 OV 72) + resto standard
+        for i in range(8):
+            r = _make_player(pid, "C", f"U_C{i}", xfm=7.0 if i == 0 else 6.1, fm=7.8 if i == 0 else 6.0, forma=82.0 if i == 0 else 50.0, pca=35.0 if i == 0 else 8.0)
+            r["Overall"] = 73.0 if i == 0 else 63.0
+            rows.append(r)
+            pid += 1
+        for i in range(6):
+            r = _make_player(pid, "A", f"U_A{i}", xfm=7.0 if i == 0 else 6.0, fm=7.7 if i == 0 else 6.0, forma=80.0 if i == 0 else 50.0, pca=34.0 if i == 0 else 8.0)
+            r["Overall"] = 72.0 if i == 0 else 62.0
+            rows.append(r)
+            pid += 1
+        # Team O: 1 Top A (O_A0 OV 91) + 1 C riserva (O_C7 OV 56) che sommano ~stesso V_percepito di U_C0+U_A0
+        for i in range(8):
+            is_bench = i == 7
+            r = _make_player(pid, "C", f"O_C{i}", xfm=5.6 if is_bench else 6.3, fm=5.6 if is_bench else 6.3, forma=35.0 if is_bench else 55.0, pca=2.0 if is_bench else 12.0)
+            r["Overall"] = 56.0 if is_bench else 65.0
+            rows.append(r)
+            pid += 1
+        for i in range(6):
+            is_top = i == 0
+            r = _make_player(pid, "A", f"O_A{i}", xfm=9.2 if is_top else 6.2, fm=9.0 if is_top else 6.2, forma=92.0 if is_top else 55.0, pca=115.0 if is_top else 10.0)
+            r["Overall"] = 91.0 if is_top else 65.0
+            rows.append(r)
+            pid += 1
+
+        df = pd.DataFrame(rows)
+        roster_data = {
+            "nome_lega": "Anchor Gap Test",
+            "budget_asta": 500,
+            "modificatore_difesa": True,
+            "squadra_utente": "TeamU",
+            "rose": {
+                "TeamU": [str(r["Nome"]) for r in rows if str(r["Nome"]).startswith("U_")],
+                "TeamO": [str(r["Nome"]) for r in rows if str(r["Nome"]).startswith("O_")],
+            },
+        }
+
+        ev = evaluate_trade(
+            listone_df=df,
+            roster_data=roster_data,
+            squadra_utente="TeamU",
+            avversario="TeamO",
+            ceduti_names=["U_C0", "U_A0"],
+            ricevuti_names=["O_C7", "O_A0"],
+            max_anchor_gap=8.5,
+        )
+        assert ev["valido"] is True
+        assert ev["anchor_gap"] == pytest.approx(18.0, abs=0.1)
+        assert ev["anchor_gap_ok"] is False
+
+        # find_acceptable_trades con max_anchor_gap=8.5 deve scartare la proposta
+        trades = find_acceptable_trades(
+            df,
+            roster_data=roster_data,
+            trade_types=("2x2",),
+            min_delta_user=0.1,
+            min_delta_opp=-1.0,
+            min_perceived_equity=-0.40,
+            max_perceived_equity=0.40,
+            max_anchor_gap=8.5,
+        )
+        for tr in trades:
+            assert tr["anchor_gap"] <= 8.5
+            in_names = {p["nome"] for p in tr["ricevuti"]}
+            assert "O_A0" not in in_names
+
+    def test_credit_delta_rebalances_trade_and_enforces_remaining_budget(self) -> None:
+        """Un conguaglio crediti riequilibra uno scambio altrimenti respinto e rispetta il budget residuo."""
+        rows: list[dict[str, object]] = []
+        pid = 1
+        for tag in ("U", "O"):
+            for i in range(3):
+                rows.append(_make_player(pid, "P", f"{tag}_P{i}", xfm=5.2, xmv=6.1, fm=5.2, pca=10.0))
+                pid += 1
+            for i in range(8):
+                rows.append(_make_player(pid, "D", f"{tag}_D{i}", xfm=6.2, xmv=6.1, fm=6.2, pca=12.0))
+                pid += 1
+            for i in range(8):
+                rows.append(_make_player(pid, "C", f"{tag}_C{i}", xfm=6.4, xmv=6.1, fm=6.4, pca=15.0))
+                pid += 1
+            for i in range(6):
+                if tag == "U" and i == 0:
+                    r = _make_player(pid, "A", "U_A0", xfm=7.2, fm=7.3, hfm=7.1, forma=68.0, pca=52.0)
+                    r["Overall"] = 78.0
+                elif tag == "O" and i == 0:
+                    r = _make_player(pid, "A", "O_A0", xfm=7.9, fm=7.9, hfm=7.6, forma=80.0, pca=72.0)
+                    r["Overall"] = 83.0
+                else:
+                    r = _make_player(pid, "A", f"{tag}_A{i}", xfm=6.0, fm=6.0, hfm=6.0, forma=50.0, pca=10.0)
+                    r["Overall"] = 64.0
+                rows.append(r)
+                pid += 1
+
+        df = pd.DataFrame(rows)
+        roster_data = {
+            "nome_lega": "Credit Test",
+            "budget_asta": 500,
+            "modificatore_difesa": True,
+            "squadra_utente": "TeamU",
+            "crediti_residui": {"TeamU": 35, "TeamO": 10},
+            "rose": {
+                "TeamU": [str(r["Nome"]) for r in rows if str(r["Nome"]).startswith("U_")],
+                "TeamO": [str(r["Nome"]) for r in rows if str(r["Nome"]).startswith("O_")],
+            },
+        }
+
+        ev_no_cash = evaluate_trade(
+            df, roster_data, "TeamU", "TeamO", ["U_A0"], ["O_A0"], credit_delta=0
+        )
+        ev_with_cash = evaluate_trade(
+            df, roster_data, "TeamU", "TeamO", ["U_A0"], ["O_A0"], credit_delta=-25
+        )
+        assert ev_no_cash["valido"] is True and ev_with_cash["valido"] is True
+        assert ev_no_cash["Delta_V_percepito_pct"] < -5.0
+        assert ev_with_cash["Delta_V_percepito_pct"] > ev_no_cash["Delta_V_percepito_pct"]
+        assert ev_with_cash["Delta_V_percepito_pct"] >= -5.0
+        assert ev_with_cash["Indice_Accettabilita"] > ev_no_cash["Indice_Accettabilita"]
+        assert "O_A0" in ev_with_cash["xi_in_user"] and "U_A0" in ev_with_cash["xi_out_user"]
+
+        # Superare il budget residuo di TeamU (35 cr) deve essere bloccato
+        ev_over_budget = evaluate_trade(
+            df, roster_data, "TeamU", "TeamO", ["U_A0"], ["O_A0"], credit_delta=-40
+        )
+        assert ev_over_budget["valido"] is False
+        assert "crediti residui" in str(ev_over_budget["errore"]).lower()
+
+    def test_suggest_counter_offers_returns_balanced_proposals(self) -> None:
+        """suggest_counter_offers trova controproposte valide ed equilibrate per un target avversario."""
+        rows: list[dict[str, object]] = []
+        pid = 1
+        for tag in ("U", "O"):
+            for i in range(3):
+                rows.append(_make_player(pid, "P", f"{tag}_P{i}", xfm=5.2, xmv=6.1, fm=5.2, pca=10.0))
+                pid += 1
+            for i in range(8):
+                rows.append(_make_player(pid, "D", f"{tag}_D{i}", xfm=6.2, xmv=6.1, fm=6.2, pca=12.0))
+                pid += 1
+
+        # TeamU: forte a C (5 top C), debole in A
+        for i in range(5):
+            r = _make_player(pid, "C", f"U_C{i}", xfm=7.7 - 0.05 * i, fm=7.9, hfm=7.5, forma=82.0, pca=65.0)
+            r["Overall"] = 82.0 - i
+            rows.append(r)
+            pid += 1
+        for i in range(5, 8):
+            r = _make_player(pid, "C", f"U_C{i}", xfm=5.9, fm=5.9, hfm=5.9, forma=45.0, pca=5.0)
+            r["Overall"] = 62.0
+            rows.append(r)
+            pid += 1
+        for i in range(6):
+            r = _make_player(pid, "A", f"U_A{i}", xfm=6.0, fm=6.0, hfm=6.0, forma=48.0, pca=8.0)
+            r["Overall"] = 63.0
+            rows.append(r)
+            pid += 1
+
+        # TeamO: forte in A (4 top A), debole a C
+        for i in range(8):
+            r = _make_player(pid, "C", f"O_C{i}", xfm=5.9, fm=5.9, hfm=5.9, forma=45.0, pca=6.0)
+            r["Overall"] = 62.0
+            rows.append(r)
+            pid += 1
+        for i in range(4):
+            r = _make_player(pid, "A", f"O_A{i}", xfm=8.0 - 0.05 * i, fm=7.9, hfm=7.5, forma=82.0, pca=70.0)
+            r["Overall"] = 84.0 - i
+            rows.append(r)
+            pid += 1
+        for i in range(4, 6):
+            r = _make_player(pid, "A", f"O_A{i}", xfm=5.9, fm=5.9, hfm=5.9, forma=45.0, pca=5.0)
+            r["Overall"] = 61.0
+            rows.append(r)
+            pid += 1
+
+        df = pd.DataFrame(rows)
+        roster_data = {
+            "nome_lega": "Counter Offer League",
+            "budget_asta": 500,
+            "modificatore_difesa": True,
+            "squadra_utente": "TeamU",
+            "crediti_residui": {"TeamU": 30, "TeamO": 30},
+            "rose": {
+                "TeamU": [str(r["Nome"]) for r in rows if str(r["Nome"]).startswith("U_")],
+                "TeamO": [str(r["Nome"]) for r in rows if str(r["Nome"]).startswith("O_")],
+            },
+        }
+
+        offers = suggest_counter_offers(
+            user_team="TeamU",
+            target_player_name="O_A0",
+            master_df=df,
+            rosters_dict=roster_data,
+            allow_credits=True,
+            max_credit_offer=30,
+            top_n=5,
+        )
+        assert len(offers) >= 1
+        top = offers[0]
+        assert any(p["nome"] == "O_A0" for p in top["ricevuti"])
+        assert top["delta_xi_user"] > 0.0
+        assert top["delta_xi_opp"] >= -0.20 or top["opp_weak_dept_upgrade"] is True
+        assert top["anchor_gap_ok"] is True
+        assert "O_A0" in top["xi_in_user"]
+
+        # Verifica anche baseline structural XI helper
+        baseline = get_structural_best_xi(df, roster_data, "TeamU")
+        assert len(baseline["titolari_df"]) == 11
+        assert baseline["crediti_residui"] == 30
+
+    def test_compute_remaining_sos_neutral_fallback_and_6g_weighting(self, tmp_path: Path) -> None:
+        """compute_remaining_sos restituisce 1.00 senza calendario multi-giornata e [0.94, 1.06] con 6 giornate."""
+        df = pd.DataFrame(
+            [
+                _make_player(1, "A", "AttEasy", squadra="Inter", pv=13, xfm=8.0),
+                _make_player(2, "A", "AttHard", squadra="Lecce", pv=13, xfm=6.5),
+                _make_player(3, "P", "GkEasy", squadra="Inter", pv=13, xfm=5.8),
+            ]
+        )
+        # 1. File mancante -> fallback neutro 1.00
+        sos_missing = compute_remaining_sos(df, calendario_path=tmp_path / "missing_6g.csv", current_g=13)
+        assert (sos_missing == 1.0).all()
+
+        # 2. Calendario di una sola giornata -> fallback neutro 1.00 (no overfitting su 1 match)
+        cal_1g = pd.DataFrame(
+            [{"Giornata": 14, "Casa": "Inter", "Trasferta": "Lecce", "lambda_casa": 2.4, "lambda_trasferta": 0.6}]
+        )
+        sos_1g = compute_remaining_sos(df, calendario_df=cal_1g, current_g=13)
+        assert (sos_1g == 1.0).all()
+
+        # 3. Calendario 6 giornate (G=14..19): Inter ha calendario facilissimo, Lecce difficilissimo
+        cal_6g = pd.DataFrame(
+            [
+                {"Giornata": g, "Casa": "Inter", "Trasferta": "Lecce", "lambda_casa": 2.35, "lambda_trasferta": 0.65}
+                for g in range(14, 20)
+            ]
+        )
+        sos_6g = compute_remaining_sos(df, calendario_df=cal_6g, current_g=13)
+        assert (sos_6g >= 0.94).all() and (sos_6g <= 1.06).all()
+        assert sos_6g.iloc[0] > 1.02  # AttEasy (Inter)
+        assert sos_6g.iloc[1] < 0.98  # AttHard (Lecce)
+        assert sos_6g.iloc[2] > 1.02  # GkEasy (Inter, alta prob clean sheet)
+
+        # 4. Verifica peso leggermente maggiore sulle prime 3 giornate (G14..16 facili vs G17..19 difficili)
+        cal_front_easy = pd.DataFrame(
+            [
+                {"Giornata": g, "Casa": "Inter", "Trasferta": "Lecce", "lambda_casa": 2.3 if g <= 16 else 0.7, "lambda_trasferta": 0.7 if g <= 16 else 2.3}
+                for g in range(14, 20)
+            ]
+        )
+        cal_back_easy = pd.DataFrame(
+            [
+                {"Giornata": g, "Casa": "Inter", "Trasferta": "Lecce", "lambda_casa": 0.7 if g <= 16 else 2.3, "lambda_trasferta": 2.3 if g <= 16 else 0.7}
+                for g in range(14, 20)
+            ]
+        )
+        sos_front = compute_remaining_sos(df, calendario_df=cal_front_easy, current_g=13)
+        sos_back = compute_remaining_sos(df, calendario_df=cal_back_easy, current_g=13)
+        assert sos_front.iloc[0] > sos_back.iloc[0]
