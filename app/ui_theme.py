@@ -229,6 +229,9 @@ details[data-testid="stExpander"] {
     gap: 0.75rem;
     margin: 0.35rem 0 1rem 0;
 }
+.q-kpi-grid-6 {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+}
 .q-kpi-card {
     background: linear-gradient(180deg, #151E32 0%, #101726 100%);
     border: 1px solid var(--q-border);
@@ -384,20 +387,43 @@ details[data-testid="stExpander"] {
     display: flex;
     justify-content: space-evenly;
     align-items: center;
-    gap: 0.35rem;
+    gap: 0.32rem;
     margin: 0.28rem 0;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
+    width: 100%;
+}
+.q-pitch-row-4 {
+    gap: 0.26rem;
+}
+.q-pitch-row-5 {
+    gap: 0.2rem;
 }
 .q-pcard {
     background: rgba(11, 15, 25, 0.88);
     border: 1px solid rgba(148, 163, 184, 0.24);
     border-radius: 10px;
-    padding: 0.36rem 0.48rem;
-    min-width: 96px;
-    max-width: 132px;
+    padding: 0.36rem 0.44rem;
+    flex: 1 1 0;
+    min-width: 0;
+    max-width: 126px;
     text-align: center;
     box-shadow: 0 4px 12px rgba(0, 0, 0, 0.36);
     backdrop-filter: blur(4px);
+}
+.q-pitch-row-4 .q-pcard {
+    padding: 0.32rem 0.36rem;
+    max-width: 112px;
+}
+.q-pitch-row-5 .q-pcard {
+    padding: 0.28rem 0.28rem;
+    max-width: 96px;
+}
+.q-pitch-row-5 .q-pcard-name {
+    font-size: 0.71rem;
+}
+.q-pitch-row-5 .q-pcard-meta {
+    font-size: 0.63rem;
+    gap: 0.22rem;
 }
 .q-pcard-top {
     display: flex;
@@ -502,7 +528,8 @@ def render_kpi_row(items: Sequence[dict[str, Any]]) -> None:
             f"{delta_html}"
             f"</div>"
         )
-    st.markdown(f'<div class="q-kpi-grid">{"".join(cards)}</div>', unsafe_allow_html=True)
+    grid_cls = "q-kpi-grid q-kpi-grid-6" if len(items) == 6 else "q-kpi-grid"
+    st.markdown(f'<div class="{grid_cls}">{"".join(cards)}</div>', unsafe_allow_html=True)
 
 
 def render_empty_state(icon: str, title: str, message: str) -> None:
@@ -658,7 +685,13 @@ def render_tactical_pitch(
                 f"</div>"
                 f"</div>"
             )
-        rows_html.append(f'<div class="q-pitch-row">{"".join(cards_html)}</div>')
+        n_in_row = len(cards_html)
+        row_cls = (
+            "q-pitch-row q-pitch-row-5"
+            if n_in_row >= 5
+            else ("q-pitch-row q-pitch-row-4" if n_in_row == 4 else "q-pitch-row")
+        )
+        rows_html.append(f'<div class="{row_cls}">{"".join(cards_html)}</div>')
 
     svg_lines = """
 <svg class="q-pitch-svg" viewBox="0 0 400 500" preserveAspectRatio="none" xmlns="http://www.w3.org/2000/svg">
