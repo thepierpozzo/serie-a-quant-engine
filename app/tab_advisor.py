@@ -8,6 +8,12 @@ from typing import Any, Callable
 import pandas as pd
 import streamlit as st
 
+from app.ui_theme import (
+    ROLE_PILL_LABELS,
+    render_alert_card,
+    render_empty_state,
+    render_kpi_row,
+)
 from engine.advisor import (
     build_roster_alerts,
     get_buy_low_sell_high,
@@ -100,27 +106,13 @@ def render_tab_advisor(
     except Exception:
         lineup_res = None
 
-    # 1. Blocco Alert Pre-Giornata
-    st.markdown(f"### 🚨 Alert Pre-Giornata — {selected_team}")
+    # Calcolo alert, Start/Sit e Buy-Low/Sell-High per i KPI di testa e le sezioni
     alerts = build_roster_alerts(
         team_name=selected_team,
         master_df=master_df,
         rosters_dict=roster_data,
         lineup_result=lineup_res,
     )
-    for alert in alerts:
-        sev = alert["severity"]
-        msg = f"{sev} **{alert['title']}** — {alert['detail']}"
-        if sev == "🔴":
-            st.error(msg)
-        elif sev == "🟡":
-            st.warning(msg)
-        else:
-            st.success(msg)
-
-    st.divider()
-
-    # 2. Start & Scommesse vs Trappole & Da Evitare (G+1)
     scope_players = team_players if only_my_roster else None
     starts_df = get_matchday_starts(
         master_df=master_df,
@@ -134,70 +126,164 @@ def render_tab_advisor(
         top_n=8,
         calendario_df=calendario_df,
     )
+    buy_low_df, sell_high_df = get_buy_low_sell_high(master_df=master_df, min_pv=5, top_n=8)
 
+    n_crit = sum(1 for a in alerts if a["severity"] == "🔴")
+    n_warn = sum(1 for a in alerts if a["severity"] == "🟡")
+    top_start_lbl = str(starts_df.iloc[0]["Nome"]) if not starts_df.empty else "—"
+    top_start_sub = (
+        f"{starts_df.iloc[0]['Squadra']} · Mult. {float(starts_df.iloc[0]['Mult.']):.2f}"
+        if not starts_df.empty
+        else "Nessun profilo"
+    )
+    top_bl_lbl = str(buy_low_df.iloc[0]["Nome"]) if not buy_low_df.empty else "—"
+    top_bl_sub = (
+        f"Δ {float(buy_low_df.iloc[0]['Under/Over']):+.2f} (xFM {float(buy_low_df.iloc[0]['xFM']):.2f})"
+        if not buy_low_df.empty
+        else "Nessun profilo"
+    )
+    render_kpi_row(
+        [
+            {
+                "label": "Alert Critici",
+                "value": str(n_crit),
+                "delta": "Rosa ok" if n_crit == 0 else "Intervento richiesto",
+                "accent": "emerald" if n_crit == 0 else "rose",
+            },
+            {
+                "label": "Alert Attenzione",
+                "value": str(n_warn),
+                "delta": "Diffidati / ballottaggi",
+                "accent": "amber" if n_warn > 0 else "slate",
+            },
+            {
+                "label": "Top Start G+1",
+                "value": top_start_lbl,
+                "delta": top_start_sub,
+                "accent": "emerald",
+            },
+            {
+                "label": "Top Buy-Low",
+                "value": top_bl_lbl,
+                "delta": top_bl_sub,
+                "accent": "cyan",
+            },
+        ]
+    )
+
+    # 1. Blocco Alert Pre-Giornata
+    st.markdown(f"### 🚨 Alert Pre-Giornata — {selected_team}")
+    for alert in alerts:
+        render_alert_card(
+            severity=str(alert["severity"]),
+            title=str(alert["title"]),
+            detail=str(alert["detail"]),
+            category=str(alert.get("category", "") or "") or None,
+        )
+
+    st.divider()
+
+    # 2. Start & Scommesse vs Trappole & Da Evitare (G+1)
     col_st, col_si = st.columns(2)
     with col_st:
         st.markdown("### 🔥 Start & Scommesse G+1")
         if starts_df.empty:
-            st.info("Nessun profilo Start rilevato con i filtri attuali.")
+            render_empty_state(
+                "🔥",
+                "Nessun profilo Start rilevato",
+                "Disattiva il filtro 'solo sulla mia rosa' per visualizzare i migliori profili di tutta la Serie A.",
+            )
         else:
+            st_disp = starts_df[["R", "Nome", "Squadra", "Partita", "Mult.", "xFM", "Forma", "Rigorista", "motivazione"]].copy()
+            st_disp["R"] = st_disp["R"].astype(str).map(lambda r: ROLE_PILL_LABELS.get(r, r))
+            st_disp = st_disp.rename(columns={"R": "Ruolo", "motivazione": "Motivazione"})
             st.dataframe(
-                starts_df[["R", "Nome", "Squadra", "Partita", "Mult.", "xFM", "Forma", "Rigorista", "motivazione"]].rename(
-                    columns={"motivazione": "Motivazione"}
-                ),
+                st_disp,
                 hide_index=True,
                 height=320,
+                width="stretch",
+                column_config={
+                    "Mult.": st.column_config.NumberColumn("Mult.", format="%.2f"),
+                    "xFM": st.column_config.NumberColumn("xFM", format="%.2f"),
+                    "Forma": st.column_config.ProgressColumn("Forma", min_value=0.0, max_value=100.0, format="%.1f"),
+                },
             )
 
     with col_si:
         st.markdown("### ⚠️ Trappole & Da Evitare G+1")
         if sits_df.empty:
-            st.info("Nessuna trappola rilevata con i filtri attuali.")
+            render_empty_state(
+                "✅",
+                "Nessuna trappola rilevata",
+                "Non risultano profili ad alto rischio matchup/regressione con i filtri attuali.",
+            )
         else:
+            si_disp = sits_df[["R", "Nome", "Squadra", "Partita", "Mult.", "xFM", "Under/Over", "motivazione"]].copy()
+            si_disp["R"] = si_disp["R"].astype(str).map(lambda r: ROLE_PILL_LABELS.get(r, r))
+            si_disp = si_disp.rename(columns={"R": "Ruolo", "Under/Over": "Buy/Sell Δ", "motivazione": "Motivazione"})
             st.dataframe(
-                sits_df[["R", "Nome", "Squadra", "Partita", "Mult.", "xFM", "Under/Over", "motivazione"]].rename(
-                    columns={"motivazione": "Motivazione"}
-                ),
+                si_disp,
                 hide_index=True,
                 height=320,
+                width="stretch",
+                column_config={
+                    "Mult.": st.column_config.NumberColumn("Mult.", format="%.2f"),
+                    "xFM": st.column_config.NumberColumn("xFM", format="%.2f"),
+                    "Buy/Sell Δ": st.column_config.NumberColumn("Buy/Sell Δ", format="%+.2f"),
+                },
             )
 
     st.divider()
 
     # 3. Mercato Scambi: Buy-Low vs Sell-High
     st.markdown("### 📈 Mercato Scambi: Buy-Low vs Sell-High")
-    buy_low_df, sell_high_df = get_buy_low_sell_high(master_df=master_df, min_pv=5, top_n=8)
 
     col_bl, col_sh = st.columns(2)
     with col_bl:
         st.markdown("#### 🟢 Top Buy-Low (Sfortunati da acquistare)")
         if buy_low_df.empty:
-            st.info("Nessun profilo Buy-Low idoneo trovato.")
+            render_empty_state(
+                "🟢",
+                "Nessun profilo Buy-Low idoneo",
+                "Servono almeno 5 presenze a voto con resa reale inferiore agli xG/xA attesi.",
+            )
         else:
+            bl_disp = buy_low_df[["R", "Nome", "Squadra", "PV", "FM", "xFM", "Under/Over", "motivazione"]].copy()
+            bl_disp["R"] = bl_disp["R"].astype(str).map(lambda r: ROLE_PILL_LABELS.get(r, r))
+            bl_disp = bl_disp.rename(columns={"R": "Ruolo", "Under/Over": "Buy/Sell Δ", "motivazione": "Motivazione"})
             st.dataframe(
-                buy_low_df[["R", "Nome", "Squadra", "PV", "FM", "xFM", "Under/Over", "motivazione"]].rename(
-                    columns={"motivazione": "Motivazione"}
-                ),
+                bl_disp,
                 hide_index=True,
                 height=310,
+                width="stretch",
                 column_config={
-                    "Under/Over": st.column_config.NumberColumn("Under/Over", format="%+.2f"),
+                    "FM": st.column_config.NumberColumn("FM", format="%.2f"),
+                    "xFM": st.column_config.NumberColumn("xFM", format="%.2f"),
+                    "Buy/Sell Δ": st.column_config.NumberColumn("Buy/Sell Δ", format="%+.2f"),
                 },
             )
 
     with col_sh:
         st.markdown("#### 🔴 Top Sell-High (Al picco da cedere)")
         if sell_high_df.empty:
-            st.info("Nessun profilo Sell-High trovato.")
+            render_empty_state(
+                "🔴",
+                "Nessun profilo Sell-High trovato",
+                "Nessun giocatore mostra al momento una sovraperformance estrema rispetto agli attesi.",
+            )
         else:
+            sh_disp = sell_high_df[["R", "Nome", "Squadra", "PV", "FM", "xFM", "Under/Over", "motivazione"]].copy()
+            sh_disp["R"] = sh_disp["R"].astype(str).map(lambda r: ROLE_PILL_LABELS.get(r, r))
+            sh_disp = sh_disp.rename(columns={"R": "Ruolo", "Under/Over": "Buy/Sell Δ", "motivazione": "Motivazione"})
             st.dataframe(
-                sell_high_df[["R", "Nome", "Squadra", "PV", "FM", "xFM", "Under/Over", "motivazione"]].rename(
-                    columns={"motivazione": "Motivazione"}
-                ),
+                sh_disp,
                 hide_index=True,
                 height=310,
+                width="stretch",
                 column_config={
-                    "Under/Over": st.column_config.NumberColumn("Under/Over", format="%+.2f"),
+                    "FM": st.column_config.NumberColumn("FM", format="%.2f"),
+                    "xFM": st.column_config.NumberColumn("xFM", format="%.2f"),
+                    "Buy/Sell Δ": st.column_config.NumberColumn("Buy/Sell Δ", format="%+.2f"),
                 },
             )
 

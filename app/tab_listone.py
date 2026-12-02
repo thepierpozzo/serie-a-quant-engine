@@ -8,7 +8,14 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
-from engine.injuries import format_injury_badge
+from app.ui_theme import (
+    ROLE_COLORS,
+    ROLE_PILL_LABELS,
+    render_empty_state,
+    render_kpi_row,
+    style_plotly_figure,
+)
+from engine.injuries import STATO_DISPONIBILE, format_injury_badge
 from engine.metrics import ROLE_ORDER
 from engine.repair_auction import get_free_agents, scale_auction_prices
 
@@ -38,26 +45,19 @@ LISTONE_DISPLAY_COLS: list[str] = [
     "PMA Classic",
 ]
 
-ROLE_COLORS: dict[str, str] = {
-    "P": "#f59e0b",
-    "D": "#22c55e",
-    "C": "#3b82f6",
-    "A": "#ef4444",
-}
-
 
 def _style_under_over(val: Any) -> str:
     if pd.isna(val):
         return ""
     v = float(val)
     if v <= -0.35:
-        return "background-color: rgba(34, 197, 94, 0.28); color: #166534; font-weight: 600;"
+        return "background-color: rgba(16, 185, 129, 0.24); color: #6EE7B7; font-weight: 700;"
     if v < -0.10:
-        return "background-color: rgba(34, 197, 94, 0.12);"
+        return "background-color: rgba(16, 185, 129, 0.12); color: #A7F3D0;"
     if v >= 0.45:
-        return "background-color: rgba(239, 68, 68, 0.25); color: #991b1b; font-weight: 600;"
+        return "background-color: rgba(244, 63, 94, 0.24); color: #FDA4AF; font-weight: 700;"
     if v > 0.15:
-        return "background-color: rgba(249, 115, 22, 0.15);"
+        return "background-color: rgba(245, 158, 11, 0.14); color: #FCD34D;"
     return ""
 
 
@@ -66,20 +66,9 @@ def _style_trend(val: Any) -> str:
         return ""
     v = float(val)
     if v >= 0.50:
-        return "color: #15803d; font-weight: 600;"
+        return "color: #34D399; font-weight: 700;"
     if v <= -0.50:
-        return "color: #b91c1c; font-weight: 600;"
-    return ""
-
-
-def _style_forma(val: Any) -> str:
-    if pd.isna(val):
-        return ""
-    v = float(val)
-    if v >= 75.0:
-        return "background-color: rgba(34, 197, 94, 0.20); font-weight: 600;"
-    if v <= 30.0:
-        return "background-color: rgba(239, 68, 68, 0.16);"
+        return "color: #FB7185; font-weight: 700;"
     return ""
 
 
@@ -184,23 +173,78 @@ def render_tab_listone(
     )
     filtered = filtered.sort_values(by=["Overall", "xFM"], ascending=[False, False]).reset_index(drop=True)
 
+    # KPI riepilogativi sul sottoinsieme filtrato
+    pen_cnt = int((filtered["Rigorista"].astype(str).str.strip() != "").sum()) if not filtered.empty else 0
+    diff_cnt = int((filtered["Diff."].astype(str).str.strip() != "").sum()) if not filtered.empty else 0
+    inj_cnt = (
+        int((filtered["stato_infermeria"].astype(str) != STATO_DISPONIBILE).sum())
+        if (not filtered.empty and "stato_infermeria" in filtered.columns)
+        else 0
+    )
+    if not filtered.empty:
+        top_ov = filtered.iloc[0]
+        top_xfm = filtered.sort_values("xFM", ascending=False).iloc[0]
+        top_ov_val = f"{float(top_ov['Overall']):.1f}"
+        top_ov_delta = f"{top_ov['Nome']} ({top_ov['Squadra']})"
+        top_xfm_val = f"{float(top_xfm['xFM']):.2f}"
+        top_xfm_delta = f"{top_xfm['Nome']} ({top_xfm['Squadra']})"
+    else:
+        top_ov_val, top_ov_delta = "—", "Nessun giocatore"
+        top_xfm_val, top_xfm_delta = "—", "Nessun giocatore"
+
+    render_kpi_row(
+        [
+            {
+                "label": "Giocatori Filtrati",
+                "value": f"{len(filtered)} / {len(master_df)}",
+                "delta": f"Prezzi su budget {int(budget_asta)} cr" + (" · Solo svincolati" if only_free else ""),
+                "accent": "cyan",
+            },
+            {
+                "label": "Top Overall",
+                "value": top_ov_val,
+                "delta": top_ov_delta,
+                "accent": "emerald",
+            },
+            {
+                "label": "Top xFM",
+                "value": top_xfm_val,
+                "delta": top_xfm_delta,
+                "accent": "amber",
+            },
+            {
+                "label": "Rigoristi & Disciplina",
+                "value": f"🎯 {pen_cnt} · 🟨 {diff_cnt}",
+                "delta": f"🏥 {inj_cnt} indisp./dubbio",
+                "accent": "rose" if inj_cnt > 0 else "slate",
+            },
+        ]
+    )
+
+    if filtered.empty:
+        render_empty_state(
+            "🔍",
+            "Nessun giocatore trovato",
+            "Prova ad allargare i filtri su ruolo, squadra Serie A, presenze minime o svincolati.",
+        )
+        return
+
     st.caption(
-        f"Visualizzati **{len(filtered)}** giocatori su {len(master_df)} "
-        f"• Prezzi scalati su budget **{int(budget_asta)} cr** "
-        "• `Under/Over` verde = **Buy-Low** (sfortunato), rosso = **Sell-High** (overperforming)."
+        "Legenda: 🎯 Rigorista · 🟨 Diffidato · 🏥 Infermeria · "
+        "**Buy/Sell Δ** verde = Buy-Low (sfortunato), rosso = Sell-High (overperforming)."
     )
 
     available_cols = [c for c in LISTONE_DISPLAY_COLS if c in filtered.columns]
-    table_df = filtered[available_cols]
+    table_df = filtered[available_cols].copy()
+    if "R" in table_df.columns:
+        table_df["R"] = table_df["R"].astype(str).map(lambda r: ROLE_PILL_LABELS.get(r, r))
 
     styled = (
         table_df.style
         .map(_style_under_over, subset=["Under/Over"])
-        .map(_style_forma, subset=["Forma"])
         .map(_style_trend, subset=["Trend"])
         .format(
             {
-                "Overall": "{:.1f}",
                 "Prezzo Asta (cr)": "{:.1f}",
                 "Max Bid (+15%)": "{:.1f}",
                 "xFM": "{:.2f}",
@@ -209,7 +253,6 @@ def render_tab_listone(
                 "xMV": "{:.2f}",
                 "MV": "{:.2f}",
                 "xPV": "{:.1f}",
-                "Forma": "{:.1f}",
                 "Trend": "{:+.2f}",
                 "FIA": "{:+.2f}",
                 "hMV": "{:.2f}",
@@ -223,20 +266,39 @@ def render_tab_listone(
     st.dataframe(
         styled,
         hide_index=True,
-        height=440,
+        height=450,
+        width="stretch",
         column_config={
-            "Overall": st.column_config.NumberColumn("Overall", help="Indice Algo Classico 40–99"),
+            "R": st.column_config.TextColumn("Ruolo", width="small"),
+            "Overall": st.column_config.ProgressColumn(
+                "Overall",
+                min_value=40.0,
+                max_value=99.0,
+                format="%.1f",
+                help="Indice Algo Classic 40–99",
+            ),
             "Prezzo Asta (cr)": st.column_config.NumberColumn(
-                "Prezzo Asta (cr)",
+                "Prezzo Asta",
                 help=f"PCA Classic scalato su budget {int(budget_asta)} crediti",
             ),
             "Max Bid (+15%)": st.column_config.NumberColumn(
-                "Max Bid (+15%)",
+                "Max Bid",
                 help="Tetto massimo consigliato (+15% sopra Prezzo Asta)",
             ),
-            "Under/Over": st.column_config.NumberColumn("Under/Over", help="FM - xFM (negativo = Buy-Low)"),
-            "Forma": st.column_config.NumberColumn("Forma", help="EMA ultime 5 partite (0–100 intra-ruolo)"),
-            "PMA Classic": st.column_config.NumberColumn("PMA Classic", help="Prezzo Medio Aste"),
+            "Under/Over": st.column_config.NumberColumn("Buy/Sell Δ", help="FM - xFM (negativo = Buy-Low)"),
+            "PV": st.column_config.NumberColumn("Presenze", format="%d"),
+            "xPV": st.column_config.NumberColumn("Pres. Attese", help="Presenze attese su 38 giornate"),
+            "Forma": st.column_config.ProgressColumn(
+                "Forma",
+                min_value=0.0,
+                max_value=100.0,
+                format="%.1f",
+                help="EMA ultime 5 partite (0–100 intra-ruolo)",
+            ),
+            "FIA": st.column_config.NumberColumn("Impatto Allen.", help="Fattore Impatto Allenatore"),
+            "hMV": st.column_config.NumberColumn("Storico MV"),
+            "hFM": st.column_config.NumberColumn("Storico FM"),
+            "PMA Classic": st.column_config.NumberColumn("PMA", help="Prezzo Medio Aste"),
         },
     )
 
@@ -244,7 +306,11 @@ def render_tab_listone(
     st.markdown("### Analisi Buy-Low / Sell-High (`xFM` vs `FM`)")
     scatter_df = filtered[filtered["PV"] > 0].copy()
     if scatter_df.empty:
-        st.info("Nessun giocatore con `PV > 0` corrisponde ai filtri attuali per il grafico.")
+        render_empty_state(
+            "📈",
+            "Nessun giocatore con presenze a voto",
+            "Imposta PV minime o filtri differenti per visualizzare lo scatter xFM vs FM.",
+        )
         return
 
     min_axis = float(min(scatter_df["xFM"].min(), scatter_df["FM"].min())) - 0.3
@@ -257,7 +323,7 @@ def render_tab_listone(
             y=[min_axis, max_axis],
             mode="lines",
             name="FM = xFM (Equilibrio)",
-            line={"color": "#64748b", "dash": "dash", "width": 1.5},
+            line={"color": "#64748B", "dash": "dash", "width": 1.6},
             hoverinfo="skip",
         )
     )
@@ -276,8 +342,8 @@ def render_tab_listone(
                 marker={
                     "size": 9,
                     "color": ROLE_COLORS[role],
-                    "opacity": 0.82,
-                    "line": {"width": 0.6, "color": "#0f172a"},
+                    "opacity": 0.88,
+                    "line": {"width": 0.8, "color": "#0B0F19"},
                 },
                 customdata=custom,
                 hovertemplate=(
@@ -296,7 +362,7 @@ def render_tab_listone(
         text="Sotto la bisettrice → BUY-LOW (sfortunati)",
         showarrow=False,
         xanchor="right",
-        font={"color": "#15803d", "size": 12},
+        font={"color": "#34D399", "size": 12},
     )
     fig.add_annotation(
         x=min_axis + 0.15,
@@ -304,13 +370,13 @@ def render_tab_listone(
         text="Sopra la bisettrice → SELL-HIGH (overperforming)",
         showarrow=False,
         xanchor="left",
-        font={"color": "#b91c1c", "size": 12},
+        font={"color": "#FB7185", "size": 12},
     )
     fig.update_layout(
         xaxis_title="xFM (FantaMedia Attesa)",
         yaxis_title="FM (FantaMedia Reale)",
-        height=470,
         margin={"l": 20, "r": 20, "t": 30, "b": 20},
         legend={"orientation": "h", "yanchor": "bottom", "y": 1.02, "xanchor": "right", "x": 1},
     )
-    st.plotly_chart(fig)
+    style_plotly_figure(fig, height=470)
+    st.plotly_chart(fig, width="stretch")

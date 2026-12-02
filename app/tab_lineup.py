@@ -10,6 +10,13 @@ import plotly.express as px
 import plotly.graph_objects as go
 import streamlit as st
 
+from app.ui_theme import (
+    ROLE_PILL_LABELS,
+    render_alert_card,
+    render_kpi_row,
+    render_tactical_pitch,
+    style_plotly_figure,
+)
 from engine.lineup_optimizer import extract_team_player_names, optimize_weekend_lineup
 from engine.matchup import (
     DEFAULT_CALENDARIO_PATH,
@@ -145,6 +152,19 @@ def render_tab_lineup(
                 key=f"opt_use_switch_{active_team}",
             )
 
+    strategy_label = st.radio(
+        "Profilo strategico formazione",
+        options=list(STRATEGY_OPTIONS.keys()),
+        index=0,
+        horizontal=True,
+        key=f"lineup_strategy_{active_team}",
+    )
+    selected_strategy = STRATEGY_OPTIONS[str(strategy_label)]
+
+    # Ordine visivo: 1) Risultati + Campo Tattico + Monte Carlo -> 2) Tabella Editor Weekend
+    results_container = st.container()
+    editor_container = st.container()
+
     player_names = extract_team_player_names(roster_data, active_team)
     demo_prob_ov = st.session_state.get(f"demo_prob_ov_{active_team}") if is_demo_mode else None
     demo_pstart_ov = st.session_state.get(f"demo_pstart_ov_{active_team}") if is_demo_mode else None
@@ -242,15 +262,18 @@ def render_tab_lineup(
             help="Probabilità di partire titolare dal 1° minuto (vincolata ≤ p_voto; usata per lo Switch).",
         )
 
-    st.markdown("#### Impostazioni Weekend (modifica `p_voto` o sovrascrivi il matchup automatico)")
-    edited_df = st.data_editor(
-        editor_df,
-        hide_index=True,
-        disabled=["R", "Nome", "Squadra", "Titolarità", "Infermeria", "Rig.", "Diff.", "Partita", "xFM", "xMV", "Mult. Auto"],
-        column_config=col_cfg,
-        height=380,
-        key=f"weekend_editor_{active_team}_{int(use_switch)}",
-    )
+    with editor_container:
+        st.divider()
+        st.markdown("#### ⚙️ Impostazioni Weekend & Ballottaggi (modifica `p_voto` o sovrascrivi il matchup)")
+        edited_df = st.data_editor(
+            editor_df,
+            hide_index=True,
+            disabled=["R", "Nome", "Squadra", "Titolarità", "Infermeria", "Rig.", "Diff.", "Partita", "xFM", "xMV", "Mult. Auto"],
+            column_config=col_cfg,
+            height=380,
+            width="stretch",
+            key=f"weekend_editor_{active_team}_{int(use_switch)}",
+        )
 
     probabili_override: dict[str, float] = {}
     p_start_override: dict[str, float] | None = {} if use_switch else None
@@ -265,16 +288,6 @@ def render_tab_lineup(
         preset_label = str(row["Difficoltà matchup"]).strip()
         preset_overrides[nm] = preset_label
         multiplier_override[nm] = MATCHUP_DIFFICULTY_PRESETS.get(preset_label, None)
-
-    st.divider()
-    strategy_label = st.radio(
-        "Profilo strategico formazione",
-        options=list(STRATEGY_OPTIONS.keys()),
-        index=0,
-        horizontal=True,
-        key=f"lineup_strategy_{active_team}",
-    )
-    selected_strategy = STRATEGY_OPTIONS[str(strategy_label)]
 
     # Esegue l'ottimizzatore + simulazione Monte Carlo (10.000 scenari, seed fisso 42)
     result = optimize_weekend_lineup(
@@ -297,343 +310,427 @@ def render_tab_lineup(
         switch_pair=saved_rules.get("switch_pair") if use_switch else None,
     )
 
+    # Mappa rigoristi per il campo tattico 2D
+    penalty_lookup: dict[str, int] = {}
+    if "rigorista_ordine" in master_df.columns:
+        pen_df = master_df[pd.to_numeric(master_df["rigorista_ordine"], errors="coerce").fillna(0) == 1]
+        penalty_lookup = {str(n).strip(): 1 for n in pen_df["Nome"].astype(str).tolist()}
+
     # Gestione interattiva Switch & Capitano/Vice (visibile solo se attivati)
     chosen_switch_pair: tuple[str, str] | None = result.get("active_switch_pair") if use_switch else None
     chosen_captain: str | None = result.get("active_captain") if use_captain else None
     chosen_vice: str | None = result.get("active_vice_captain") if use_captain else None
     needs_mc_resim = False
 
-    if use_switch or use_captain:
-        opt_cols = st.columns(2 if (use_switch and use_captain) else 1)
-        col_cursor = 0
+    with results_container:
+        if use_switch or use_captain:
+            opt_cols = st.columns(2 if (use_switch and use_captain) else 1)
+            col_cursor = 0
 
-        if use_switch:
-            with opt_cols[col_cursor]:
-                col_cursor += 1
-                st.markdown("#### 🔄 Switch Consigliato")
-                sw_rec = result.get("switch_recommendation") or {}
-                no_sw_label = "Nessuno (disattivato)"
-                sw_options: list[str] = [no_sw_label]
-                label_to_pair: dict[str, tuple[str, str] | None] = {no_sw_label: None}
-                for st_p in result["titolari"]:
-                    r_st = st_p["ruolo"]
-                    for bn_p in result["panchina"].get(r_st, []):
-                        lbl = f"[{r_st}] {st_p['nome']} → {bn_p['nome']}"
-                        sw_options.append(lbl)
-                        label_to_pair[lbl] = (st_p["nome"], bn_p["nome"])
+            if use_switch:
+                with opt_cols[col_cursor]:
+                    col_cursor += 1
+                    st.markdown("#### 🔄 Switch Consigliato")
+                    sw_rec = result.get("switch_recommendation") or {}
+                    no_sw_label = "Nessuno (disattivato)"
+                    sw_options: list[str] = [no_sw_label]
+                    label_to_pair: dict[str, tuple[str, str] | None] = {no_sw_label: None}
+                    for st_p in result["titolari"]:
+                        r_st = st_p["ruolo"]
+                        for bn_p in result["panchina"].get(r_st, []):
+                            lbl = f"[{r_st}] {st_p['nome']} → {bn_p['nome']}"
+                            sw_options.append(lbl)
+                            label_to_pair[lbl] = (st_p["nome"], bn_p["nome"])
 
-                default_sw_idx = 0
-                if chosen_switch_pair is not None:
-                    for i_opt, lbl in enumerate(sw_options):
-                        if label_to_pair[lbl] == chosen_switch_pair:
-                            default_sw_idx = i_opt
-                            break
+                    default_sw_idx = 0
+                    if chosen_switch_pair is not None:
+                        for i_opt, lbl in enumerate(sw_options):
+                            if label_to_pair[lbl] == chosen_switch_pair:
+                                default_sw_idx = i_opt
+                                break
 
-                sel_sw_lbl = st.selectbox(
-                    "Coppia Switch (Titolare → Panchinaro stesso ruolo)",
-                    options=sw_options,
-                    index=default_sw_idx,
-                    key=f"switch_pair_select_{active_team}_{result['modulo']}",
-                )
-                user_sw_pair = label_to_pair[str(sel_sw_lbl)]
-                if user_sw_pair != chosen_switch_pair:
-                    chosen_switch_pair = user_sw_pair
-                    needs_mc_resim = True
+                    sel_sw_lbl = st.selectbox(
+                        "Coppia Switch (Titolare → Panchinaro stesso ruolo)",
+                        options=sw_options,
+                        index=default_sw_idx,
+                        key=f"switch_pair_select_{active_team}_{result['modulo']}",
+                    )
+                    user_sw_pair = label_to_pair[str(sel_sw_lbl)]
+                    if user_sw_pair != chosen_switch_pair:
+                        chosen_switch_pair = user_sw_pair
+                        needs_mc_resim = True
 
-                if sw_rec.get("recommended") and sw_rec.get("switch_pair"):
-                    st_nm, bn_nm = sw_rec["switch_pair"]
+                    if sw_rec.get("recommended") and sw_rec.get("switch_pair"):
+                        st_nm, bn_nm = sw_rec["switch_pair"]
+                        st.caption(
+                            f"Consigliato: **{st_nm} → {bn_nm}** "
+                            f"(`Δ E[Punti] {sw_rec['delta_expected_points']:+.2f}`, "
+                            f"`Δ P(≥66) {sw_rec['delta_p66'] * 100:+.1f}%`, "
+                            f"attivazione `{sw_rec['switch_trigger_rate'] * 100:.1f}%`)."
+                        )
+                    else:
+                        best_d = float(sw_rec.get("delta_expected_points", 0.0))
+                        st.caption(
+                            f"Nessuna coppia supera la soglia `+0.05` pt (miglior Δ: `{best_d:+.2f}` pt). "
+                            "Puoi comunque forzare manualmente una coppia dal selettore."
+                        )
+
+            if use_captain:
+                with opt_cols[col_cursor]:
+                    st.markdown("#### © Capitano & Vice Consigliati")
+                    cap_rec = result.get("captain_recommendation") or {}
+                    starter_names = [t["nome"] for t in result["titolari"]]
+                    c_idx = starter_names.index(chosen_captain) if chosen_captain in starter_names else 0
+                    cs1, cs2 = st.columns(2)
+                    with cs1:
+                        sel_cap = st.selectbox(
+                            "© Capitano",
+                            options=starter_names,
+                            index=c_idx,
+                            key=f"captain_select_{active_team}_{result['modulo']}",
+                        )
+                    vice_opts = [n for n in starter_names if n != sel_cap] or starter_names
+                    v_idx = vice_opts.index(chosen_vice) if chosen_vice in vice_opts else 0
+                    with cs2:
+                        sel_vice = st.selectbox(
+                            "VC Vicecapitano",
+                            options=vice_opts,
+                            index=v_idx,
+                            key=f"vice_select_{active_team}_{result['modulo']}",
+                        )
+                    if sel_cap != chosen_captain or sel_vice != chosen_vice:
+                        chosen_captain = str(sel_cap)
+                        chosen_vice = str(sel_vice)
+                        needs_mc_resim = True
+
+                    top_c = cap_rec.get("top_candidates") or []
+                    top_str = " · ".join(
+                        f"{c['nome']} (`{c['expected_solo_bonus']:+.2f}`)" for c in top_c[:3]
+                    )
                     st.caption(
-                        f"Consigliato: **{st_nm} → {bn_nm}** "
-                        f"(`Δ E[Punti] {sw_rec['delta_expected_points']:+.2f}`, "
-                        f"`Δ P(≥66) {sw_rec['delta_p66'] * 100:+.1f}%`, "
-                        f"attivazione `{sw_rec['switch_trigger_rate'] * 100:.1f}%`)."
-                    )
-                else:
-                    best_d = float(sw_rec.get("delta_expected_points", 0.0))
-                    st.caption(
-                        f"Nessuna coppia supera la soglia `+0.05` pt (miglior Δ: `{best_d:+.2f}` pt). "
-                        "Puoi comunque forzare manualmente una coppia dal selettore."
+                        f"Coppia ottimale: **© {cap_rec.get('best_captain', '—')}** / "
+                        f"**VC {cap_rec.get('best_vice', '—')}** "
+                        f"(bonus atteso `{cap_rec.get('expected_captain_bonus', 0.0):+.2f}` pt) • Top 3: {top_str}"
                     )
 
-        if use_captain:
-            with opt_cols[col_cursor]:
-                st.markdown("#### © Capitano & Vice Consigliati")
-                cap_rec = result.get("captain_recommendation") or {}
-                starter_names = [t["nome"] for t in result["titolari"]]
-                c_idx = starter_names.index(chosen_captain) if chosen_captain in starter_names else 0
-                cs1, cs2 = st.columns(2)
-                with cs1:
-                    sel_cap = st.selectbox(
-                        "© Capitano",
-                        options=starter_names,
-                        index=c_idx,
-                        key=f"captain_select_{active_team}_{result['modulo']}",
-                    )
-                vice_opts = [n for n in starter_names if n != sel_cap] or starter_names
-                v_idx = vice_opts.index(chosen_vice) if chosen_vice in vice_opts else 0
-                with cs2:
-                    sel_vice = st.selectbox(
-                        "VC Vicecapitano",
-                        options=vice_opts,
-                        index=v_idx,
-                        key=f"vice_select_{active_team}_{result['modulo']}",
-                    )
-                if sel_cap != chosen_captain or sel_vice != chosen_vice:
-                    chosen_captain = str(sel_cap)
-                    chosen_vice = str(sel_vice)
-                    needs_mc_resim = True
-
-                top_c = cap_rec.get("top_candidates") or []
-                top_str = " · ".join(
-                    f"{c['nome']} (`{c['expected_solo_bonus']:+.2f}`)" for c in top_c[:3]
-                )
-                st.caption(
-                    f"Coppia ottimale: **© {cap_rec.get('best_captain', '—')}** / "
-                    f"**VC {cap_rec.get('best_vice', '—')}** "
-                    f"(bonus atteso `{cap_rec.get('expected_captain_bonus', 0.0):+.2f}` pt) • Top 3: {top_str}"
-                )
-
-    if needs_mc_resim:
-        enriched_for_mc = enrich_with_matchup(
-            master_df,
-            calendario_df=calendario_df,
-            probabili_override=probabili_override,
-            p_start_override=p_start_override,
-            multiplier_override=multiplier_override,
-        )
-        result["monte_carlo"] = simulate_lineup_monte_carlo(
-            lineup_dict=result,
-            roster_df=enriched_for_mc,
-            modificatore_difesa=modificatore_difesa,
-            n_sim=10_000,
-            seed=42,
-            use_switch=bool(use_switch and chosen_switch_pair is not None),
-            switch_pair=chosen_switch_pair,
-            use_captain=bool(use_captain),
-            captain_name=chosen_captain,
-            vice_captain_name=chosen_vice,
-            captain_rule=selected_captain_rule,
-        )
-
-    col_btn, col_info = st.columns([1.4, 3.0])
-    with col_btn:
-        if st.button("Salva impostazioni weekend", key=f"save_weekend_btn_{active_team}"):
-            rules_to_save = {
-                "use_captain": bool(use_captain),
-                "captain_rule": selected_captain_rule,
-                "captain_name": chosen_captain if use_captain else None,
-                "vice_captain_name": chosen_vice if use_captain else None,
-                "use_switch": bool(use_switch),
-                "switch_pair": list(chosen_switch_pair) if (use_switch and chosen_switch_pair) else None,
-            }
-            if is_demo_mode:
-                st.session_state[demo_rules_key] = rules_to_save
-                st.session_state[f"demo_prob_ov_{active_team}"] = probabili_override
-                if p_start_override is not None:
-                    st.session_state[f"demo_pstart_ov_{active_team}"] = p_start_override
-                st.session_state[f"demo_presets_{active_team}"] = preset_overrides
-                st.info("🧪 Impostazioni weekend salvate nella sessione Demo (nessun file modificato).")
-            else:
-                saved_path = save_probabili_weekend(
-                    probabili_override,
-                    matchup_overrides=preset_overrides,
-                    p_start_overrides=p_start_override,
-                    league_rules=rules_to_save if (use_captain or use_switch or saved_rules.get("use_captain") or saved_rules.get("use_switch")) else None,
-                )
-                st.success(f"Impostazioni weekend salvate in `{saved_path.name}`.")
-    with col_info:
-        st.caption(
-            "Le modifiche in tabella aggiornano immediatamente il calcolo della formazione qui sotto. "
-            "Lascia `Auto` per usare il moltiplicatore calcolato dal calendario."
-        )
-
-    # KPI in alto
-    k1, k2, k3, k4 = st.columns(4)
-    k1.metric("Modulo Consigliato", result["modulo"])
-    k2.metric("Punteggio Atteso Totale", f"{result['punteggio_atteso']:.2f}")
-    k3.metric("Punteggio Base (11)", f"{result['punteggio_base']:.2f}")
-    mod_delta = (
-        f"Media xMV: {result['media_modificatore']:.2f}"
-        if result["media_modificatore"] is not None
-        else "Non attivo (< 4 D)"
-    )
-    k4.metric("Bonus Modificatore Difesa", f"+{result['bonus_modificatore']:.2f}", delta=mod_delta)
-
-    # Alert titolari a rischio (p_voto < 0.70)
-    if result["alert_rischio"]:
-        alert_lines = [
-            f"- **{a['nome']}** ({a['ruolo']}, {a['squadra']}): `p_voto = {a['p_voto']:.2f}` → "
-            + (
-                f"copertura panchina: **{a['copertura_panchina']}** (`p = {a['p_voto_panchina']:.2f}`)"
-                if a["copertura_panchina"]
-                else "**NESSUNA COPERTURA IN PANCHINA (rischio in 10!)**"
+        if needs_mc_resim:
+            enriched_for_mc = enrich_with_matchup(
+                master_df,
+                calendario_df=calendario_df,
+                probabili_override=probabili_override,
+                p_start_override=p_start_override,
+                multiplier_override=multiplier_override,
             )
-            for a in result["alert_rischio"]
-        ]
-        st.warning("Titolari a rischio voto (`p_voto < 0.70`):\n" + "\n".join(alert_lines))
-
-    # Tabelle 11 Titolari e Panchina Ordinata
-    col_st, col_bn = st.columns([1.55, 1.0])
-    with col_st:
-        st.markdown(f"#### 11 Titolari ({result['modulo']})")
-        tit_raw = pd.DataFrame(result["titolari"]).copy()
-        if use_captain and (chosen_captain or chosen_vice):
-            def _badge_cap(nm: str) -> str:
-                if chosen_captain and nm == chosen_captain:
-                    return f"© {nm}"
-                if chosen_vice and nm == chosen_vice:
-                    return f"VC {nm}"
-                return nm
-            tit_raw["nome"] = tit_raw["nome"].astype(str).map(_badge_cap)
-        if use_switch and chosen_switch_pair:
-            sw_st_nm = chosen_switch_pair[0]
-            tit_raw["nome"] = tit_raw["nome"].astype(str).map(
-                lambda n: f"{n} 🔄" if n.replace("© ", "").replace("VC ", "") == sw_st_nm else n
-            )
-        tit_df = tit_raw[
-            [
-                "ruolo",
-                "nome",
-                "squadra",
-                "avversario",
-                "moltiplicatore_matchup",
-                "xFM_match",
-                "xMV",
-                "p_voto",
-                "contributo_atteso",
-                "primo_panchinaro",
-            ]
-        ].rename(
-            columns={
-                "ruolo": "R",
-                "nome": "Nome",
-                "squadra": "Squadra",
-                "avversario": "Partita",
-                "moltiplicatore_matchup": "Mult.",
-                "xFM_match": "xFM Match",
-                "contributo_atteso": "Contributo",
-                "primo_panchinaro": "1° Panchinaro",
-            }
-        )
-        st.dataframe(tit_df, hide_index=True, height=425)
-
-    with col_bn:
-        st.markdown("#### Panchina Ordinata per Priorità")
-        bn_df = pd.DataFrame(result["panchina_ordinata"])[
-            ["ruolo", "nome", "squadra", "avversario", "xFM_match", "xMV", "p_voto"]
-        ].rename(
-            columns={
-                "ruolo": "R",
-                "nome": "Nome",
-                "squadra": "Squadra",
-                "avversario": "Partita",
-                "xFM_match": "xFM Match",
-            }
-        )
-        st.dataframe(bn_df, hide_index=True, height=425)
-
-    # Sezione Simulazione Monte Carlo (10.000 scenari)
-    mc = result.get("monte_carlo")
-    if isinstance(mc, dict):
-        st.divider()
-        st.markdown(f"#### 🎲 Simulazione Monte Carlo ({mc['n_sim']:,} scenari — {result['modulo']})")
-
-        m1, m2, m3, m4, m5, m6 = st.columns(6)
-        m1.metric("Gol Attesi", f"{mc['expected_goals']:.2f}")
-        m2.metric("P(≥ 66 · 1+ gol)", f"{mc['prob_66'] * 100:.1f}%")
-        m3.metric("P(≥ 72 · 2+ gol)", f"{mc['prob_72'] * 100:.1f}%")
-        m4.metric("P(≥ 78 · 3+ gol)", f"{mc['prob_78'] * 100:.1f}%")
-        m5.metric("Range P10–P90", f"{mc['p10']:.1f} – {mc['p90']:.1f}")
-        m6.metric("Rischio in 10", f"{mc['prob_in_10'] * 100:.1f}%")
-
-        # Istogramma densità punteggi con soglie Classic
-        fig_mc = go.Figure()
-        fig_mc.add_trace(
-            go.Histogram(
-                x=mc["scores"],
-                nbinsx=55,
-                histnorm="probability density",
-                marker_color="rgba(37, 99, 235, 0.55)",
-                marker_line_color="rgba(37, 99, 235, 0.85)",
-                marker_line_width=0.6,
-                name="Distribuzione punteggi",
-                hovertemplate="Punteggio: %{x:.1f}<br>Densità: %{y:.4f}<extra></extra>",
-            )
-        )
-
-        thresholds: list[tuple[float, str, str]] = [
-            (66.0, "66 (1 gol)", "#16a34a"),
-            (72.0, "72 (2 gol)", "#0284c7"),
-            (78.0, "78 (3 gol)", "#9333ea"),
-        ]
-        if float(mc["p90"]) >= 80.0:
-            thresholds.append((84.0, "84 (4 gol)", "#dc2626"))
-
-        for x_val, label, color in thresholds:
-            fig_mc.add_vline(
-                x=x_val,
-                line_width=1.8,
-                line_dash="dash",
-                line_color=color,
-                annotation_text=label,
-                annotation_position="top",
-                annotation_font_color=color,
+            result["monte_carlo"] = simulate_lineup_monte_carlo(
+                lineup_dict=result,
+                roster_df=enriched_for_mc,
+                modificatore_difesa=modificatore_difesa,
+                n_sim=10_000,
+                seed=42,
+                use_switch=bool(use_switch and chosen_switch_pair is not None),
+                switch_pair=chosen_switch_pair,
+                use_captain=bool(use_captain),
+                captain_name=chosen_captain,
+                vice_captain_name=chosen_vice,
+                captain_rule=selected_captain_rule,
             )
 
-        fig_mc.add_vline(
-            x=float(mc["mean"]),
-            line_width=2.2,
-            line_color="#111827",
-            annotation_text=f"Media {mc['mean']:.2f}",
-            annotation_position="bottom right",
-        )
+        mc = result.get("monte_carlo")
 
-        fig_mc.update_layout(
-            height=340,
-            margin={"l": 20, "r": 20, "t": 35, "b": 25},
-            xaxis_title="Punteggio Totale Fantacalcio",
-            yaxis_title="Densità",
-            showlegend=False,
+        # KPI principali formazione
+        mod_delta = (
+            f"Media xMV {result['media_modificatore']:.2f}"
+            if result["media_modificatore"] is not None
+            else "Non attivo (< 4 D)"
         )
-        st.plotly_chart(fig_mc)
-
-    # Tabella comparativa dei 7 moduli Classic arricchita con metriche Monte Carlo
-    st.markdown("#### Confronto Tutti i 7 Moduli Classic (Analitico + Monte Carlo)")
-    mod_df = pd.DataFrame(result["classifica_moduli"])
-    if "mc_mean" in mod_df.columns:
-        comp_df = pd.DataFrame(
+        top_kpis = [
             {
-                "Modulo": mod_df["modulo"],
-                "Atteso": mod_df["punteggio_atteso"].round(2),
-                "Media MC": mod_df["mc_mean"].round(2),
-                "Dev.Std": mod_df["mc_std"].round(2),
-                "P10": mod_df["p10"].round(1),
-                "P90": mod_df["p90"].round(1),
-                "P(>=66)": (mod_df["prob_66"] * 100.0).round(1).map(lambda v: f"{v:.1f}%"),
-                "P(>=72)": (mod_df["prob_72"] * 100.0).round(1).map(lambda v: f"{v:.1f}%"),
-                "P(>=78)": (mod_df["prob_78"] * 100.0).round(1).map(lambda v: f"{v:.1f}%"),
-                "Gol Attesi": mod_df["expected_goals"].round(2),
-            }
-        )
-        st.dataframe(comp_df, hide_index=True)
+                "label": "Modulo Consigliato",
+                "value": str(result["modulo"]),
+                "delta": f"Profilo: {strategy_label.split(' ')[0]}",
+                "accent": "emerald",
+            },
+            {
+                "label": "Punteggio Atteso",
+                "value": f"{result['punteggio_atteso']:.2f}",
+                "delta": f"Base 11: {result['punteggio_base']:.2f}",
+                "accent": "cyan",
+            },
+            {
+                "label": "Modificatore Difesa",
+                "value": f"+{result['bonus_modificatore']:.2f}",
+                "delta": mod_delta,
+                "accent": "amber",
+            },
+        ]
+        if isinstance(mc, dict):
+            top_kpis.append(
+                {
+                    "label": "Gol Attesi (MC)",
+                    "value": f"{mc['expected_goals']:.2f}",
+                    "delta": f"P(≥66) {mc['prob_66'] * 100:.1f}% · P(≥72) {mc['prob_72'] * 100:.1f}%",
+                    "accent": "emerald",
+                }
+            )
+        render_kpi_row(top_kpis)
 
-    # Grafico a barre Plotly: confronto punteggio base + modificatore
-    fig = px.bar(
-        mod_df,
-        x="modulo",
-        y=["punteggio_base", "bonus_modificatore"],
-        labels={"value": "Punteggio Atteso", "modulo": "Modulo", "variable": "Componente"},
-        color_discrete_map={
-            "punteggio_base": "#2563eb",
-            "bonus_modificatore": "#22c55e",
-        },
-        text_auto=".2f",
-    )
-    fig.update_layout(
-        barmode="stack",
-        height=330,
-        margin={"l": 20, "r": 20, "t": 20, "b": 20},
-        yaxis_range=[max(0.0, float(mod_df["punteggio_base"].min()) - 4.0), float(mod_df["punteggio_atteso"].max()) + 2.5],
-        legend={"orientation": "h", "yanchor": "bottom", "y": 1.02, "xanchor": "right", "x": 1},
-    )
-    st.plotly_chart(fig)
+        # Alert titolari a rischio (p_voto < 0.70)
+        if result["alert_rischio"]:
+            for a in result["alert_rischio"]:
+                cov_msg = (
+                    f"Copertura panchina: {a['copertura_panchina']} (p_voto {a['p_voto_panchina']:.2f})"
+                    if a["copertura_panchina"]
+                    else "NESSUNA COPERTURA IN PANCHINA — rischio giocare in 10!"
+                )
+                sev = "🔴" if not a["copertura_panchina"] else "🟡"
+                render_alert_card(
+                    severity=sev,
+                    title=f"Rischio voto: {a['nome']} ({a['ruolo']}, {a['squadra']})",
+                    detail=f"Probabilità voto {a['p_voto']:.0%} · {cov_msg}",
+                    category="Ballottaggio",
+                )
+
+        # Campo Tattico 2D + Tabella 11 Titolari
+        col_pitch, col_starters = st.columns([1.05, 1.45])
+        with col_pitch:
+            st.markdown(f"#### 🏟️ Campo Tattico ({result['modulo']})")
+            render_tactical_pitch(
+                formation_str=str(result["modulo"]),
+                starters_df=pd.DataFrame(result["titolari"]),
+                captain_name=chosen_captain if use_captain else None,
+                vice_name=chosen_vice if use_captain else None,
+                switch_starter=chosen_switch_pair[0] if (use_switch and chosen_switch_pair) else None,
+                penalty_lookup=penalty_lookup,
+            )
+
+        with col_starters:
+            st.markdown(f"#### 11 Titolari ({result['modulo']})")
+            tit_raw = pd.DataFrame(result["titolari"]).copy()
+            if use_captain and (chosen_captain or chosen_vice):
+                def _badge_cap(nm: str) -> str:
+                    if chosen_captain and nm == chosen_captain:
+                        return f"© {nm}"
+                    if chosen_vice and nm == chosen_vice:
+                        return f"VC {nm}"
+                    return nm
+                tit_raw["nome"] = tit_raw["nome"].astype(str).map(_badge_cap)
+            if use_switch and chosen_switch_pair:
+                sw_st_nm = chosen_switch_pair[0]
+                tit_raw["nome"] = tit_raw["nome"].astype(str).map(
+                    lambda n: f"{n} 🔄" if n.replace("© ", "").replace("VC ", "") == sw_st_nm else n
+                )
+            tit_raw["ruolo"] = tit_raw["ruolo"].astype(str).map(lambda r: ROLE_PILL_LABELS.get(r, r))
+            tit_df = tit_raw[
+                [
+                    "ruolo",
+                    "nome",
+                    "squadra",
+                    "avversario",
+                    "moltiplicatore_matchup",
+                    "xFM_match",
+                    "xMV",
+                    "p_voto",
+                    "contributo_atteso",
+                    "primo_panchinaro",
+                ]
+            ].rename(
+                columns={
+                    "ruolo": "Ruolo",
+                    "nome": "Giocatore",
+                    "squadra": "Squadra",
+                    "avversario": "Partita",
+                    "moltiplicatore_matchup": "Mult.",
+                    "xFM_match": "xFM Match",
+                    "p_voto": "p_voto",
+                    "contributo_atteso": "Contributo",
+                    "primo_panchinaro": "1° Panchinaro",
+                }
+            )
+            st.dataframe(
+                tit_df,
+                hide_index=True,
+                height=445,
+                width="stretch",
+                column_config={
+                    "Mult.": st.column_config.NumberColumn("Mult.", format="%.3f"),
+                    "xFM Match": st.column_config.NumberColumn("xFM Match", format="%.2f"),
+                    "xMV": st.column_config.NumberColumn("xMV", format="%.2f"),
+                    "p_voto": st.column_config.NumberColumn("p_voto", format="%.2f"),
+                    "Contributo": st.column_config.NumberColumn("Contributo", format="%.2f"),
+                },
+            )
+
+        # Panchina Ordinata per Priorità
+        st.markdown("#### 🪑 Panchina Ordinata per Priorità")
+        bn_raw = pd.DataFrame(result["panchina_ordinata"]).copy()
+        if not bn_raw.empty:
+            bn_raw["ruolo"] = bn_raw["ruolo"].astype(str).map(lambda r: ROLE_PILL_LABELS.get(r, r))
+            bn_df = bn_raw[
+                ["ruolo", "nome", "squadra", "avversario", "xFM_match", "xMV", "p_voto"]
+            ].rename(
+                columns={
+                    "ruolo": "Ruolo",
+                    "nome": "Giocatore",
+                    "squadra": "Squadra",
+                    "avversario": "Partita",
+                    "xFM_match": "xFM Match",
+                }
+            )
+            st.dataframe(
+                bn_df,
+                hide_index=True,
+                height=260,
+                width="stretch",
+                column_config={
+                    "xFM Match": st.column_config.NumberColumn("xFM Match", format="%.2f"),
+                    "xMV": st.column_config.NumberColumn("xMV", format="%.2f"),
+                    "p_voto": st.column_config.NumberColumn("p_voto", format="%.2f"),
+                },
+            )
+
+        # Sezione Simulazione Monte Carlo (10.000 scenari)
+        if isinstance(mc, dict):
+            st.divider()
+            st.markdown(f"#### 🎲 Simulazione Monte Carlo ({mc['n_sim']:,} scenari — {result['modulo']})")
+
+            render_kpi_row(
+                [
+                    {"label": "Gol Attesi", "value": f"{mc['expected_goals']:.2f}", "delta": f"Media {mc['mean']:.2f} pt", "accent": "emerald"},
+                    {"label": "P(≥ 66 · 1+ gol)", "value": f"{mc['prob_66'] * 100:.1f}%", "delta": "Soglia 1 gol", "accent": "emerald"},
+                    {"label": "P(≥ 72 · 2+ gol)", "value": f"{mc['prob_72'] * 100:.1f}%", "delta": "Soglia 2 gol", "accent": "cyan"},
+                    {"label": "P(≥ 78 · 3+ gol)", "value": f"{mc['prob_78'] * 100:.1f}%", "delta": "Soglia 3 gol", "accent": "amber"},
+                    {"label": "Range P10–P90", "value": f"{mc['p10']:.1f} – {mc['p90']:.1f}", "delta": f"σ = {mc['std']:.2f} pt", "accent": "slate"},
+                    {
+                        "label": "Rischio in 10",
+                        "value": f"{mc['prob_in_10'] * 100:.1f}%",
+                        "delta": "Copertura sicura" if mc["prob_in_10"] < 0.05 else "Attenzione panchina",
+                        "accent": "emerald" if mc["prob_in_10"] < 0.05 else "rose",
+                    },
+                ]
+            )
+
+            # Istogramma densità punteggi con soglie Classic
+            fig_mc = go.Figure()
+            fig_mc.add_trace(
+                go.Histogram(
+                    x=mc["scores"],
+                    nbinsx=55,
+                    histnorm="probability density",
+                    marker_color="rgba(16, 185, 129, 0.45)",
+                    marker_line_color="rgba(16, 185, 129, 0.85)",
+                    marker_line_width=0.7,
+                    name="Distribuzione punteggi",
+                    hovertemplate="Punteggio: %{x:.1f}<br>Densità: %{y:.4f}<extra></extra>",
+                )
+            )
+
+            thresholds: list[tuple[float, str, str]] = [
+                (66.0, "66 (1 gol)", "#34D399"),
+                (72.0, "72 (2 gol)", "#06B6D4"),
+                (78.0, "78 (3 gol)", "#C084FC"),
+            ]
+            if float(mc["p90"]) >= 80.0:
+                thresholds.append((84.0, "84 (4 gol)", "#FB7185"))
+
+            for x_val, label, color in thresholds:
+                fig_mc.add_vline(
+                    x=x_val,
+                    line_width=1.8,
+                    line_dash="dash",
+                    line_color=color,
+                    annotation_text=label,
+                    annotation_position="top",
+                    annotation_font_color=color,
+                )
+
+            fig_mc.add_vline(
+                x=float(mc["mean"]),
+                line_width=2.2,
+                line_color="#F8FAFC",
+                annotation_text=f"Media {mc['mean']:.2f}",
+                annotation_position="bottom right",
+                annotation_font_color="#F8FAFC",
+            )
+
+            fig_mc.update_layout(
+                margin={"l": 20, "r": 20, "t": 35, "b": 25},
+                xaxis_title="Punteggio Totale Fantacalcio",
+                yaxis_title="Densità",
+                showlegend=False,
+            )
+            style_plotly_figure(fig_mc, height=345)
+            st.plotly_chart(fig_mc, width="stretch")
+
+        # Tabella comparativa dei 7 moduli Classic arricchita con metriche Monte Carlo
+        st.markdown("#### Confronto Tutti i 7 Moduli Classic (Analitico + Monte Carlo)")
+        mod_df = pd.DataFrame(result["classifica_moduli"])
+        if "mc_mean" in mod_df.columns:
+            comp_df = pd.DataFrame(
+                {
+                    "Modulo": mod_df["modulo"],
+                    "Atteso": mod_df["punteggio_atteso"].round(2),
+                    "Media MC": mod_df["mc_mean"].round(2),
+                    "Dev.Std": mod_df["mc_std"].round(2),
+                    "P10": mod_df["p10"].round(1),
+                    "P90": mod_df["p90"].round(1),
+                    "P(≥66)": (mod_df["prob_66"] * 100.0).round(1).map(lambda v: f"{v:.1f}%"),
+                    "P(≥72)": (mod_df["prob_72"] * 100.0).round(1).map(lambda v: f"{v:.1f}%"),
+                    "P(≥78)": (mod_df["prob_78"] * 100.0).round(1).map(lambda v: f"{v:.1f}%"),
+                    "Gol Attesi": mod_df["expected_goals"].round(2),
+                }
+            )
+            st.dataframe(comp_df, hide_index=True, width="stretch")
+
+        # Grafico a barre Plotly: confronto punteggio base + modificatore
+        fig = px.bar(
+            mod_df,
+            x="modulo",
+            y=["punteggio_base", "bonus_modificatore"],
+            labels={"value": "Punteggio Atteso", "modulo": "Modulo", "variable": "Componente"},
+            color_discrete_map={
+                "punteggio_base": "#06B6D4",
+                "bonus_modificatore": "#10B981",
+            },
+            text_auto=".2f",
+        )
+        fig.update_layout(
+            barmode="stack",
+            margin={"l": 20, "r": 20, "t": 20, "b": 20},
+            yaxis_range=[max(0.0, float(mod_df["punteggio_base"].min()) - 4.0), float(mod_df["punteggio_atteso"].max()) + 2.5],
+            legend={"orientation": "h", "yanchor": "bottom", "y": 1.02, "xanchor": "right", "x": 1},
+        )
+        style_plotly_figure(fig, height=330)
+        st.plotly_chart(fig, width="stretch")
+
+    with editor_container:
+        col_btn, col_info = st.columns([1.4, 3.0])
+        with col_btn:
+            if st.button("💾 Salva impostazioni weekend", key=f"save_weekend_btn_{active_team}", width="stretch"):
+                rules_to_save = {
+                    "use_captain": bool(use_captain),
+                    "captain_rule": selected_captain_rule,
+                    "captain_name": chosen_captain if use_captain else None,
+                    "vice_captain_name": chosen_vice if use_captain else None,
+                    "use_switch": bool(use_switch),
+                    "switch_pair": list(chosen_switch_pair) if (use_switch and chosen_switch_pair) else None,
+                }
+                if is_demo_mode:
+                    st.session_state[demo_rules_key] = rules_to_save
+                    st.session_state[f"demo_prob_ov_{active_team}"] = probabili_override
+                    if p_start_override is not None:
+                        st.session_state[f"demo_pstart_ov_{active_team}"] = p_start_override
+                    st.session_state[f"demo_presets_{active_team}"] = preset_overrides
+                    st.info("🧪 Impostazioni weekend salvate nella sessione Demo (nessun file modificato).")
+                else:
+                    saved_path = save_probabili_weekend(
+                        probabili_override,
+                        matchup_overrides=preset_overrides,
+                        p_start_overrides=p_start_override,
+                        league_rules=rules_to_save if (use_captain or use_switch or saved_rules.get("use_captain") or saved_rules.get("use_switch")) else None,
+                    )
+                    st.success(f"Impostazioni weekend salvate in `{saved_path.name}`.")
+        with col_info:
+            st.caption(
+                "Le modifiche in tabella aggiornano immediatamente il campo tattico, la formazione e la simulazione Monte Carlo sopra. "
+                "Lascia `Auto` per usare il moltiplicatore calcolato dal calendario."
+            )

@@ -7,6 +7,7 @@ from typing import Any
 import pandas as pd
 import streamlit as st
 
+from app.ui_theme import ROLE_PILL_LABELS, render_empty_state, render_kpi_row
 from engine.metrics import ROLE_ORDER
 from engine.repair_auction import (
     REFUND_RULES,
@@ -15,6 +16,10 @@ from engine.repair_auction import (
     get_free_agents,
     recommend_cuts,
 )
+
+
+def _style_max_bid(_val: Any) -> str:
+    return "background-color: rgba(16, 185, 129, 0.18); color: #6EE7B7; font-weight: 700;"
 
 
 def render_tab_repair(
@@ -81,7 +86,11 @@ def render_tab_repair(
     )
 
     if cuts_df.empty:
-        st.info("Nessun giocatore trovato in rosa per l'analisi svincoli.")
+        render_empty_state(
+            "🔨",
+            "Nessun giocatore trovato in rosa",
+            "Impossibile calcolare i consigli di svincolo per la squadra selezionata.",
+        )
         return
 
     editor_cuts = pd.DataFrame(
@@ -126,13 +135,23 @@ def render_tab_repair(
                 "Svincola?",
                 help="Spunta i giocatori che intendi tagliare per aggiornare budget e ruoli target.",
             ),
-            "Cut Score": st.column_config.NumberColumn(
+            "Overall": st.column_config.ProgressColumn(
+                "Overall",
+                min_value=40.0,
+                max_value=99.0,
+                format="%.1f",
+            ),
+            "Cut Score": st.column_config.ProgressColumn(
                 "Cut Score",
+                min_value=0.0,
+                max_value=100.0,
                 format="%.1f",
                 help="Indice 0–100: più alto = più consigliato da svincolare.",
             ),
+            "Crediti Recupero": st.column_config.NumberColumn("Recupero", format="+%d cr"),
         },
         height=420,
+        width="stretch",
         key=f"repair_cuts_editor_{selected_team}_{refund_rule}",
     )
 
@@ -146,10 +165,34 @@ def render_tab_repair(
     crediti_recuperati = int(selected_cuts["Crediti Recupero"].sum()) if n_cuts_total > 0 else 0
     budget_totale = int(crediti_residui) + crediti_recuperati
 
-    k1, k2, k3 = st.columns(3)
-    k1.metric("Giocatori da svincolare", f"{n_cuts_total}", delta=role_breakdown_str)
-    k2.metric("Crediti recuperati", f"+{crediti_recuperati} cr")
-    k3.metric("Budget Totale Asta Riparazione", f"{budget_totale} cr", delta=f"{int(crediti_residui)} residui + {crediti_recuperati} tagli")
+    render_kpi_row(
+        [
+            {
+                "label": "Giocatori da Svincolare",
+                "value": f"{n_cuts_total}",
+                "delta": role_breakdown_str,
+                "accent": "rose" if n_cuts_total > 0 else "slate",
+            },
+            {
+                "label": "Crediti Recuperati",
+                "value": f"+{crediti_recuperati} cr",
+                "delta": f"Regola: {selected_refund_label}",
+                "accent": "cyan",
+            },
+            {
+                "label": "Budget Totale Riparazione",
+                "value": f"{budget_totale} cr",
+                "delta": f"{int(crediti_residui)} residui + {crediti_recuperati} tagli",
+                "accent": "emerald",
+            },
+            {
+                "label": "Pool Stimato Lega",
+                "value": f"{int(n_teams * avg_league_budget)} cr",
+                "delta": f"{n_teams} squadre × {int(avg_league_budget)} cr",
+                "accent": "amber",
+            },
+        ]
+    )
 
     st.divider()
 
@@ -216,12 +259,20 @@ def render_tab_repair(
 
     st.caption(
         f"Svincolati liberi nella lega: **{len(fa_view)}** (su {len(free_agents)} totali) "
-        f"• Pool stimato lega: **{int(n_teams * avg_league_budget)} cr** ({n_teams} squadre × {int(avg_league_budget)} cr)."
+        f"• Colonna evidenziata: **Max Bid Riparazione** calibrata sul tuo budget."
     )
+
+    if fa_view.empty:
+        render_empty_state(
+            "🏷️",
+            "Nessuno svincolato corrisponde ai filtri",
+            "Modifica il ruolo, la ricerca testuale o disattiva il filtro sui ruoli in cui svincoli.",
+        )
+        return
 
     disp_df = pd.DataFrame(
         {
-            "Ruolo": fa_view["R"].astype(str),
+            "Ruolo": fa_view["R"].astype(str).map(lambda r: ROLE_PILL_LABELS.get(r, r)),
             "Nome": fa_view["Nome"].astype(str),
             "Squadra": fa_view["Squadra"].astype(str),
             "Infermeria": fa_view["infermeria_badge"].astype(str),
@@ -237,19 +288,26 @@ def render_tab_repair(
         }
     )
 
+    styled_disp = disp_df.style.map(_style_max_bid, subset=["Max Bid Riparazione (cr)"])
+
     st.dataframe(
-        disp_df,
+        styled_disp,
         hide_index=True,
         height=440,
+        width="stretch",
         column_config={
-            "Under/Over": st.column_config.NumberColumn("Under/Over", format="%+.2f"),
-            "Prezzo Asta Base (500 cr)": st.column_config.NumberColumn("Prezzo Asta Base (500 cr)", format="%.1f"),
+            "Overall": st.column_config.ProgressColumn("Overall", min_value=40.0, max_value=99.0, format="%.1f"),
+            "xFM": st.column_config.NumberColumn("xFM", format="%.2f"),
+            "Under/Over": st.column_config.NumberColumn("Buy/Sell Δ", format="%+.2f"),
+            "Prezzo Asta Base (500 cr)": st.column_config.NumberColumn("Base Asta (500 cr)", format="%.1f"),
             "Prezzo Equo Riparazione (cr)": st.column_config.NumberColumn(
-                "Prezzo Equo Riparazione (cr)",
+                "Prezzo Equo (cr)",
+                format="%d cr",
                 help="Prezzo target ricalibrato sugli svincolati e sul pool riparazione della lega.",
             ),
             "Max Bid Riparazione (cr)": st.column_config.NumberColumn(
                 "Max Bid Riparazione (cr)",
+                format="%d cr",
                 help="Tetto massimo consigliato (~ +20% sopra il prezzo equo, calibrato sul tuo budget).",
             ),
             "% Tuo Budget": st.column_config.NumberColumn("% Tuo Budget", format="%.1f%%"),

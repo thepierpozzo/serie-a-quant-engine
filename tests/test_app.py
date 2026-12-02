@@ -113,12 +113,18 @@ class TestStreamlitAppSmoke:
 
         tab_labels = [t.label for t in at.tabs]
         assert any("Listone" in lbl for lbl in tab_labels)
-        assert any("Multi-Rosa" in lbl for lbl in tab_labels)
+        assert any("Rose" in lbl for lbl in tab_labels)
         assert any("Formazione" in lbl for lbl in tab_labels)
         assert any("Scambi" in lbl for lbl in tab_labels)
         assert any("Riparazione" in lbl for lbl in tab_labels)
         assert any("Infermeria" in lbl for lbl in tab_labels)
         assert any("Consigli" in lbl for lbl in tab_labels)
+
+        # Verifica componenti Design System v2.9 (Hero Header, KPI Cards, Campo Tattico 2D)
+        all_md = "\n".join(m.value for m in at.markdown)
+        assert "q-hero" in all_md
+        assert "q-kpi-grid" in all_md
+        assert "q-pitch-wrap" in all_md
 
         # Verifica stato sidebar
         sidebar_md = "\n".join(m.value for m in at.sidebar.markdown)

@@ -8,6 +8,7 @@ from typing import Any, Callable
 import pandas as pd
 import streamlit as st
 
+from app.ui_theme import ROLE_PILL_LABELS, render_empty_state, render_kpi_row
 from engine.injuries import (
     ALLOWED_INJURY_STATUSES,
     DEFAULT_INFORTUNI_PATH,
@@ -105,11 +106,38 @@ def render_tab_injuries(
     manual_mask = work["fonte_infermeria"].astype(str).str.lower() == "manual"
 
     # KPI superiori
-    k1, k2, k3, k4 = st.columns(4)
-    k1.metric("Indisponibili / In dubbio (Serie A)", int(active_unav_mask.sum()))
-    k2.metric(f"Indisponibili in {active_team}", int(my_unav_mask.sum()))
-    k3.metric("Lungodegenti (≥ 4 giornate)", int(long_term_mask.sum()))
-    k4.metric("Override manuali attivi", int(manual_mask.sum()))
+    n_unav_all = int(active_unav_mask.sum())
+    n_unav_my = int(my_unav_mask.sum())
+    n_long_term = int(long_term_mask.sum())
+    n_manual = int(manual_mask.sum())
+    render_kpi_row(
+        [
+            {
+                "label": "Indisponibili Serie A",
+                "value": str(n_unav_all),
+                "delta": "Infortunati, squalificati o in dubbio",
+                "accent": "amber",
+            },
+            {
+                "label": f"Indisponibili {active_team}",
+                "value": str(n_unav_my),
+                "delta": "Nessun assente in rosa" if n_unav_my == 0 else "Da gestire prima della giornata",
+                "accent": "emerald" if n_unav_my == 0 else "rose",
+            },
+            {
+                "label": "Lungodegenti (≥ 4g)",
+                "value": str(n_long_term),
+                "delta": "Impatto rilevante su xPV e scambi",
+                "accent": "rose" if n_long_term > 0 else "slate",
+            },
+            {
+                "label": "Override Manuali",
+                "value": str(n_manual),
+                "delta": "Priorità assoluta su FotMob",
+                "accent": "cyan",
+            },
+        ]
+    )
 
     st.divider()
 
@@ -164,32 +192,37 @@ def render_tab_injuries(
     ).reset_index(drop=True)
 
     if view.empty:
-        st.success("Nessun giocatore indisponibile o in dubbio per i filtri selezionati.")
+        render_empty_state(
+            "✅",
+            "Infermeria libera",
+            "Nessun giocatore indisponibile o in dubbio per i filtri selezionati.",
+        )
     else:
         disp = pd.DataFrame(
             {
-                "R": view["R"].astype(str),
+                "Ruolo": view["R"].astype(str).map(lambda r: ROLE_PILL_LABELS.get(r, r)),
                 "Nome": view["Nome"].astype(str),
                 "Squadra": view["Squadra"].astype(str),
                 "Stato": view["Stato"].astype(str),
-                "Giornate Stop": view["giornate_stop"].astype(int),
+                "Stop (g)": view["giornate_stop"].astype(int),
                 "Rientro Stimato": view["rientro_stimato"].astype(str).replace("", "—"),
                 "Motivo": view["motivo_stop"].astype(str).replace("", "—"),
                 "Fonte": view["fonte_infermeria"].astype(str).replace("", "fotmob"),
                 "Overall": view["Overall"].round(1),
-                "xPV": view["xPV"].round(1),
-                "PCA Classic": view["PCA Classic"].round(1),
+                "Pres. Attese": view["xPV"].round(1),
+                "Prezzo Asta": view["PCA Classic"].round(1),
             }
         )
         st.dataframe(
             disp,
             hide_index=True,
             height=380,
+            width="stretch",
             column_config={
-                "Giornate Stop": st.column_config.NumberColumn("Giornate Stop", format="%d"),
-                "Overall": st.column_config.NumberColumn("Overall", format="%.1f"),
-                "xPV": st.column_config.NumberColumn("xPV", format="%.1f"),
-                "PCA Classic": st.column_config.NumberColumn("PCA Classic", format="%.1f"),
+                "Stop (g)": st.column_config.NumberColumn("Stop (g)", format="%d g"),
+                "Overall": st.column_config.ProgressColumn("Overall", min_value=40.0, max_value=99.0, format="%.1f"),
+                "Pres. Attese": st.column_config.NumberColumn("Pres. Attese", format="%.1f"),
+                "Prezzo Asta": st.column_config.NumberColumn("Prezzo Asta", format="%.1f"),
             },
         )
 

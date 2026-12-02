@@ -11,7 +11,9 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
+from app.ui_theme import ROLE_PILL_LABELS, render_kpi_row, style_plotly_figure
 from engine.ingestion import DATA_ROSTERS_DIR, parse_rose_lega
+from engine.injuries import STATO_DISPONIBILE, format_injury_badge
 from engine.lineup_optimizer import extract_team_player_names, save_roster_file
 from engine.metrics import ROLE_ORDER
 
@@ -42,12 +44,65 @@ def render_tab_rosters(
     team_info = league_summary["teams"].get(active_team, {})
     reparti_info = team_info.get("reparti", {})
 
+    # Preparazione dati rosa attiva (conteggi e costi d'asta dal JSON)
+    active_names = extract_team_player_names(roster_data, active_team)
+    active_set_lower = {n.strip().lower() for n in active_names}
+    roster_df = master_df[
+        master_df["Nome"].astype(str).str.strip().str.lower().isin(active_set_lower)
+    ].copy()
+
+    cost_map: dict[str, int] = {}
+    tot_spesi = 0
+    for item in roster_data["rose"].get(active_team, []):
+        if isinstance(item, dict):
+            c_val = int(item.get("costo", 0) or 0)
+            cost_map[str(item.get("nome", "")).strip().lower()] = c_val
+            tot_spesi += c_val
+    budget_asta = int(roster_data.get("budget_asta", 500) or 500)
+    crediti_residui = max(0, budget_asta - tot_spesi)
+    roster_df["Costo"] = roster_df["Nome"].astype(str).str.strip().str.lower().map(cost_map).fillna(0).astype(int)
+    if "stato_infermeria" in roster_df.columns:
+        stops_s = roster_df["giornate_stop"] if "giornate_stop" in roster_df.columns else [0] * len(roster_df)
+        roster_df["Infermeria"] = [
+            format_injury_badge(st_i, sp_i)
+            for st_i, sp_i in zip(roster_df["stato_infermeria"], stops_s)
+        ]
+        unav_cnt = int((roster_df["stato_infermeria"].astype(str) != STATO_DISPONIBILE).sum())
+    else:
+        roster_df["Infermeria"] = "✅"
+        unav_cnt = 0
+
+    role_counts = {r: int((roster_df["R"] == r).sum()) for r in ROLE_ORDER}
+
     # KPI riepilogativi squadra attiva
-    k1, k2, k3, k4 = st.columns(4)
-    k1.metric("Valore Reale Rosa (V_reale)", f"{team_info.get('V_reale', 0.0):.2f} pt/g")
-    k2.metric("Modulo Stagionale Ottimale", team_info.get("modulo", "-") or "-")
-    k3.metric("Bonus Modificatore Atteso", f"+{team_info.get('bonus_modificatore', 0.0):.2f}")
-    k4.metric("Squadre nella Lega", str(len(roster_data.get("rose", {}))))
+    render_kpi_row(
+        [
+            {
+                "label": "Valore Rosa (V_reale)",
+                "value": f"{team_info.get('V_reale', 0.0):.2f} pt/g",
+                "delta": f"Modulo {team_info.get('modulo', '-') or '-'} · Mod. +{team_info.get('bonus_modificatore', 0.0):.2f}",
+                "accent": "emerald",
+            },
+            {
+                "label": "Crediti Residui",
+                "value": f"{crediti_residui} cr",
+                "delta": f"Spesi {tot_spesi} / {budget_asta} cr",
+                "accent": "cyan",
+            },
+            {
+                "label": "Reparti in Rosa",
+                "value": f"{role_counts['P']}P · {role_counts['D']}D · {role_counts['C']}C · {role_counts['A']}A",
+                "delta": f"{len(roster_df)} giocatori · {len(roster_data.get('rose', {}))} squadre",
+                "accent": "slate",
+            },
+            {
+                "label": "Infermeria Rosa",
+                "value": f"{unav_cnt} indisp.",
+                "delta": "Rosa al completo" if unav_cnt == 0 else f"{unav_cnt} da monitorare",
+                "accent": "emerald" if unav_cnt == 0 else "rose",
+            },
+        ]
+    )
 
     # Confronto radar + tabella riepilogo reparti
     col_radar, col_summary = st.columns([1.15, 1.0])
@@ -68,7 +123,7 @@ def render_tab_rosters(
                 r=best_vals + [best_vals[0]],
                 theta=cat_closed,
                 name="Miglior Reparto Lega",
-                line={"color": "#22c55e", "dash": "dot", "width": 2},
+                line={"color": "#06B6D4", "dash": "dot", "width": 2.2},
                 hovertext=[f"Best: {sq} ({val:.1f})" for sq, val in zip(best_labels, best_vals)]
                 + [f"Best: {best_labels[0]} ({best_vals[0]:.1f})"],
                 hoverinfo="text+theta",
@@ -79,7 +134,7 @@ def render_tab_rosters(
                 r=avg_vals + [avg_vals[0]],
                 theta=cat_closed,
                 name="Media Lega",
-                line={"color": "#94a3b8", "dash": "dash", "width": 2},
+                line={"color": "#94A3B8", "dash": "dash", "width": 2},
             )
         )
         fig.add_trace(
@@ -88,17 +143,17 @@ def render_tab_rosters(
                 theta=cat_closed,
                 fill="toself",
                 name=active_team,
-                line={"color": "#2563eb", "width": 3},
-                fillcolor="rgba(37, 99, 235, 0.22)",
+                line={"color": "#10B981", "width": 3},
+                fillcolor="rgba(16, 185, 129, 0.24)",
             )
         )
         fig.update_layout(
             polar={"radialaxis": {"visible": True, "range": [45, 98]}},
-            height=390,
             margin={"l": 45, "r": 45, "t": 30, "b": 25},
             legend={"orientation": "h", "yanchor": "bottom", "y": -0.18, "xanchor": "center", "x": 0.5},
         )
-        st.plotly_chart(fig)
+        style_plotly_figure(fig, height=400)
+        st.plotly_chart(fig, width="stretch")
 
     with col_summary:
         st.markdown("#### Sintesi Reparti & Classifica V_reale Lega")
@@ -108,54 +163,76 @@ def render_tab_rosters(
             best_r = league_summary["league_best"].get(role, {})
             rep_rows.append(
                 {
-                    "Reparto": role,
+                    "Reparto": ROLE_PILL_LABELS.get(role, role),
                     "Gioc.": d.get("count", 0),
-                    "Overall Tit.": d.get("Overall_titolari", 0.0),
-                    "Media Lega": league_summary["league_avg"].get(role, 0.0),
+                    "Overall Tit.": float(d.get("Overall_titolari", 0.0)),
+                    "Media Lega": float(league_summary["league_avg"].get(role, 0.0)),
                     "Best Lega": f"{best_r.get('valore', 0.0):.1f} ({best_r.get('squadra', '-')})",
-                    "xFM": d.get("xFM", 0.0),
-                    "FM": d.get("FM", 0.0),
-                    "Under/Over": d.get("Under/Over", 0.0),
+                    "xFM": float(d.get("xFM", 0.0)),
+                    "FM": float(d.get("FM", 0.0)),
+                    "Under/Over": float(d.get("Under/Over", 0.0)),
                 }
             )
-        st.dataframe(pd.DataFrame(rep_rows), hide_index=True)
+        st.dataframe(
+            pd.DataFrame(rep_rows),
+            hide_index=True,
+            width="stretch",
+            column_config={
+                "Overall Tit.": st.column_config.ProgressColumn("Overall Tit.", min_value=40.0, max_value=99.0, format="%.1f"),
+                "Media Lega": st.column_config.NumberColumn("Media Lega", format="%.1f"),
+                "xFM": st.column_config.NumberColumn("xFM", format="%.2f"),
+                "FM": st.column_config.NumberColumn("FM", format="%.2f"),
+                "Under/Over": st.column_config.NumberColumn("Buy/Sell Δ", format="%+.2f"),
+            },
+        )
 
         ranking_rows = [
             {
                 "Squadra": sq,
-                "V_reale": info["V_reale"],
+                "V_reale": float(info["V_reale"]),
                 "Modulo": info["modulo"],
-                "Mod. Difesa": info["bonus_modificatore"],
+                "Mod. Difesa": float(info["bonus_modificatore"]),
             }
             for sq, info in league_summary["teams"].items()
         ]
         ranking_df = pd.DataFrame(ranking_rows).sort_values("V_reale", ascending=False).reset_index(drop=True)
-        st.dataframe(ranking_df, hide_index=True, height=230)
+        st.dataframe(
+            ranking_df,
+            hide_index=True,
+            height=230,
+            width="stretch",
+            column_config={
+                "V_reale": st.column_config.NumberColumn("V_reale (pt/g)", format="%.2f"),
+                "Mod. Difesa": st.column_config.NumberColumn("Mod. Difesa", format="+%.2f"),
+            },
+        )
 
     # Rosa attiva divisa per reparti
     st.markdown(f"#### Dettaglio Rosa `{active_team}` per Reparto")
-    active_names = extract_team_player_names(roster_data, active_team)
-    active_set_lower = {n.strip().lower() for n in active_names}
-    roster_df = master_df[
-        master_df["Nome"].astype(str).str.strip().str.lower().isin(active_set_lower)
-    ].copy()
 
-    # Mappa costo d'asta dal JSON
-    cost_map: dict[str, int] = {}
-    for item in roster_data["rose"].get(active_team, []):
-        if isinstance(item, dict):
-            cost_map[str(item.get("nome", "")).strip().lower()] = int(item.get("costo", 0))
-    roster_df["Costo"] = roster_df["Nome"].astype(str).str.strip().str.lower().map(cost_map).fillna(0).astype(int)
-
-    detail_cols = ["Nome", "Squadra", "Costo", "Overall", "xFM", "FM", "Under/Over", "PV", "xPV", "Forma", "PCA Classic"]
+    detail_cols = ["Nome", "Squadra", "Infermeria", "Costo", "Overall", "xFM", "FM", "Under/Over", "PV", "xPV", "Forma", "PCA Classic"]
     c_left, c_right = st.columns(2)
     for idx, role in enumerate(ROLE_ORDER):
         target_col = c_left if idx % 2 == 0 else c_right
         with target_col:
             sub = roster_df[roster_df["R"] == role].sort_values("Overall", ascending=False)
-            st.markdown(f"**{ROLE_NAMES[role]}** ({len(sub)})")
+            st.markdown(f"**{ROLE_PILL_LABELS.get(role, role)} — {ROLE_NAMES[role]}** ({len(sub)})")
             cols_present = [c for c in detail_cols if c in sub.columns]
-            st.dataframe(sub[cols_present], hide_index=True)
+            st.dataframe(
+                sub[cols_present],
+                hide_index=True,
+                width="stretch",
+                column_config={
+                    "Costo": st.column_config.NumberColumn("Costo", format="%d cr"),
+                    "Overall": st.column_config.ProgressColumn("Overall", min_value=40.0, max_value=99.0, format="%.1f"),
+                    "xFM": st.column_config.NumberColumn("xFM", format="%.2f"),
+                    "FM": st.column_config.NumberColumn("FM", format="%.2f"),
+                    "Under/Over": st.column_config.NumberColumn("Buy/Sell Δ", format="%+.2f"),
+                    "xPV": st.column_config.NumberColumn("Pres. Att.", format="%.1f"),
+                    "Forma": st.column_config.ProgressColumn("Forma", min_value=0.0, max_value=100.0, format="%.1f"),
+                    "PCA Classic": st.column_config.NumberColumn("PCA", format="%.1f"),
+                },
+            )
 
     st.divider()
     st.markdown("### Gestione Multi-Rosa")

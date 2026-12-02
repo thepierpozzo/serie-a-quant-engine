@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import html
 from typing import Any, Literal
 
 import pandas as pd
 import streamlit as st
 
+from app.ui_theme import ROLE_PILL_LABELS, render_empty_state, render_kpi_row
 from engine.injuries import STATO_DISPONIBILE, format_injury_badge
 from engine.lineup_optimizer import extract_team_player_names
 from engine.trade_engine import find_acceptable_trades, simulate_manual_trade
@@ -21,6 +23,50 @@ def _player_label_with_badge(player: dict[str, Any]) -> str:
     return base
 
 
+def _render_trade_comparison_box(
+    ceduti: list[dict[str, Any]],
+    ricevuti: list[dict[str, Any]],
+    active_team: str,
+    avversario: str,
+) -> None:
+    def _render_side(players: list[dict[str, Any]]) -> str:
+        lines: list[str] = []
+        for p in players:
+            role_pill = ROLE_PILL_LABELS.get(str(p.get("ruolo", "")), str(p.get("ruolo", "")))
+            nm = html.escape(str(p.get("nome", "")))
+            xfm = float(p.get("xFM", 0.0) or 0.0)
+            ov = float(p.get("Overall", 0.0) or 0.0)
+            stato = str(p.get("stato_infermeria", STATO_DISPONIBILE))
+            badge = (
+                f" {html.escape(str(p.get('infermeria_badge') or format_injury_badge(stato, p.get('giornate_stop', 0))))}"
+                if stato != STATO_DISPONIBILE
+                else ""
+            )
+            lines.append(
+                f'<div class="q-trade-player">{html.escape(role_pill)} {nm}{badge} '
+                f'<span class="q-mono" style="color:#94A3B8; font-size:0.78rem;">'
+                f'(xFM {xfm:.2f} · OV {ov:.1f})</span></div>'
+            )
+        return "".join(lines)
+
+    st.markdown(
+        f"""
+<div class="q-trade-box">
+  <div>
+    <div class="q-trade-side-label" style="color:#FB7185;">Cedi ({html.escape(active_team)})</div>
+    {_render_side(ceduti)}
+  </div>
+  <div style="font-size:1.25rem; color:#94A3B8; font-weight:700;">⇄</div>
+  <div>
+    <div class="q-trade-side-label" style="color:#34D399;">Ricevi ({html.escape(avversario)})</div>
+    {_render_side(ricevuti)}
+  </div>
+</div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+
 def _format_trade_lineup_compare(
     label: str,
     before: dict[str, Any],
@@ -30,10 +76,10 @@ def _format_trade_lineup_compare(
     c1, c2 = st.columns(2)
     with c1:
         st.caption("Prima")
-        st.dataframe(pd.DataFrame(before["titolari"]), hide_index=True, height=250)
+        st.dataframe(pd.DataFrame(before["titolari"]), hide_index=True, height=250, width="stretch")
     with c2:
         st.caption("Dopo")
-        st.dataframe(pd.DataFrame(after["titolari"]), hide_index=True, height=250)
+        st.dataframe(pd.DataFrame(after["titolari"]), hide_index=True, height=250, width="stretch")
 
 
 def render_tab_trades(
@@ -47,7 +93,11 @@ def render_tab_trades(
 
     opponents = [sq for sq in roster_data.get("rose", {}).keys() if sq != active_team]
     if not opponents:
-        st.info("Aggiungi almeno un'altra squadra nella lega per analizzare scambi.")
+        render_empty_state(
+            "🔄",
+            "Nessuna squadra avversaria disponibile",
+            "Aggiungi almeno un'altra squadra nella lega attiva per analizzare proposte di scambio.",
+        )
         return
 
     # Controlli filtro
@@ -133,11 +183,16 @@ def render_tab_trades(
 
     trades: list[dict[str, Any]] | None = st.session_state.get(state_key)
     if trades is None:
-        st.info("Imposta i filtri e clicca **Analizza Scambi** per cercare proposte accettabili.")
+        render_empty_state(
+            "🔍",
+            "Pronto per la scansione scambi",
+            "Imposta i parametri desiderati qui sopra e clicca 'Analizza Scambi' per scoprire le proposte più vantaggiose.",
+        )
     elif not trades:
-        st.warning(
-            "Nessuno scambio trovato con le soglie attuali. Prova ad allargare leggermente "
-            "`ΔV_reale Utente minimo` o il range di equità percepita."
+        render_empty_state(
+            "⚖️",
+            "Nessuno scambio trovato con le soglie attuali",
+            "Prova ad abbassare leggermente ΔV_reale Utente minimo o ad allargare il range di equità percepita.",
         )
     else:
         st.success(f"Trovate **{len(trades)}** proposte accettabili (ordinate per guadagno reale e accettabilità).")
@@ -149,15 +204,43 @@ def render_tab_trades(
                 f"Cedi: {ced_str} → Ricevi: {ric_str} | "
                 f"ΔV Utente {tr['Delta_V_reale_utente']:+.2f} | "
                 f"ΔV Avv {tr['Delta_V_reale_avversario']:+.2f} | "
-                f"ΔV Perc {tr['Delta_V_percepito_pct']:+.1f}% | "
                 f"Accettabilità {tr['Indice_Accettabilita']:.1f}/100"
             )
             with st.expander(header, expanded=(idx == 1)):
-                b1, b2, b3, b4 = st.columns(4)
-                b1.metric("ΔV_reale Utente", f"{tr['Delta_V_reale_utente']:+.3f} pt/g")
-                b2.metric("ΔV_reale Avversario", f"{tr['Delta_V_reale_avversario']:+.3f} pt/g")
-                b3.metric("ΔV Percepito (Avv.)", f"{tr['Delta_V_percepito_pct']:+.1f}%")
-                b4.metric("Indice Accettabilità", f"{tr['Indice_Accettabilita']:.1f} / 100")
+                _render_trade_comparison_box(
+                    ceduti=tr["ceduti"],
+                    ricevuti=tr["ricevuti"],
+                    active_team=active_team,
+                    avversario=tr["avversario"],
+                )
+                render_kpi_row(
+                    [
+                        {
+                            "label": "ΔV_reale Utente",
+                            "value": f"{tr['Delta_V_reale_utente']:+.3f} pt/g",
+                            "delta": f"Impatto reale {active_team}",
+                            "accent": "emerald" if tr["Delta_V_reale_utente"] >= 0 else "rose",
+                        },
+                        {
+                            "label": "ΔV_reale Avversario",
+                            "value": f"{tr['Delta_V_reale_avversario']:+.3f} pt/g",
+                            "delta": f"Impatto reale {tr['avversario']}",
+                            "accent": "cyan" if tr["Delta_V_reale_avversario"] >= 0 else "amber",
+                        },
+                        {
+                            "label": "ΔV Percepito (Avv.)",
+                            "value": f"{tr['Delta_V_percepito_pct']:+.1f}%",
+                            "delta": "Equità percepita di mercato",
+                            "accent": "slate",
+                        },
+                        {
+                            "label": "Indice Accettabilità",
+                            "value": f"{tr['Indice_Accettabilita']:.1f} / 100",
+                            "delta": "Probabilità chiusura",
+                            "accent": "emerald" if tr["Indice_Accettabilita"] >= 70 else "amber",
+                        },
+                    ]
+                )
 
                 col_u, col_o = st.columns(2)
                 with col_u:
@@ -226,11 +309,34 @@ def render_tab_trades(
         if not sim["valido"]:
             st.error(sim["errore"])
         else:
-            s1, s2, s3, s4 = st.columns(4)
-            s1.metric("ΔV_reale Utente", f"{sim['Delta_V_reale_utente']:+.3f} pt/g")
-            s2.metric("ΔV_reale Avversario", f"{sim['Delta_V_reale_avversario']:+.3f} pt/g")
-            s3.metric("ΔV Percepito (Avv.)", f"{sim['Delta_V_percepito_pct']:+.1f}%")
-            s4.metric("Indice Accettabilità", f"{sim['Indice_Accettabilita']:.1f} / 100")
+            render_kpi_row(
+                [
+                    {
+                        "label": "ΔV_reale Utente",
+                        "value": f"{sim['Delta_V_reale_utente']:+.3f} pt/g",
+                        "delta": active_team,
+                        "accent": "emerald" if sim["Delta_V_reale_utente"] >= 0 else "rose",
+                    },
+                    {
+                        "label": "ΔV_reale Avversario",
+                        "value": f"{sim['Delta_V_reale_avversario']:+.3f} pt/g",
+                        "delta": manual_opp,
+                        "accent": "cyan" if sim["Delta_V_reale_avversario"] >= 0 else "amber",
+                    },
+                    {
+                        "label": "ΔV Percepito (Avv.)",
+                        "value": f"{sim['Delta_V_percepito_pct']:+.1f}%",
+                        "delta": "Equità percepita",
+                        "accent": "slate",
+                    },
+                    {
+                        "label": "Indice Accettabilità",
+                        "value": f"{sim['Indice_Accettabilita']:.1f} / 100",
+                        "delta": "Score chiusura",
+                        "accent": "emerald" if sim["Indice_Accettabilita"] >= 70 else "amber",
+                    },
+                ]
+            )
 
             col_su, col_so = st.columns(2)
             with col_su:

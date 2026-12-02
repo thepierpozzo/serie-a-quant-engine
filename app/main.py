@@ -26,6 +26,7 @@ from app.tab_listone import render_tab_listone
 from app.tab_repair import render_tab_repair
 from app.tab_rosters import render_tab_rosters
 from app.tab_trades import render_tab_trades
+from app.ui_theme import inject_custom_css, render_hero_header
 from engine.ingestion import (
     DATA_PROCESSED_DIR,
     DATA_ROSTERS_DIR,
@@ -187,22 +188,22 @@ def main() -> None:
         layout="wide",
         initial_sidebar_state="expanded",
     )
-
-    st.title("⚽ Serie A Quant Engine — Analytics & Decision Optimizer")
+    inject_custom_css()
 
     active_parquet_path, roster_files, active_cal_path, is_demo_mode = _resolve_runtime_paths()
 
-    # Sidebar: controllo dati + aggiornamento
+    # Sidebar: sezione Sorgenti Dati
     with st.sidebar:
-        st.header("Controllo Lega & Dati")
+        st.markdown('<div class="q-sidebar-section">📂 Sorgenti Dati</div>', unsafe_allow_html=True)
         if is_demo_mode:
             st.info("🧪 **Demo Mode — Synthetic Dataset**")
 
         refresh_btn = st.button(
-            "Ricarica Dati / Riesegui Aggiornamento",
+            "🔄 Aggiorna Dataset Settimanale",
             type="primary",
             key="sidebar_refresh_btn",
             disabled=is_demo_mode,
+            width="stretch",
         )
         if refresh_btn and not is_demo_mode:
             with st.spinner("Aggiornamento dataset in corso..."):
@@ -210,7 +211,7 @@ def main() -> None:
                 _clear_all_caches()
             st.success("Dataset aggiornato con successo!")
 
-        with st.expander("📥 Carica nuovi Excel settimanali"):
+        with st.expander("📥 Carica nuovi Excel settimanali", expanded=False):
             up_listone = st.file_uploader(
                 "Listone Statistiche (listone_corrente.xlsx)",
                 type=["xlsx"],
@@ -226,6 +227,7 @@ def main() -> None:
                 "Salva e Aggiorna Tutto",
                 key="upload_save_refresh_btn",
                 disabled=(up_listone is None and not up_voti),
+                width="stretch",
             ):
                 saved_files: list[str] = []
                 if up_listone is not None:
@@ -276,7 +278,34 @@ def main() -> None:
         return
 
     with st.sidebar:
-        st.markdown("### Stato Dati")
+        st.markdown('<div class="q-sidebar-section">📊 Stato Lega</div>', unsafe_allow_html=True)
+        league_labels = {f.stem: f for f in roster_files}
+        selected_league_stem = st.selectbox(
+            "Lega attiva",
+            options=list(league_labels.keys()),
+            index=0,
+            key="sidebar_league_select",
+        )
+        selected_roster_path = league_labels[selected_league_stem]
+        roster_mtime = selected_roster_path.stat().st_mtime
+        roster_data = _load_roster_cached(str(selected_roster_path), roster_mtime)
+
+        teams_available = list(roster_data.get("rose", {}).keys())
+        default_team = roster_data.get("squadra_utente")
+        default_team_idx = teams_available.index(default_team) if default_team in teams_available else 0
+        active_team = st.selectbox(
+            "Squadra attiva",
+            options=teams_available,
+            index=default_team_idx,
+            key=f"sidebar_team_select_{selected_league_stem}",
+        )
+
+        modificatore_difesa = st.toggle(
+            "Modificatore Difesa",
+            value=bool(roster_data.get("modificatore_difesa", True)),
+            key=f"sidebar_mod_difesa_{selected_league_stem}",
+        )
+
         source_badges = {
             "understat": "🟢 Understat Live (xG/xA)",
             "fotmob_live": "🟢 FotMob Live (xG/xA)",
@@ -309,38 +338,8 @@ def main() -> None:
             if "stato_infermeria" in master_df.columns
             else 0
         )
-        st.markdown(
-            f"- **Giornata corrente**: `G = {current_g} / 38`\n"
-            f"- **Giocatori nel listone**: `{len(master_df)}`\n"
-            f"- **Sorgente xG/xA**: {us_badge}{match_line}\n"
-            f"- **FIA Allenatori**: {fia_badge}\n"
-            f"- **Calendario Matchup**: {cal_badge}\n"
-            f"- **Infermeria Serie A**: 🏥 `{inj_unav_total}` indisponibili/in dubbio\n"
-            f"- **Ultimo aggiornamento**: `{last_updated_str}`"
-        )
 
-        st.divider()
-        league_labels = {f.stem: f for f in roster_files}
-        selected_league_stem = st.selectbox(
-            "Lega attiva",
-            options=list(league_labels.keys()),
-            index=0,
-            key="sidebar_league_select",
-        )
-        selected_roster_path = league_labels[selected_league_stem]
-        roster_mtime = selected_roster_path.stat().st_mtime
-        roster_data = _load_roster_cached(str(selected_roster_path), roster_mtime)
-
-        teams_available = list(roster_data.get("rose", {}).keys())
-        default_team = roster_data.get("squadra_utente")
-        default_team_idx = teams_available.index(default_team) if default_team in teams_available else 0
-        active_team = st.selectbox(
-            "Squadra attiva",
-            options=teams_available,
-            index=default_team_idx,
-            key=f"sidebar_team_select_{selected_league_stem}",
-        )
-
+        my_unav_cnt = 0
         if "stato_infermeria" in master_df.columns:
             my_names_l = {n.strip().lower() for n in extract_team_player_names(roster_data, active_team)}
             my_unav_cnt = int(
@@ -349,13 +348,31 @@ def main() -> None:
                     & (master_df["stato_infermeria"].astype(str) != STATO_DISPONIBILE)
                 ).sum()
             )
-            st.caption(f"🏥 Infermeria **{active_team}**: `{my_unav_cnt}` giocatori indisponibili/in dubbio")
 
-        modificatore_difesa = st.toggle(
-            "Modificatore Difesa",
-            value=bool(roster_data.get("modificatore_difesa", True)),
-            key=f"sidebar_mod_difesa_{selected_league_stem}",
+        st.markdown(
+            f"- **Giornata corrente**: `G = {current_g} / 38`\n"
+            f"- **Infermeria Serie A**: 🏥 `{inj_unav_total}` indisp./dubbio (`{my_unav_cnt}` in rosa)\n"
+            f"- **Listone**: `{len(master_df)}` giocatori"
         )
+
+        with st.expander("⚙️ Dettagli Pipeline & Cache", expanded=False):
+            st.markdown(
+                f"- **Sorgente xG/xA**: {us_badge}{match_line}\n"
+                f"- **FIA Allenatori**: {fia_badge}\n"
+                f"- **Calendario Matchup**: {cal_badge}\n"
+                f"- **Ultimo aggiornamento**: `{last_updated_str}`"
+            )
+
+        st.markdown('<div class="q-sidebar-section">ℹ️ Guida Rapida</div>', unsafe_allow_html=True)
+        with st.expander("Legenda Badge & Indicatori", expanded=False):
+            st.markdown(
+                "- 🎯 **Rigorista**: 1° rigorista designato (impatto `xFM`)\n"
+                "- 🟨 **Diffidato**: 4° giallo, a rischio squalifica\n"
+                "- 🏥 **Infermeria**: infortunato / squalificato / in dubbio\n"
+                "- **© / VC**: Capitano e Vicecapitano (opzionale)\n"
+                "- 🔄 **Switch**: sostituzione automatica pre-match (opzionale)\n"
+                "- **Under/Over < 0**: Buy-Low (rende meno degli `xG/xA`)"
+            )
 
     if demo_mutated:
         league_summary = compute_league_department_summary(
@@ -372,13 +389,26 @@ def main() -> None:
             modificatore_difesa=modificatore_difesa,
         )
 
+    next_g = min(int(current_g) + 1, 38)
+    render_hero_header(
+        title="⚽ Serie A Quant Engine",
+        subtitle="Bayesian Projections, Stochastic Lineup Optimization & Market Analytics",
+        matchday_label=f"G{current_g} → G{next_g}",
+        is_demo=is_demo_mode,
+        extra_badges=[
+            f"🏟️ {active_team}",
+            f"🛡️ Mod. {'ON' if modificatore_difesa else 'OFF'}",
+            f"🏥 {inj_unav_cnt_label}" if (inj_unav_cnt_label := f"{my_unav_cnt} indisp. in rosa") else "",
+        ],
+    )
+
     tab1, tab2, tab3, tab4, tab5, tab6, tab7 = st.tabs(
         [
-            "📊 Listone Dinamico",
-            "🏟️ Multi-Rosa & Analisi Lega",
-            "📋 Formazione Weekend",
-            "🔄 Radar Scambi",
-            "🏷️ Asta di Riparazione",
+            "📊 Listone",
+            "👥 Rose",
+            "⚽ Formazione & MC",
+            "🔄 Scambi",
+            "🔨 Riparazione",
             "🏥 Infermeria",
             "💡 Consigli",
         ]
