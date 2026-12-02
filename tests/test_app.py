@@ -188,3 +188,9 @@ class TestStreamlitAppSmoke:
         assert not at.exception, f"Eccezione con Capitano + Switch in Demo Mode: {at.exception}"
         assert any("Capitano" in md.value for md in at.markdown)
         assert any("Switch" in md.value for md in at.markdown)
+
+        # Verifica attivazione Live Auction War Room in Tab 5 (Demo Mode)
+        at.radio(key="repair_view_mode").set_value("⚡ Live Auction War Room")
+        at.run()
+        assert not at.exception, f"Eccezione in Live Auction War Room (Demo Mode): {at.exception}"
+        assert any("Radar Avversari" in md.value for md in at.markdown)

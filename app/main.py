@@ -455,6 +455,8 @@ def main() -> None:
             master_df=master_df,
             roster_data=roster_data,
             active_team=active_team,
+            is_demo_mode=is_demo_mode,
+            calendario_path=active_cal_path,
         )
 
     with tab6:

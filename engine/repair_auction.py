@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+import datetime as dt
+import json
 import math
+from pathlib import Path
 from typing import Any
 
 import numpy as np
 import pandas as pd
 
+from engine.ingestion import DATA_RAW_DIR, _normalize_team, canonical_team_name
 from engine.injuries import (
     LONG_TERM_STOP_THRESHOLD,
     SEVERE_STOP_THRESHOLD,
@@ -22,6 +26,19 @@ from engine.metrics import (
     VOR_EXPONENT,
     detect_current_matchday,
 )
+
+CLASSIC_SLOTS: dict[str, int] = {"P": 3, "D": 8, "C": 8, "A": 6}
+DEFAULT_LIVE_AUCTION_PATH: Path = DATA_RAW_DIR / "auction_live_state.json"
+
+# Coppie di club Serie A con alternanza casa/trasferta strutturale (stesso stadio)
+SERIE_A_STADIUM_PAIRS: dict[str, str] = {
+    "inter": "milan",
+    "milan": "inter",
+    "roma": "lazio",
+    "lazio": "roma",
+    "juventus": "torino",
+    "torino": "juventus",
+}
 
 REFUND_RULES: dict[str, str] = {
     "qta_100": "100% Quotazione Attuale (Qt.A)",
@@ -585,3 +602,889 @@ def compute_repair_prices(
         by=["prezzo_equo_riparazione", "Overall", "xFM"],
         ascending=[False, False, False],
     ).reset_index(drop=True)
+
+
+# ==============================================================================
+# LIVE AUCTION WAR ROOM ENGINE (v3.0 — Classic 3P / 8D / 8C / 6A)
+# ==============================================================================
+
+
+def create_default_live_state(
+    mode: str = "rosters",
+    budget_asta: int = 500,
+    rosters_dict: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Crea uno stato pulito per la sessione Asta Live (`mode`: `'rosters'` o `'scratch'`)."""
+    clean_mode = "scratch" if str(mode).strip().lower() == "scratch" else "rosters"
+    state: dict[str, Any] = {
+        "mode": clean_mode,
+        "budget_asta": max(1, int(budget_asta)),
+        "picks": [],
+        "watchlist": [],
+    }
+    if rosters_dict is not None:
+        state["rosters_base"] = rosters_dict
+    return state
+
+
+def load_live_auction_state(
+    path: Path | str = DEFAULT_LIVE_AUCTION_PATH,
+    budget_asta: int = 500,
+) -> dict[str, Any]:
+    """Carica `auction_live_state.json` se presente, altrimenti inizializza stato vuoto."""
+    file_path = Path(path)
+    if not file_path.exists():
+        return create_default_live_state(mode="rosters", budget_asta=budget_asta)
+
+    try:
+        raw = json.loads(file_path.read_text(encoding="utf-8"))
+    except Exception:
+        return create_default_live_state(mode="rosters", budget_asta=budget_asta)
+
+    if not isinstance(raw, dict):
+        return create_default_live_state(mode="rosters", budget_asta=budget_asta)
+
+    mode = "scratch" if str(raw.get("mode", "rosters")).strip().lower() == "scratch" else "rosters"
+    b_asta = max(1, int(_safe_float(raw.get("budget_asta"), float(budget_asta))))
+    picks_raw = raw.get("picks", [])
+    picks: list[dict[str, Any]] = []
+    if isinstance(picks_raw, list):
+        for p in picks_raw:
+            if not isinstance(p, dict):
+                continue
+            pl = str(p.get("player", "")).strip()
+            tm = str(p.get("team", "")).strip()
+            rl = str(p.get("role", "")).strip().upper()
+            pr = max(1, int(round(_safe_float(p.get("price"), 1.0))))
+            pca_e = max(0.0, round(_safe_float(p.get("pca_est"), 1.0), 1))
+            ts = str(p.get("timestamp", "")).strip()
+            if pl and tm:
+                picks.append(
+                    {
+                        "player": pl,
+                        "role": rl,
+                        "team": tm,
+                        "price": pr,
+                        "pca_est": pca_e,
+                        "timestamp": ts,
+                    }
+                )
+
+    wl_raw = raw.get("watchlist", [])
+    watchlist: list[str] = []
+    seen_wl: set[str] = set()
+    if isinstance(wl_raw, list):
+        for item in wl_raw:
+            nm = str(item).strip()
+            if nm and nm.lower() not in seen_wl:
+                watchlist.append(nm)
+                seen_wl.add(nm.lower())
+
+    return {
+        "mode": mode,
+        "budget_asta": b_asta,
+        "picks": picks,
+        "watchlist": watchlist,
+    }
+
+
+def save_live_auction_state(
+    state: dict[str, Any],
+    path: Path | str = DEFAULT_LIVE_AUCTION_PATH,
+) -> Path:
+    """Salva lo stato Asta Live su disco (escludendo eventuali cache temporanee in memoria)."""
+    file_path = Path(path)
+    file_path.parent.mkdir(parents=True, exist_ok=True)
+    payload = {
+        "mode": "scratch" if str(state.get("mode", "rosters")).strip().lower() == "scratch" else "rosters",
+        "budget_asta": max(1, int(_safe_float(state.get("budget_asta"), 500.0))),
+        "picks": list(state.get("picks", [])),
+        "watchlist": list(state.get("watchlist", [])),
+    }
+    file_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    return file_path
+
+
+def _lookup_master_player(master_df: pd.DataFrame, player_name: str) -> dict[str, Any] | None:
+    if master_df.empty or "Nome" not in master_df.columns:
+        return None
+    target = str(player_name).strip()
+    if not target:
+        return None
+    names_s = master_df["Nome"].astype(str).str.strip()
+    exact = master_df[names_s == target]
+    if not exact.empty:
+        return exact.iloc[0].to_dict()
+    ci = master_df[names_s.str.lower() == target.lower()]
+    if not ci.empty:
+        return ci.iloc[0].to_dict()
+    return None
+
+
+def build_live_rosters_snapshot(
+    rosters_dict: dict[str, Any] | None,
+    live_state: dict[str, Any] | None,
+    master_df: pd.DataFrame,
+) -> dict[str, Any]:
+    """Combina `rosters.json` (o asta da zero) con gli acquisti live registrati in `live_state`."""
+    state = live_state or create_default_live_state()
+    base_rosters = rosters_dict if rosters_dict is not None else state.get("rosters_base")
+    base_rosters = base_rosters if isinstance(base_rosters, dict) else {}
+
+    mode = str(state.get("mode", "rosters")).strip().lower()
+    budget_asta = max(
+        1,
+        int(
+            _safe_float(
+                state.get("budget_asta"),
+                _safe_float(base_rosters.get("budget_asta"), 500.0),
+            )
+        ),
+    )
+
+    rose_src = base_rosters.get("rose", {})
+    if not isinstance(rose_src, dict):
+        rose_src = {}
+    explicit_credits = (
+        base_rosters.get("crediti_residui", {})
+        if isinstance(base_rosters.get("crediti_residui"), dict)
+        else {}
+    )
+
+    # Mappa ruolo da master_df per risolvere voci senza chiave 'ruolo'
+    role_by_name: dict[str, str] = {}
+    if not master_df.empty and {"Nome", "R"}.issubset(master_df.columns):
+        for nm_raw, r_raw in zip(master_df["Nome"].astype(str), master_df["R"].astype(str)):
+            k = nm_raw.strip()
+            if k:
+                role_by_name[k] = r_raw.strip().upper()
+                role_by_name.setdefault(k.lower(), r_raw.strip().upper())
+
+    live_rose: dict[str, list[dict[str, Any]]] = {}
+    live_credits: dict[str, int] = {}
+    taken_names: set[str] = set()
+
+    for team_name, entries in rose_src.items():
+        if mode == "scratch":
+            live_rose[team_name] = []
+            live_credits[team_name] = budget_asta
+        else:
+            copied: list[dict[str, Any]] = []
+            spent = 0
+            if isinstance(entries, list):
+                for item in entries:
+                    if isinstance(item, dict):
+                        nm = str(item.get("nome", "")).strip()
+                        c_val = max(0, int(round(_safe_float(item.get("costo"), 0.0))))
+                        rl = str(item.get("ruolo", "")).strip().upper() or role_by_name.get(nm, role_by_name.get(nm.lower(), ""))
+                    else:
+                        nm = str(item).strip()
+                        c_val = 0
+                        rl = role_by_name.get(nm, role_by_name.get(nm.lower(), ""))
+                    if nm:
+                        copied.append({"nome": nm, "costo": c_val, "ruolo": rl})
+                        spent += c_val
+                        taken_names.add(nm)
+            live_rose[team_name] = copied
+            if team_name in explicit_credits:
+                live_credits[team_name] = max(0, int(round(_safe_float(explicit_credits[team_name], 0.0))))
+            else:
+                live_credits[team_name] = max(0, budget_asta - spent)
+
+    # Applica i pick live registrati in ordine cronologico
+    for pick in state.get("picks", []):
+        if not isinstance(pick, dict):
+            continue
+        pl = str(pick.get("player", "")).strip()
+        tm = str(pick.get("team", "")).strip()
+        pr = max(1, int(round(_safe_float(pick.get("price"), 1.0))))
+        rl = str(pick.get("role", "")).strip().upper() or role_by_name.get(pl, role_by_name.get(pl.lower(), ""))
+        if not pl or not tm:
+            continue
+        if tm not in live_rose:
+            live_rose[tm] = []
+            live_credits[tm] = budget_asta
+        live_rose[tm].append({"nome": pl, "costo": pr, "ruolo": rl, "live": True})
+        live_credits[tm] = max(0, int(live_credits[tm]) - pr)
+        taken_names.add(pl)
+
+    return {
+        "mode": mode,
+        "budget_asta": budget_asta,
+        "rose": live_rose,
+        "crediti_residui": live_credits,
+        "taken_names": taken_names,
+    }
+
+
+def register_live_pick(
+    live_state: dict[str, Any],
+    player_name: str,
+    team_name: str,
+    price: int,
+    master_df: pd.DataFrame,
+    path: Path | str | None = None,
+) -> dict[str, Any]:
+    """Registra un acquisto live nello stato dell'asta (e salva su disco se `path` è passato)."""
+    price_int = int(round(price))
+    if price_int < 1:
+        raise ValueError("Il prezzo d'asta deve essere almeno 1 credito.")
+
+    row = _lookup_master_player(master_df, player_name)
+    if row is None:
+        raise ValueError(f"Giocatore '{player_name}' non trovato nel listone.")
+
+    canon_name = str(row["Nome"]).strip()
+    role = str(row.get("R", "")).strip().upper()
+    budget_asta = max(1, int(_safe_float(live_state.get("budget_asta"), 500.0)))
+    raw_pca = max(0.0, _safe_float(row.get("PCA Classic"), 0.0))
+    pca_est = round(max(1.0, raw_pca * (float(budget_asta) / 500.0)), 1)
+
+    new_state = dict(live_state)
+    picks = list(new_state.get("picks", []))
+    if any(str(p.get("player", "")).strip().lower() == canon_name.lower() for p in picks):
+        raise ValueError(f"Il giocatore '{canon_name}' è già stato registrato in questa asta.")
+
+    picks.append(
+        {
+            "player": canon_name,
+            "role": role,
+            "team": str(team_name).strip(),
+            "price": price_int,
+            "pca_est": pca_est,
+            "timestamp": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
+        }
+    )
+    new_state["picks"] = picks
+    if path is not None:
+        save_live_auction_state(new_state, path=path)
+    return new_state
+
+
+def undo_last_pick(
+    live_state: dict[str, Any],
+    path: Path | str | None = None,
+) -> tuple[dict[str, Any], dict[str, Any] | None]:
+    """Annulla l'ultima chiamata registrata ripristinando esattamente crediti e slot precedenti."""
+    new_state = dict(live_state)
+    picks = list(new_state.get("picks", []))
+    if not picks:
+        return new_state, None
+
+    removed = picks.pop()
+    new_state["picks"] = picks
+    if path is not None:
+        save_live_auction_state(new_state, path=path)
+    return new_state, removed
+
+
+def toggle_watchlist_player(
+    live_state: dict[str, Any],
+    player_name: str,
+    path: Path | str | None = None,
+) -> dict[str, Any]:
+    """Aggiunge o rimuove un giocatore dalla watchlist dell'utente."""
+    nm = str(player_name).strip()
+    if not nm:
+        return live_state
+    new_state = dict(live_state)
+    wl = list(new_state.get("watchlist", []))
+    existing_idx = next((i for i, x in enumerate(wl) if x.strip().lower() == nm.lower()), None)
+    if existing_idx is not None:
+        wl.pop(existing_idx)
+    else:
+        wl.append(nm)
+    new_state["watchlist"] = wl
+    if path is not None:
+        save_live_auction_state(new_state, path=path)
+    return new_state
+
+
+def compute_opponents_radar(
+    rosters_dict: dict[str, Any] | None,
+    master_df: pd.DataFrame,
+    live_state: dict[str, Any] | None = None,
+    slot_targets: dict[str, int] | None = None,
+) -> pd.DataFrame:
+    """Calcola crediti residui, slot mancanti `P/D/C/A` e `max_bid_assoluto` reale per ogni squadra.
+
+    Regole Classic:
+      - `max_bid_assoluto = max(0, crediti_residui - (slot_totali_mancanti - 1))` (0 se rosa completa)
+      - `max_bid_<ruolo> = 0` se la squadra ha già completato quel reparto (`miss_<ruolo> == 0`).
+    """
+    targets = dict(CLASSIC_SLOTS) if slot_targets is None else {r: max(0, int(slot_targets.get(r, CLASSIC_SLOTS[r]))) for r in ROLE_ORDER}
+    snap = build_live_rosters_snapshot(rosters_dict, live_state, master_df)
+    live_rose: dict[str, list[dict[str, Any]]] = snap["rose"]
+    live_credits: dict[str, int] = snap["crediti_residui"]
+
+    rows: list[dict[str, Any]] = []
+    for team_name, entries in live_rose.items():
+        counts = {r: 0 for r in ROLE_ORDER}
+        for ent in entries:
+            rl = str(ent.get("ruolo", "")).strip().upper()
+            if rl in counts:
+                counts[rl] += 1
+
+        miss = {r: max(0, targets[r] - counts[r]) for r in ROLE_ORDER}
+        total_miss = sum(miss.values())
+        cred = max(0, int(live_credits.get(team_name, 0)))
+
+        if total_miss <= 0:
+            max_bid_abs = 0
+            cr_per_slot = 0.0
+        else:
+            max_bid_abs = max(0, cred - (total_miss - 1))
+            cr_per_slot = round(float(cred) / float(total_miss), 2)
+
+        rows.append(
+            {
+                "Squadra": team_name,
+                "crediti_residui": cred,
+                "miss_P": miss["P"],
+                "miss_D": miss["D"],
+                "miss_C": miss["C"],
+                "miss_A": miss["A"],
+                "slot_totali_mancanti": total_miss,
+                "max_bid_assoluto": max_bid_abs,
+                "max_bid_P": max_bid_abs if miss["P"] > 0 else 0,
+                "max_bid_D": max_bid_abs if miss["D"] > 0 else 0,
+                "max_bid_C": max_bid_abs if miss["C"] > 0 else 0,
+                "max_bid_A": max_bid_abs if miss["A"] > 0 else 0,
+                "cr_per_slot": cr_per_slot,
+            }
+        )
+
+    cols = [
+        "Squadra",
+        "crediti_residui",
+        "miss_P",
+        "miss_D",
+        "miss_C",
+        "miss_A",
+        "slot_totali_mancanti",
+        "max_bid_assoluto",
+        "max_bid_P",
+        "max_bid_D",
+        "max_bid_C",
+        "max_bid_A",
+        "cr_per_slot",
+    ]
+    if not rows:
+        return pd.DataFrame(columns=cols)
+    return pd.DataFrame(rows)[cols].sort_values(
+        by=["max_bid_assoluto", "crediti_residui"],
+        ascending=[False, False],
+    ).reset_index(drop=True)
+
+
+def compute_live_inflation_and_prices(
+    master_df: pd.DataFrame,
+    rosters_dict: dict[str, Any] | None,
+    live_state: dict[str, Any] | None = None,
+    user_team: str | None = None,
+    slot_targets: dict[str, int] | None = None,
+) -> dict[str, Any]:
+    """Calcola `inflation_index`, `liquidity_ratio`, `pca_live` e `max_bid_recommended` sugli svincolati."""
+    state = live_state or create_default_live_state()
+    snap = build_live_rosters_snapshot(rosters_dict, state, master_df)
+    radar_df = compute_opponents_radar(rosters_dict, master_df, state, slot_targets=slot_targets)
+
+    picks = list(state.get("picks", []))
+    n_picks = len(picks)
+    if n_picks < 2:
+        inflation_index = 1.0
+    else:
+        sum_real = float(sum(max(1.0, _safe_float(p.get("price"), 1.0)) for p in picks))
+        sum_est = float(sum(max(1.0, _safe_float(p.get("pca_est"), 1.0)) for p in picks))
+        raw_inf = sum_real / max(sum_est, 1.0)
+        # Smorzamento bayesiano per evitare sbalzi eccessivi sulle prime chiamate
+        w_obs = float(n_picks) / float(n_picks + 3.0)
+        inflation_index = round(float(np.clip(w_obs * raw_inf + (1.0 - w_obs) * 1.0, 0.55, 1.85)), 3)
+
+    fa_df = get_free_agents(master_df, rostered_names=snap["taken_names"])
+    budget_asta = max(1, int(snap["budget_asta"]))
+    scale = float(budget_asta) / 500.0
+
+    if not fa_df.empty:
+        pca_raw = (
+            pd.to_numeric(fa_df["PCA Classic"], errors="coerce").fillna(0.0).to_numpy(dtype=float)
+            if "PCA Classic" in fa_df.columns
+            else np.zeros(len(fa_df), dtype=float)
+        )
+        pca_pre = np.round(np.maximum(0.0, pca_raw * scale), 1)
+    else:
+        pca_pre = np.array([], dtype=float)
+
+    total_rem_credits = int(radar_df["crediti_residui"].sum()) if not radar_df.empty else 0
+    total_rem_slots = int(radar_df["slot_totali_mancanti"].sum()) if not radar_df.empty else 0
+
+    # Stima pool PCA residuo sui migliori svincolati che coprono gli slot mancanti per ruolo
+    total_rem_pca_pool = 0.0
+    if not fa_df.empty and total_rem_slots > 0:
+        for role in ROLE_ORDER:
+            miss_r = int(radar_df[f"miss_{role}"].sum()) if (not radar_df.empty and f"miss_{role}" in radar_df.columns) else 0
+            if miss_r <= 0:
+                continue
+            r_mask = fa_df["R"].astype(str).str.strip().str.upper().to_numpy() == role
+            r_pcas = np.sort(np.maximum(1.0, pca_pre[r_mask]))[::-1]
+            total_rem_pca_pool += float(r_pcas[:miss_r].sum())
+
+    if total_rem_slots <= 0 or total_rem_pca_pool <= 0.0:
+        liquidity_ratio = 1.0
+    else:
+        liquidity_ratio = round(
+            float(np.clip(float(total_rem_credits) / max(total_rem_pca_pool, 1.0), 0.55, 1.85)),
+            3,
+        )
+
+    live_factor = round(0.5 * inflation_index + 0.5 * liquidity_ratio, 3)
+
+    # Estrai info utente dal radar per calibrare max_bid_recommended
+    user_row: dict[str, Any] | None = None
+    if user_team and not radar_df.empty:
+        u_match = radar_df[radar_df["Squadra"] == user_team]
+        if not u_match.empty:
+            user_row = u_match.iloc[0].to_dict()
+
+    fa_live = fa_df.copy()
+    if not fa_live.empty:
+        pca_live = np.where(pca_pre > 0.0, np.round(np.maximum(1.0, pca_pre * live_factor), 1), 1.0)
+        fa_live["pca_pre_asta"] = pca_pre
+        fa_live["pca_live"] = pca_live
+
+        max_bid_rec = np.ones(len(fa_live), dtype=int)
+        roles_arr = fa_live["R"].astype(str).str.strip().str.upper().to_numpy()
+        for i in range(len(fa_live)):
+            r_i = roles_arr[i]
+            base_rec = max(1, int(round(float(pca_live[i]) * 1.15)))
+            if user_row is not None:
+                u_total_miss = int(user_row.get("slot_totali_mancanti", 0))
+                u_cred = int(user_row.get("crediti_residui", 0))
+                if u_total_miss > 0:
+                    u_max_r = int(user_row.get(f"max_bid_{r_i}", 0))
+                    max_bid_rec[i] = 0 if u_max_r <= 0 else min(base_rec, u_max_r)
+                else:
+                    # Modalità pre-taglio con rose a 25: cap comunque al credito residuo
+                    max_bid_rec[i] = min(base_rec, u_cred) if u_cred > 0 else 0
+            else:
+                max_bid_rec[i] = base_rec
+
+        fa_live["max_bid_recommended"] = max_bid_rec
+        fa_live = fa_live.sort_values(
+            by=["pca_live", "Overall", "xFM"],
+            ascending=[False, False, False],
+        ).reset_index(drop=True)
+    else:
+        for col in ("pca_pre_asta", "pca_live", "max_bid_recommended"):
+            fa_live[col] = pd.Series(dtype=float)
+
+    return {
+        "inflation_index": inflation_index,
+        "liquidity_ratio": liquidity_ratio,
+        "live_factor": live_factor,
+        "n_picks": n_picks,
+        "total_remaining_credits": total_rem_credits,
+        "total_remaining_pca_pool": round(total_rem_pca_pool, 1),
+        "radar_df": radar_df,
+        "free_agents_live_df": fa_live,
+    }
+
+
+def evaluate_live_bid_alert(
+    player_name: str,
+    current_bid: int,
+    user_team: str,
+    master_df: pd.DataFrame,
+    live_state: dict[str, Any],
+    rosters_dict: dict[str, Any] | None = None,
+    slot_targets: dict[str, int] | None = None,
+) -> dict[str, Any]:
+    """Valuta una chiamata live in corso restituendo semaforo (`Occasione`, `Rilancio +1`, `Lascia`) e rivali."""
+    bid = max(0, int(round(current_bid)))
+    live_calc = compute_live_inflation_and_prices(
+        master_df=master_df,
+        rosters_dict=rosters_dict,
+        live_state=live_state,
+        user_team=user_team,
+        slot_targets=slot_targets,
+    )
+    fa_live: pd.DataFrame = live_calc["free_agents_live_df"]
+    radar_df: pd.DataFrame = live_calc["radar_df"]
+
+    row_dict: dict[str, Any] | None = None
+    if not fa_live.empty:
+        m = fa_live[fa_live["Nome"].astype(str).str.strip().str.lower() == str(player_name).strip().lower()]
+        if not m.empty:
+            row_dict = m.iloc[0].to_dict()
+
+    if row_dict is None:
+        base_row = _lookup_master_player(master_df, player_name)
+        if base_row is None:
+            return {
+                "signal": "UNKNOWN",
+                "label": "⚪ Giocatore non trovato",
+                "severity": "🟡",
+                "reason": f"'{player_name}' non presente nel listone.",
+                "pca_live": 0.0,
+                "max_bid_recommended": 0,
+                "rivals_able_to_bid": [],
+            }
+        scale = float(max(1, int(_safe_float(live_state.get("budget_asta"), 500.0)))) / 500.0
+        pca_live = round(max(1.0, _safe_float(base_row.get("PCA Classic"), 0.0) * scale * live_calc["live_factor"]), 1)
+        row_dict = dict(base_row)
+        row_dict["pca_live"] = pca_live
+        row_dict["max_bid_recommended"] = max(1, int(round(pca_live * 1.15)))
+
+    role = str(row_dict.get("R", "")).strip().upper()
+    pca_live = float(row_dict.get("pca_live", 1.0))
+    max_bid_rec = int(row_dict.get("max_bid_recommended", 1))
+    xfm = _safe_float(row_dict.get("xFM"), 6.0)
+    is_pen = int(_safe_float(row_dict.get("rigorista_ordine"), 0.0)) == 1
+    tit_tag = str(row_dict.get("titolarita_tag", "") or "")
+
+    user_max_role = max_bid_rec
+    user_miss_role = 1
+    rivals_able: list[dict[str, Any]] = []
+    tactical_targets: list[str] = []
+
+    if not radar_df.empty and f"max_bid_{role}" in radar_df.columns:
+        u_rows = radar_df[radar_df["Squadra"] == user_team]
+        if not u_rows.empty:
+            u_rec = u_rows.iloc[0].to_dict()
+            user_miss_role = int(u_rec.get(f"miss_{role}", 0))
+            if int(u_rec.get("slot_totali_mancanti", 0)) > 0:
+                user_max_role = int(u_rec.get(f"max_bid_{role}", 0))
+
+        next_bid = bid + 1
+        for rec in radar_df.to_dict(orient="records"):
+            sq = str(rec["Squadra"])
+            if sq == user_team:
+                continue
+            r_max = int(rec.get(f"max_bid_{role}", 0))
+            r_miss = int(rec.get(f"miss_{role}", 0))
+            if r_miss <= 0 or r_max <= bid:
+                continue
+            r_cred = int(rec["crediti_residui"])
+            r_tot_miss = int(rec["slot_totali_mancanti"])
+            post_slots = max(1, r_tot_miss - 1)
+            post_cr_per_slot = (r_cred - next_bid) / float(post_slots)
+            rivals_able.append(
+                {
+                    "Squadra": sq,
+                    "crediti_residui": r_cred,
+                    "miss_ruolo": r_miss,
+                    "max_bid_ruolo": r_max,
+                    "post_cr_slot": round(post_cr_per_slot, 2),
+                }
+            )
+            if r_max <= next_bid or post_cr_per_slot < 1.5:
+                tactical_targets.append(sq)
+
+    next_bid = bid + 1
+    if user_max_role <= 0 and user_miss_role == 0 and not radar_df.empty:
+        signal = "STOP"
+        label = "🛑 LASCIA / REPARTO COMPLETO"
+        severity = "🔴"
+        reason = f"Hai già completato tutti gli slot del ruolo {role}."
+    elif bid > max_bid_rec or bid > pca_live * 1.20:
+        signal = "STOP"
+        label = "🛑 LASCIA / SOVRAPPREZZO"
+        severity = "🔴"
+        reason = (
+            f"Offerta ({bid} cr) sopra la soglia consigliata "
+            f"(PCA Live {pca_live:.1f} cr · Max Bid {max_bid_rec} cr)."
+        )
+    elif bid < pca_live * 0.85:
+        extras: list[str] = []
+        if is_pen:
+            extras.append("🎯 rigorista")
+        if xfm >= 7.0:
+            extras.append(f"alto xFM {xfm:.2f}")
+        if tit_tag:
+            extras.append(tit_tag)
+        extra_str = f" ({', '.join(extras)})" if extras else ""
+        signal = "BARGAIN"
+        label = "🟢 AFFARE / OCCASIONE"
+        severity = "🟢"
+        reason = (
+            f"Offerta ({bid} cr) nettamente sotto il PCA Live ({pca_live:.1f} cr, "
+            f"-{(1.0 - bid / max(pca_live, 1.0)) * 100.0:.0f}%){extra_str}."
+        )
+    elif tactical_targets and next_bid <= max_bid_rec and next_bid <= pca_live * 1.15:
+        signal = "TACTICAL_RAISE"
+        label = "⚡ RILANCIO TATTICO (+1)"
+        severity = "🟡"
+        reason = (
+            f"Rilanciare a {next_bid} cr mette sotto pressione {', '.join(tactical_targets[:2])} "
+            f"(< 1.5 cr/slot o esclusione dal ruolo {role})."
+        )
+    else:
+        signal = "FAIR"
+        label = "🔵 PREZZO EQUO"
+        severity = "🟢"
+        reason = (
+            f"Offerta ({bid} cr) in linea con PCA Live ({pca_live:.1f} cr) e entro il tuo Max Bid ({max_bid_rec} cr)."
+        )
+
+    return {
+        "player": str(row_dict.get("Nome", player_name)),
+        "role": role,
+        "current_bid": bid,
+        "next_bid": next_bid,
+        "pca_live": round(pca_live, 1),
+        "max_bid_recommended": max_bid_rec,
+        "signal": signal,
+        "label": label,
+        "severity": severity,
+        "reason": reason,
+        "rivals_able_to_bid": rivals_able,
+        "inflation_index": live_calc["inflation_index"],
+        "liquidity_ratio": live_calc["liquidity_ratio"],
+    }
+
+
+def _compute_gk_alternation_score(
+    club_a: str,
+    club_b: str,
+    calendario_df: pd.DataFrame | None = None,
+) -> tuple[str, float]:
+    """Valuta l'abbinamento casa/trasferta tra due portieri (stessa squadra, stadio condiviso o calendario)."""
+    na = _normalize_team(canonical_team_name(club_a))
+    nb = _normalize_team(canonical_team_name(club_b))
+    if not na or not nb:
+        return "", 0.0
+    if na == nb:
+        return f"🧤 Coppia {club_a} (titolare/riserva)", 1.0
+    if SERIE_A_STADIUM_PAIRS.get(na) == nb:
+        return f"🏟️ Griglia 100% alternata con {club_a}", 0.98
+
+    if calendario_df is not None and not calendario_df.empty and {"Casa", "Trasferta"}.issubset(calendario_df.columns):
+        home_by_round: dict[int, set[str]] = {}
+        for idx, rec in enumerate(calendario_df.to_dict(orient="records")):
+            g = int(_safe_float(rec.get("Giornata"), float(idx // 10 + 1)))
+            h_n = _normalize_team(canonical_team_name(str(rec.get("Casa", ""))))
+            home_by_round.setdefault(g, set()).add(h_n)
+        if len(home_by_round) >= 4:
+            alt = sum(1 for homes in home_by_round.values() if (na in homes) != (nb in homes))
+            rate = alt / float(len(home_by_round))
+            if rate >= 0.70:
+                return f"🏠 Griglia {rate * 100:.0f}% alternata con {club_a}", rate
+    return "", 0.0
+
+
+def get_live_synergies_and_plan_b(
+    user_team: str,
+    master_df: pd.DataFrame,
+    rosters_dict: dict[str, Any] | None,
+    live_state: dict[str, Any],
+    calendario_df: pd.DataFrame | None = None,
+    slot_targets: dict[str, int] | None = None,
+) -> dict[str, Any]:
+    """Calcola incastri rosa (griglia portieri + bilanciamento D/C/A) e Piano B automatico su Watchlist."""
+    live_calc = compute_live_inflation_and_prices(
+        master_df=master_df,
+        rosters_dict=rosters_dict,
+        live_state=live_state,
+        user_team=user_team,
+        slot_targets=slot_targets,
+    )
+    snap = build_live_rosters_snapshot(rosters_dict, live_state, master_df)
+    fa_live: pd.DataFrame = live_calc["free_agents_live_df"]
+    radar_df: pd.DataFrame = live_calc["radar_df"]
+
+    # Costruisci mappa club e titolarità della rosa live dell'utente
+    master_by_lower: dict[str, dict[str, Any]] = {}
+    for rec in master_df.to_dict(orient="records"):
+        nm = str(rec.get("Nome", "")).strip()
+        if nm:
+            master_by_lower[nm.lower()] = rec
+
+    my_entries = snap["rose"].get(user_team, [])
+    my_clubs_by_role: dict[str, list[str]] = {r: [] for r in ROLE_ORDER}
+    my_pvoto_by_role: dict[str, list[float]] = {r: [] for r in ROLE_ORDER}
+    my_names_lower: set[str] = set()
+
+    for ent in my_entries:
+        nm = str(ent.get("nome", "")).strip()
+        my_names_lower.add(nm.lower())
+        mrec = master_by_lower.get(nm.lower())
+        if mrec is None:
+            continue
+        rl = str(mrec.get("R", "")).strip().upper()
+        if rl in my_clubs_by_role:
+            my_clubs_by_role[rl].append(str(mrec.get("Squadra", "")).strip())
+            pv_auto = _safe_float(mrec.get("p_voto_auto"), float("nan"))
+            if not np.isfinite(pv_auto):
+                pv_auto = min(0.95, _safe_float(mrec.get("PV"), 0.0) / 13.0)
+            my_pvoto_by_role[rl].append(pv_auto)
+
+    # 1. Incastri per ogni svincolato rimasto
+    synergies: dict[str, str] = {}
+    if not fa_live.empty:
+        for rec in fa_live.to_dict(orient="records"):
+            nm = str(rec.get("Nome", "")).strip()
+            rl = str(rec.get("R", "")).strip().upper()
+            club = str(rec.get("Squadra", "")).strip()
+            tag = ""
+
+            if rl == "P" and my_clubs_by_role["P"]:
+                best_lbl, best_sc = "", 0.0
+                for my_gk_club in my_clubs_by_role["P"]:
+                    lbl, sc = _compute_gk_alternation_score(my_gk_club, club, calendario_df=calendario_df)
+                    if sc > best_sc:
+                        best_lbl, best_sc = lbl, sc
+                tag = best_lbl or "🧤 Alternativa porta"
+            elif rl in ("D", "C", "A"):
+                avg_pv = float(np.mean(my_pvoto_by_role[rl])) if my_pvoto_by_role[rl] else 0.70
+                cand_pv = _safe_float(rec.get("p_voto_auto"), float("nan"))
+                if not np.isfinite(cand_pv):
+                    cand_pv = min(0.95, _safe_float(rec.get("PV"), 0.0) / 13.0)
+                is_pen = int(_safe_float(rec.get("rigorista_ordine"), 0.0)) == 1
+                uo = _safe_float(rec.get("Under/Over"), 0.0)
+
+                if is_pen:
+                    tag = "🎯 Rigorista titolare"
+                elif avg_pv < 0.78 and cand_pv >= 0.85:
+                    tag = "🛡️ Alza titolarità reparto"
+                elif uo <= -0.25 and cand_pv >= 0.65:
+                    tag = "📈 Buy-Low da rilancio"
+                elif club and club not in my_clubs_by_role[rl]:
+                    tag = "✨ Diversifica club"
+                else:
+                    tag = "⚖️ Rotazione reparto"
+            synergies[nm] = tag
+
+    # 2. Watchlist & Piano B Automatico
+    watchlist = list(live_state.get("watchlist", []))
+    picks_by_lower: dict[str, dict[str, Any]] = {
+        str(p.get("player", "")).strip().lower(): p for p in live_state.get("picks", [])
+    }
+
+    # Mappa proprietario attuale (inclusi giocatori già nelle rose base)
+    owner_by_lower: dict[str, str] = {}
+    for sq, entries in snap["rose"].items():
+        for ent in entries:
+            owner_by_lower[str(ent.get("nome", "")).strip().lower()] = sq
+
+    user_miss_map: dict[str, int] = {r: 1 for r in ROLE_ORDER}
+    if not radar_df.empty:
+        u_r = radar_df[radar_df["Squadra"] == user_team]
+        if not u_r.empty:
+            user_miss_map = {r: int(u_r.iloc[0].get(f"miss_{r}", 0)) for r in ROLE_ORDER}
+
+    active_watchlist: list[dict[str, Any]] = []
+    acquired_watchlist: list[dict[str, Any]] = []
+    plan_b_alerts: list[dict[str, Any]] = []
+
+    fa_by_lower: dict[str, dict[str, Any]] = {}
+    if not fa_live.empty:
+        for rec in fa_live.to_dict(orient="records"):
+            fa_by_lower[str(rec.get("Nome", "")).strip().lower()] = rec
+
+    budget_asta = max(1, int(snap["budget_asta"]))
+    scale = float(budget_asta) / 500.0
+
+    for target_nm in watchlist:
+        t_low = target_nm.strip().lower()
+        if t_low in my_names_lower:
+            p_info = picks_by_lower.get(t_low)
+            acquired_watchlist.append(
+                {
+                    "player": target_nm,
+                    "price": int(p_info["price"]) if p_info else 0,
+                }
+            )
+            continue
+
+        if t_low in fa_by_lower:
+            frec = fa_by_lower[t_low]
+            active_watchlist.append(
+                {
+                    "player": str(frec["Nome"]),
+                    "role": str(frec["R"]),
+                    "team": str(frec.get("Squadra", "")),
+                    "Overall": round(_safe_float(frec.get("Overall"), 60.0), 1),
+                    "pca_live": float(frec.get("pca_live", 1.0)),
+                    "max_bid_recommended": int(frec.get("max_bid_recommended", 1)),
+                    "synergy": synergies.get(str(frec["Nome"]), ""),
+                }
+            )
+            continue
+
+        # Target perso! Acquistato da un avversario -> genera Piano B Automatico
+        taken_by = owner_by_lower.get(t_low, "Avversario")
+        pick_info = picks_by_lower.get(t_low)
+        mrec = master_by_lower.get(t_low, {})
+        t_role = str((pick_info or {}).get("role") or mrec.get("R", "")).strip().upper()
+        t_ov = _safe_float(mrec.get("Overall"), 70.0)
+        t_pca_est = _safe_float(
+            (pick_info or {}).get("pca_est"),
+            max(1.0, _safe_float(mrec.get("PCA Classic"), 1.0) * scale),
+        )
+        paid_price = int((pick_info or {}).get("price", round(t_pca_est)))
+        budget_freed = max(1, int(round(t_pca_est * live_calc["live_factor"])))
+
+        # Trova Top 3 sostituti stesso ruolo ancora svincolati con Overall/PCA simile
+        subs: list[dict[str, Any]] = []
+        if not fa_live.empty and t_role in ROLE_ORDER:
+            cand_df = fa_live[fa_live["R"].astype(str).str.strip().str.upper() == t_role].copy()
+            if "giornate_stop" in cand_df.columns:
+                stops = pd.to_numeric(cand_df["giornate_stop"], errors="coerce").fillna(0).astype(int)
+                healthy = cand_df[stops < LONG_TERM_STOP_THRESHOLD]
+                if not healthy.empty:
+                    cand_df = healthy
+            if not cand_df.empty:
+                ov_s = pd.to_numeric(cand_df["Overall"], errors="coerce").fillna(60.0)
+                pca_s = pd.to_numeric(cand_df["pca_live"], errors="coerce").fillna(1.0)
+                xfm_s = pd.to_numeric(cand_df["xFM"], errors="coerce").fillna(6.0)
+                # Vicinanza di fascia + qualità assoluta
+                cand_df["_planb_score"] = (
+                    ov_s * 1.1
+                    + xfm_s * 3.0
+                    - (ov_s - t_ov).abs() * 0.85
+                    - (pca_s - t_pca_est).abs() * 0.15
+                )
+                top3 = cand_df.sort_values("_planb_score", ascending=False).head(3)
+                for srec in top3.to_dict(orient="records"):
+                    s_nm = str(srec["Nome"])
+                    subs.append(
+                        {
+                            "Nome": s_nm,
+                            "Squadra": str(srec.get("Squadra", "")),
+                            "Overall": round(_safe_float(srec.get("Overall"), 60.0), 1),
+                            "xFM": round(_safe_float(srec.get("xFM"), 6.0), 2),
+                            "pca_live": float(srec.get("pca_live", 1.0)),
+                            "max_bid_recommended": int(srec.get("max_bid_recommended", 1)),
+                            "sinergia": synergies.get(s_nm, ""),
+                        }
+                    )
+
+        # Redistribuzione del budget liberato sui reparti ancora scoperti dell'utente
+        uncovered = {r: user_miss_map.get(r, 0) for r in ROLE_ORDER if user_miss_map.get(r, 0) > 0}
+        redistributed: dict[str, int] = {}
+        if uncovered:
+            w_tot = sum(ROLE_BUDGET_SHARE[r] * cnt for r, cnt in uncovered.items())
+            for r, cnt in uncovered.items():
+                share = (ROLE_BUDGET_SHARE[r] * cnt) / max(w_tot, 1e-6)
+                redistributed[r] = max(1, int(round(budget_freed * share)))
+        else:
+            redistributed[t_role or "A"] = budget_freed
+
+        plan_b_alerts.append(
+            {
+                "lost_player": str(mrec.get("Nome") or target_nm),
+                "role": t_role,
+                "taken_by": taken_by,
+                "paid_price": paid_price,
+                "budget_freed": budget_freed,
+                "substitutes": subs,
+                "redistributed_budget": redistributed,
+            }
+        )
+
+    return {
+        "synergies_by_player": synergies,
+        "active_watchlist": active_watchlist,
+        "acquired_watchlist": acquired_watchlist,
+        "plan_b_alerts": plan_b_alerts,
+    }
