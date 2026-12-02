@@ -72,6 +72,21 @@ def classify_titolarita_tag(p_voto_eff: float) -> str:
     return TAG_OUT
 
 
+def compute_p_start_auto(p_voto_auto: float, fotmob_xi_status: str = XI_UNKNOWN) -> float:
+    """Stima la probabilità `p_start_auto` di partire titolare dal 1° minuto (`0 <= p_start_auto <= p_voto_auto`)."""
+    p_v = float(np.clip(p_voto_auto, 0.0, 1.0))
+    if p_v <= 0.0:
+        return 0.0
+    xi_clean = str(fotmob_xi_status or XI_UNKNOWN).strip()
+    if xi_clean == XI_STARTER:
+        p_s = min(p_v, max(0.75, p_v * 0.94))
+    elif xi_clean == XI_BENCH:
+        p_s = min(p_v, 0.20)
+    else:
+        p_s = p_v * 0.85 if p_v >= 0.75 else p_v * 0.65
+    return float(np.clip(min(p_s, p_v), 0.0, 1.0))
+
+
 def compute_recent_availability(
     listone_df: pd.DataFrame,
     voti_giornate_df: pd.DataFrame | None,
@@ -550,6 +565,7 @@ def compute_smart_probabili(
         return pd.DataFrame(
             columns=[
                 "p_voto_auto",
+                "p_start_auto",
                 "p_voto_recente",
                 "trend_titolarita",
                 "fotmob_xi_status",
@@ -585,6 +601,7 @@ def compute_smart_probabili(
                 xi_lookup[nm_k] = st_xi
 
     p_auto = np.zeros(n, dtype=float)
+    p_start_auto = np.zeros(n, dtype=float)
     xi_statuses: list[str] = [XI_UNKNOWN] * n
     tags: list[str] = [TAG_OUT] * n
 
@@ -620,6 +637,7 @@ def compute_smart_probabili(
 
         p_val = float(np.clip(p_val, 0.0, 0.95))
         p_auto[idx] = p_val
+        p_start_auto[idx] = compute_p_start_auto(p_val, xi_st)
 
         # Tag titolarità leggibile riflette anche indisponibilità/in dubbio se già presenti
         p_for_tag = p_val
@@ -632,6 +650,7 @@ def compute_smart_probabili(
     return pd.DataFrame(
         {
             "p_voto_auto": np.round(p_auto, 4),
+            "p_start_auto": np.round(p_start_auto, 4),
             "p_voto_recente": np.round(p_recent, 4),
             "trend_titolarita": trends,
             "fotmob_xi_status": xi_statuses,

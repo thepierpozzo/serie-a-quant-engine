@@ -1531,6 +1531,7 @@ def compute_all_metrics(
         lineup_signals_path=lineup_signals_path,
     )
     df["p_voto_auto"] = prob_df["p_voto_auto"]
+    df["p_start_auto"] = prob_df["p_start_auto"]
     df["p_voto_recente"] = prob_df["p_voto_recente"]
     df["trend_titolarita"] = prob_df["trend_titolarita"]
     df["fotmob_xi_status"] = prob_df["fotmob_xi_status"]

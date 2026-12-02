@@ -10,7 +10,7 @@ Built with a strict separation between a pure Python statistical/optimization co
 
 - **Strict Decoupled Architecture**: All statistical modeling, Bayesian inference, combinatorial lineup optimization, Monte Carlo simulation, and VOR auction pricing live exclusively in `engine/`; the Streamlit UI in `app/` contains zero business formulas.
 - **Multi-Source Live Ingestion & Entity Resolution**: Automated fallback pipeline (**Understat → FotMob Live/Cache → FBref CSV → Conservative Shrinkage**) with `rapidfuzz` fuzzy matching, extended diacritic transliteration, club-alias disambiguation, and persistent manual overrides (`name_mapping.json`).
-- **Vectorized Monte Carlo Simulation (10,000 Scenarios)**: Fully vectorized NumPy engine (`< 0.5s` across all 7 Classic formations) simulating bivariate correlated `(MV, FM)` outcomes ($\rho = 0.65$), strict no-reuse bench substitutions, and discrete Defense Modifier thresholds (`+1 / +3 / +6`).
+- **Vectorized Monte Carlo Simulation (10,000 Scenarios)**: Fully vectorized NumPy engine (`< 0.5s` across all 7 Classic formations) simulating bivariate correlated `(MV, FM)` outcomes ($\rho = 0.65$), strict no-reuse bench substitutions, discrete Defense Modifier thresholds (`+1 / +3 / +6`), and optional **Captain/Vice-Captain** bonus rules + **pre-match Switch** optimization.
 - **Strategic Risk Profiles**: Supports **Balanced** (expected points), **Safe** (uncovered-risk & variance minimization targeting `P(>= 66)` floor), and **Upside** (variance-seeking targeting `P(>= 72 / 78)` ceiling).
 - **Marginal-Impact Trade Discovery**: Evaluates `1x1` and cross-role `2x2` trades across the full league using true starting-XI marginal gain ($\Delta V_{\text{real}}$), market-perceived value ($V_{\text{perceived}}$), long-term injury exclusion, and strict `3P / 8D / 8C / 6A` roster quota preservation.
 - **Hybrid Injury, Suspension & Disciplinary Engine**: Combines deterministic local Excel red-card and yellow-accumulation (`5 / 10 / 15` yellows + `4 / 9 / 14` booked-risk diffidati) detection with FotMob unavailability scraping and absolute-priority manual overrides (`manual > auto_disciplinary > fotmob`).
@@ -36,6 +36,9 @@ Built with a strict separation between a pure Python statistical/optimization co
 
 ### 3. Stochastic Lineup Optimizer (`engine/monte_carlo.py`, `engine/lineup_optimizer.py`)
 - Evaluates all 7 Classic formations (`3-4-3`, `3-5-2`, `4-3-3`, `4-4-2`, `4-5-1`, `5-3-2`, `5-4-1`) with analytical Defense Modifier (`scipy.stats.norm`) and 10,000-scenario Monte Carlo goal-band probabilities (`>= 66 / 72 / 78 / 84`, `expected_goals`, `P10–P90`, and `prob_in_10`).
+- **Optional League Rules (Opt-In, Disabled by Default)**:
+  - **Captain & Vice-Captain**: Supports three bonus presets (`voto_scaglioni`, `voto_plus1_if_6`, `double_bonus`) with scenario-level fallback to Vice-Captain when the Captain is `s.v.` and vectorized optimal `(C, VC)` recommendation (`recommend_captain_and_vice`).
+  - **Pre-Match Switch**: Couples starting-XI probability `p_start <= p_voto` with match-participation `p_voto` on the same uniform draw (`starts = u < p_start`, `plays = u < p_voto`), evaluating same-role `(starter, bench)` pre-match swaps (`recommend_best_switch`) before regular `s.v.` substitutions.
 
 ### 4. Trade Optimizer & Repair Auction (`engine/trade_engine.py`, `engine/repair_auction.py`)
 - **Trade Radar**: Filters for realistic win-win deals ($\Delta V_{\text{user}} \ge +0.40$, $\Delta V_{\text{opp}} \ge -0.35$, perceived equity $\ge -5\%$) ranked by an acceptability index (`0–100`), excluding long-term injured incoming targets (`giornate_stop >= 4`) by default.

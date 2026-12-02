@@ -17,8 +17,14 @@ from engine.injuries import format_injury_badge, normalize_injury_status
 from engine.matchup import enrich_with_matchup
 from engine.metrics import N_TOT, PRIOR_SIGMA_FM, PRIOR_SIGMA_MV, ROLE_ORDER
 from engine.monte_carlo import (
+    CAPTAIN_RULES,
+    DEFAULT_CAPTAIN_RULE,
     DEFAULT_N_SIM,
     DEFAULT_SEED,
+    SWITCH_MIN_DELTA_POINTS,
+    compute_captain_bonus_matrix,
+    recommend_best_switch,
+    recommend_captain_and_vice,
     simulate_lineup_monte_carlo,
 )
 
@@ -443,6 +449,7 @@ def _build_module_lineup(
                 "xFM_match": round(b["xFM_match"], 3),
                 "xMV": round(b["xMV"], 3),
                 "p_voto": round(b["p_voto"], 3),
+                "p_start": round(b["p_start"], 3),
                 "sigma_FM": round(b["sigma_FM"], 3),
                 "sigma_MV": round(b["sigma_MV"], 3),
                 "moltiplicatore_auto": round(b["moltiplicatore_auto"], 3),
@@ -462,6 +469,7 @@ def _build_module_lineup(
                 "xFM_match": round(s["xFM_match"], 3),
                 "xMV": round(s["xMV"], 3),
                 "p_voto": round(s["p_voto"], 3),
+                "p_start": round(s["p_start"], 3),
                 "sigma_FM": round(s["sigma_FM"], 3),
                 "sigma_MV": round(s["sigma_MV"], 3),
                 "moltiplicatore_auto": round(s["moltiplicatore_auto"], 3),
@@ -509,17 +517,25 @@ def optimize_weekend_lineup(
     modificatore_difesa: bool = True,
     calendario_df: pd.DataFrame | None = None,
     probabili_override: dict[str, float] | None = None,
+    p_start_override: dict[str, float] | None = None,
     multiplier_override: dict[str, float | str | None] | None = None,
     current_g: int | None = None,
     strategy: str = "balanced",
     run_monte_carlo: bool = False,
     n_sim: int = DEFAULT_N_SIM,
     seed: int = DEFAULT_SEED,
+    use_captain: bool = False,
+    captain_name: str | None = None,
+    vice_captain_name: str | None = None,
+    captain_rule: str = DEFAULT_CAPTAIN_RULE,
+    use_switch: bool = False,
+    switch_pair: tuple[str, str] | None = None,
 ) -> dict[str, Any]:
     """Calcola la miglior formazione weekend Classic su tutti i 7 moduli validi.
 
     Supporta le strategie `"balanced"` (media), `"safe"` (pavimento / `prob_66`) e
-    `"upside"` (soffitto / `prob_72`–`prob_78`) con simulazione Monte Carlo vettorizzata.
+    `"upside"` (soffitto / `prob_72`–`prob_78`) con simulazione Monte Carlo vettorizzata,
+    più supporto opzionale a Capitano/Vicecapitano (`use_captain`) e Switch (`use_switch`).
     """
     strategy_clean = str(strategy).strip().lower()
     if strategy_clean not in VALID_STRATEGIES:
@@ -530,6 +546,7 @@ def optimize_weekend_lineup(
         or "p_voto" not in listone_df.columns
         or calendario_df is not None
         or probabili_override is not None
+        or p_start_override is not None
         or multiplier_override is not None
     )
     enriched = (
@@ -537,6 +554,7 @@ def optimize_weekend_lineup(
             listone_df,
             calendario_df=calendario_df,
             probabili_override=probabili_override,
+            p_start_override=p_start_override,
             multiplier_override=multiplier_override,
             current_g=current_g,
         )
@@ -573,6 +591,13 @@ def optimize_weekend_lineup(
             else 0
         )
         badge_i = str(row.get("infermeria_badge") or format_injury_badge(stato_i, stop_i))
+        p_voto_val = float(row.get("p_voto", 0.0))
+        raw_ps = row.get("p_start", row.get("p_start_auto"))
+        p_start_val = (
+            float(np.clip(min(float(raw_ps), p_voto_val), 0.0, 1.0))
+            if raw_ps is not None and pd.notna(raw_ps) and np.isfinite(float(raw_ps))
+            else min(p_voto_val, p_voto_val * (0.85 if p_voto_val >= 0.75 else 0.65))
+        )
         by_role[role].append(
             {
                 "nome": str(row["Nome"]).strip(),
@@ -582,7 +607,8 @@ def optimize_weekend_lineup(
                 "xFM": float(row.get("xFM", 0.0)),
                 "xFM_match": float(row.get("xFM_match", row.get("xFM", 0.0))),
                 "xMV": float(row.get("xMV", 6.0)),
-                "p_voto": float(row.get("p_voto", 0.0)),
+                "p_voto": p_voto_val,
+                "p_start": p_start_val,
                 "moltiplicatore_auto": float(row.get("moltiplicatore_auto", row.get("moltiplicatore_matchup", 1.0))),
                 "moltiplicatore_matchup": float(row.get("moltiplicatore_matchup", 1.0)),
                 "sigma_FM": max(0.0, sigma_fm),
@@ -718,6 +744,79 @@ def optimize_weekend_lineup(
         classifica.append(row_c)
 
     best["classifica_moduli"] = classifica
+
+    # Estensione opzionale Switch e Capitano/Vicecapitano sul miglior XI (retrocompatibilità 100% se False)
+    if use_switch or use_captain:
+        starter_names_set = {t["nome"] for t in best["titolari"]}
+        bench_by_role_names = {
+            r: {b["nome"] for b in best["panchina"].get(r, [])} for r in ROLE_ORDER
+        }
+        starter_role_map = {t["nome"]: t["ruolo"] for t in best["titolari"]}
+
+        effective_switch_pair: tuple[str, str] | None = None
+        if use_switch:
+            sw_rec = recommend_best_switch(
+                lineup_df=best,
+                bench_df=roster_df,
+                modificatore_difesa=modificatore_difesa,
+                n_sim=n_sim,
+                seed=seed,
+            )
+            best["switch_recommendation"] = sw_rec
+            if (
+                switch_pair is not None
+                and len(switch_pair) == 2
+                and switch_pair[0] in starter_names_set
+                and switch_pair[1] in bench_by_role_names.get(starter_role_map.get(switch_pair[0], ""), set())
+            ):
+                effective_switch_pair = (str(switch_pair[0]), str(switch_pair[1]))
+            else:
+                effective_switch_pair = sw_rec["switch_pair"]
+            best["active_switch_pair"] = effective_switch_pair
+
+        effective_captain: str | None = None
+        effective_vice: str | None = None
+        if use_captain:
+            cap_rec = recommend_captain_and_vice(
+                lineup_df=best,
+                bench_df=roster_df,
+                captain_rule=captain_rule,
+                modificatore_difesa=modificatore_difesa,
+                n_sim=n_sim,
+                seed=seed,
+                use_switch=bool(use_switch and effective_switch_pair is not None),
+                switch_pair=effective_switch_pair,
+            )
+            best["captain_recommendation"] = cap_rec
+            effective_captain = captain_name if (captain_name in starter_names_set) else cap_rec["best_captain"]
+            if vice_captain_name in starter_names_set and vice_captain_name != effective_captain:
+                effective_vice = vice_captain_name
+            elif cap_rec["best_vice"] != effective_captain:
+                effective_vice = cap_rec["best_vice"]
+            else:
+                effective_vice = next(
+                    (t["nome"] for t in best["titolari"] if t["nome"] != effective_captain),
+                    None,
+                )
+            best["active_captain"] = effective_captain
+            best["active_vice_captain"] = effective_vice
+            best["captain_rule"] = captain_rule
+
+        if should_run_mc or use_switch or use_captain:
+            best["monte_carlo"] = simulate_lineup_monte_carlo(
+                lineup_dict=best,
+                roster_df=roster_df,
+                modificatore_difesa=modificatore_difesa,
+                n_sim=n_sim,
+                seed=seed,
+                use_switch=bool(use_switch and effective_switch_pair is not None),
+                switch_pair=effective_switch_pair,
+                use_captain=bool(use_captain),
+                captain_name=effective_captain,
+                vice_captain_name=effective_vice,
+                captain_rule=captain_rule,
+            )
+
     return best
 
 

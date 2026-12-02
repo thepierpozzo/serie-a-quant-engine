@@ -28,7 +28,7 @@ from engine.injuries import (
     normalize_injury_status,
 )
 from engine.metrics import detect_current_matchday
-from engine.probabili import classify_titolarita_tag
+from engine.probabili import XI_UNKNOWN, classify_titolarita_tag, compute_p_start_auto
 
 logger = logging.getLogger(__name__)
 
@@ -67,6 +67,8 @@ __all__ = [
     "odds_to_expected_goals",
     "compute_role_matchup_multiplier",
     "load_probabili_weekend",
+    "load_p_start_weekend",
+    "load_weekend_league_rules",
     "load_matchup_overrides",
     "load_matchup_preset_labels",
     "save_probabili_weekend",
@@ -349,12 +351,74 @@ def load_matchup_preset_labels(
     return labels
 
 
+def load_p_start_weekend(
+    path: Path | str = DEFAULT_PROBABILI_PATH,
+) -> dict[str, float]:
+    """Carica eventuali override manuali di `p_start` da `probabili_weekend.json`."""
+    source = _read_probabili_raw(path)
+    parsed: dict[str, float] = {}
+    for key, val in source.items():
+        if not isinstance(val, dict):
+            continue
+        raw_ps = val.get("p_start")
+        p_float = _safe_float(raw_ps)
+        if np.isfinite(p_float):
+            if p_float > 1.0:
+                p_float = p_float / 100.0
+            parsed[str(key).strip()] = float(np.clip(p_float, 0.0, 1.0))
+    return parsed
+
+
+def load_weekend_league_rules(
+    path: Path | str = DEFAULT_PROBABILI_PATH,
+) -> dict[str, Any]:
+    """Carica i flag opzionali di lega (Capitano/Vice e Switch) da `probabili_weekend.json`."""
+    defaults: dict[str, Any] = {
+        "use_captain": False,
+        "captain_rule": "voto_scaglioni",
+        "captain_name": None,
+        "vice_captain_name": None,
+        "use_switch": False,
+        "switch_pair": None,
+    }
+    file_path = Path(path)
+    if not file_path.exists():
+        return defaults
+    try:
+        raw = json.loads(file_path.read_text(encoding="utf-8"))
+    except Exception:
+        return defaults
+    if not isinstance(raw, dict):
+        return defaults
+    rules = raw.get("regole_lega")
+    if not isinstance(rules, dict):
+        return defaults
+
+    out = dict(defaults)
+    out["use_captain"] = bool(rules.get("use_captain", False))
+    rule_code = str(rules.get("captain_rule", "voto_scaglioni") or "voto_scaglioni").strip()
+    out["captain_rule"] = rule_code if rule_code in ("voto_scaglioni", "voto_plus1_if_6", "double_bonus") else "voto_scaglioni"
+    cap_nm = rules.get("captain_name")
+    vc_nm = rules.get("vice_captain_name")
+    out["captain_name"] = str(cap_nm).strip() if cap_nm else None
+    out["vice_captain_name"] = str(vc_nm).strip() if vc_nm else None
+    out["use_switch"] = bool(rules.get("use_switch", False))
+    raw_sw = rules.get("switch_pair")
+    if isinstance(raw_sw, (list, tuple)) and len(raw_sw) == 2 and raw_sw[0] and raw_sw[1]:
+        out["switch_pair"] = (str(raw_sw[0]).strip(), str(raw_sw[1]).strip())
+    else:
+        out["switch_pair"] = None
+    return out
+
+
 def save_probabili_weekend(
     probabili: dict[str, float],
     path: Path | str = DEFAULT_PROBABILI_PATH,
     matchup_overrides: dict[str, str | float | None] | None = None,
+    p_start_overrides: dict[str, float] | None = None,
+    league_rules: dict[str, Any] | None = None,
 ) -> Path:
-    """Salva `p_voto` (e opzionali override matchup diversi da `'Auto'`) in `probabili_weekend.json`."""
+    """Salva `p_voto`, opzionali `p_start`, override matchup e regole lega opzionali in `probabili_weekend.json`."""
     file_path = Path(path)
     file_path.parent.mkdir(parents=True, exist_ok=True)
 
@@ -366,6 +430,18 @@ def save_probabili_weekend(
         if p_float > 1.0:
             p_float = p_float / 100.0
         cleaned_p[str(name).strip()] = round(float(np.clip(p_float, 0.0, 1.0)), 4)
+
+    cleaned_ps: dict[str, float] = {}
+    if p_start_overrides:
+        for name, val in p_start_overrides.items():
+            ps_float = _safe_float(val)
+            if not np.isfinite(ps_float):
+                continue
+            if ps_float > 1.0:
+                ps_float = ps_float / 100.0
+            k_clean = str(name).strip()
+            cap_p = cleaned_p.get(k_clean, 1.0)
+            cleaned_ps[k_clean] = round(float(np.clip(ps_float, 0.0, cap_p)), 4)
 
     cleaned_ov: dict[str, str | float] = {}
     if matchup_overrides:
@@ -379,17 +455,35 @@ def save_probabili_weekend(
             else:
                 cleaned_ov[k_clean] = round(resolved, 4)
 
-    all_keys = sorted(set(cleaned_p) | set(cleaned_ov), key=str.lower)
-    if not cleaned_ov:
+    all_keys = sorted(set(cleaned_p) | set(cleaned_ov) | set(cleaned_ps), key=str.lower)
+    if not cleaned_ov and not cleaned_ps and league_rules is None:
         payload: dict[str, Any] = {k: cleaned_p[k] for k in all_keys if k in cleaned_p}
     else:
-        payload = {}
+        giocatori_map: dict[str, Any] = {}
         for k in all_keys:
             entry: dict[str, Any] = {}
             if k in cleaned_p:
                 entry["p_voto"] = cleaned_p[k]
-            entry["matchup_override"] = cleaned_ov.get(k, MATCHUP_AUTO_LABEL)
-            payload[k] = entry
+            if k in cleaned_ps:
+                entry["p_start"] = cleaned_ps[k]
+            if cleaned_ov:
+                entry["matchup_override"] = cleaned_ov.get(k, MATCHUP_AUTO_LABEL)
+            giocatori_map[k] = entry
+
+        if league_rules is not None:
+            rules_clean: dict[str, Any] = {
+                "use_captain": bool(league_rules.get("use_captain", False)),
+                "captain_rule": str(league_rules.get("captain_rule", "voto_scaglioni") or "voto_scaglioni"),
+                "captain_name": league_rules.get("captain_name") or None,
+                "vice_captain_name": league_rules.get("vice_captain_name") or None,
+                "use_switch": bool(league_rules.get("use_switch", False)),
+                "switch_pair": list(league_rules["switch_pair"])
+                if isinstance(league_rules.get("switch_pair"), (list, tuple)) and len(league_rules["switch_pair"]) == 2
+                else None,
+            }
+            payload = {"giocatori": giocatori_map, "regole_lega": rules_clean}
+        else:
+            payload = giocatori_map
 
     file_path.write_text(
         json.dumps(payload, ensure_ascii=False, indent=2),
@@ -515,6 +609,7 @@ def enrich_with_matchup(
     probabili_path: Path | str = DEFAULT_PROBABILI_PATH,
     calendario_df: pd.DataFrame | None = None,
     probabili_override: dict[str, float] | None = None,
+    p_start_override: dict[str, float] | None = None,
     multiplier_override: dict[str, float | str | None] | None = None,
     current_g: int | None = None,
 ) -> pd.DataFrame:
@@ -547,6 +642,17 @@ def enrich_with_matchup(
 
     probabili_lower = {k.lower(): v for k, v in probabili.items()}
 
+    p_starts_saved = load_p_start_weekend(probabili_path)
+    if p_start_override:
+        for k, v in p_start_override.items():
+            ps_val = _safe_float(v)
+            if not np.isfinite(ps_val):
+                continue
+            if ps_val > 1.0:
+                ps_val /= 100.0
+            p_starts_saved[str(k).strip()] = float(np.clip(ps_val, 0.0, 1.0))
+    p_starts_lower = {k.lower(): v for k, v in p_starts_saved.items()}
+
     # Override manuali salvati in probabili_weekend.json (solo se diversi da 'Auto')
     saved_mult_ov = load_matchup_overrides(probabili_path)
     mult_ov: dict[str, float] = dict(saved_mult_ov)
@@ -570,6 +676,8 @@ def enrich_with_matchup(
     multipliers = np.ones(n, dtype=float)
     opponents: list[str] = ["—"] * n
     p_voto_arr = np.zeros(n, dtype=float)
+    p_start_auto_arr = np.zeros(n, dtype=float)
+    p_start_arr = np.zeros(n, dtype=float)
     stati_inf: list[str] = [STATO_DISPONIBILE] * n
     stops_inf = np.zeros(n, dtype=int)
     badges_inf: list[str] = ["✅"] * n
@@ -581,6 +689,17 @@ def enrich_with_matchup(
         pd.to_numeric(df["p_voto_auto"], errors="coerce").to_numpy(dtype=float)
         if has_p_voto_auto
         else np.full(n, np.nan, dtype=float)
+    )
+    has_p_start_auto = "p_start_auto" in df.columns
+    p_start_col_vals = (
+        pd.to_numeric(df["p_start_auto"], errors="coerce").to_numpy(dtype=float)
+        if has_p_start_auto
+        else np.full(n, np.nan, dtype=float)
+    )
+    xi_col_vals = (
+        df["fotmob_xi_status"].astype(str).tolist()
+        if "fotmob_xi_status" in df.columns
+        else [XI_UNKNOWN] * n
     )
     xfm_vals = pd.to_numeric(df["xFM"], errors="coerce").fillna(0.0).to_numpy(dtype=float)
     forma_grezza_vals = (
@@ -646,6 +765,25 @@ def enrich_with_matchup(
             else:
                 p_voto_arr[idx] = p_default
 
+        # Stima p_start_auto e p_start effettivo (sempre vincolato a 0 <= p_start <= p_voto)
+        xi_i = xi_col_vals[idx]
+        if has_p_start_auto and np.isfinite(p_start_col_vals[idx]):
+            ps_auto_i = float(np.clip(p_start_col_vals[idx], 0.0, 1.0))
+        else:
+            p_ref = float(p_auto_vals[idx]) if (has_p_voto_auto and np.isfinite(p_auto_vals[idx])) else float(p_voto_arr[idx])
+            ps_auto_i = compute_p_start_auto(p_ref, xi_i)
+        p_start_auto_arr[idx] = ps_auto_i
+
+        if nome in p_starts_saved:
+            ps_eff = p_starts_saved[nome]
+        elif nome.lower() in p_starts_lower:
+            ps_eff = p_starts_lower[nome.lower()]
+        elif pid_str and pid_str in p_starts_saved:
+            ps_eff = p_starts_saved[pid_str]
+        else:
+            ps_eff = min(ps_auto_i, float(p_voto_arr[idx]))
+        p_start_arr[idx] = float(np.clip(min(ps_eff, float(p_voto_arr[idx])), 0.0, 1.0))
+
         tit_tags[idx] = classify_titolarita_tag(p_voto_arr[idx])
 
     xfm_match = (0.75 * xfm_vals + 0.25 * forma_grezza_vals) * multipliers
@@ -656,6 +794,8 @@ def enrich_with_matchup(
     df["moltiplicatore_matchup"] = np.round(multipliers, 4)
     df["xFM_match"] = np.round(xfm_match, 3)
     df["p_voto"] = np.round(np.clip(p_voto_arr, 0.0, 1.0), 4)
+    df["p_start_auto"] = np.round(np.clip(p_start_auto_arr, 0.0, 1.0), 4)
+    df["p_start"] = np.round(np.clip(p_start_arr, 0.0, 1.0), 4)
     df["stato_infermeria"] = stati_inf
     df["giornate_stop"] = stops_inf
     df["infermeria_badge"] = badges_inf

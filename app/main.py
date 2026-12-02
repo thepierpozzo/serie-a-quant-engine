@@ -408,6 +408,7 @@ def main() -> None:
             active_team=active_team,
             modificatore_difesa=modificatore_difesa,
             calendario_path=active_cal_path,
+            is_demo_mode=is_demo_mode,
         )
 
     with tab4:

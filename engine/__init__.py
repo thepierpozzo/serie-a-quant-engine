@@ -66,7 +66,9 @@ from engine.matchup import (
     get_calendario_metadata,
     load_calendario_quote,
     load_matchup_overrides,
+    load_p_start_weekend,
     load_probabili_weekend,
+    load_weekend_league_rules,
     odds_to_expected_goals,
     save_probabili_weekend,
 )
@@ -90,7 +92,14 @@ from engine.metrics import (
     recompute_metrics_after_injury_update,
     recompute_metrics_after_penalty_update,
 )
-from engine.monte_carlo import simulate_lineup_monte_carlo
+from engine.monte_carlo import (
+    CAPTAIN_RULES,
+    DEFAULT_CAPTAIN_RULE,
+    compute_captain_bonus_matrix,
+    recommend_best_switch,
+    recommend_captain_and_vice,
+    simulate_lineup_monte_carlo,
+)
 from engine.penalties import (
     DEFAULT_RIGORISTI_PATH,
     RIGORISTI_COLS,
@@ -105,6 +114,7 @@ from engine.probabili import (
     DEFAULT_LINEUP_SIGNALS_PATH,
     RECENT_DECAY_WEIGHTS,
     classify_titolarita_tag,
+    compute_p_start_auto,
     compute_recent_availability,
     compute_smart_probabili,
     fetch_fotmob_lineup_signals,
@@ -200,6 +210,14 @@ __all__ = [
     "load_pma_classic",
     "normalize_coach_name",
     "simulate_lineup_monte_carlo",
+    "CAPTAIN_RULES",
+    "DEFAULT_CAPTAIN_RULE",
+    "compute_captain_bonus_matrix",
+    "recommend_best_switch",
+    "recommend_captain_and_vice",
+    "compute_p_start_auto",
+    "load_p_start_weekend",
+    "load_weekend_league_rules",
     "REFUND_RULES",
     "extract_all_rostered_names",
     "get_free_agents",

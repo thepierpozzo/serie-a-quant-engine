@@ -19,9 +19,15 @@ from engine.matchup import (
     get_calendario_metadata,
     load_calendario_quote,
     load_matchup_preset_labels,
+    load_weekend_league_rules,
     save_probabili_weekend,
 )
 from engine.metrics import ROLE_ORDER
+from engine.monte_carlo import (
+    CAPTAIN_RULES,
+    DEFAULT_CAPTAIN_RULE,
+    simulate_lineup_monte_carlo,
+)
 
 STRATEGY_OPTIONS: dict[str, str] = {
     "Bilanciato (Media)": "balanced",
@@ -36,6 +42,7 @@ def render_tab_lineup(
     active_team: str,
     modificatore_difesa: bool,
     calendario_path: Path | str = DEFAULT_CALENDARIO_PATH,
+    is_demo_mode: bool = False,
 ) -> None:
     """Renderizza la Tab 3: calendario matchup, editor weekend, strategia, miglior 11 e Monte Carlo."""
     st.subheader(f"Formazione Weekend — {active_team}")
@@ -90,9 +97,68 @@ def render_tab_lineup(
             "moltiplicatore automatico neutro (`1.00`)."
         )
 
+    # Regole Lega Opzionali (Capitano / Switch) — disattivate di default
+    demo_rules_key = f"demo_weekend_rules_{active_team}"
+    if is_demo_mode:
+        saved_rules: dict[str, Any] = st.session_state.get(
+            demo_rules_key,
+            {
+                "use_captain": False,
+                "captain_rule": DEFAULT_CAPTAIN_RULE,
+                "captain_name": None,
+                "vice_captain_name": None,
+                "use_switch": False,
+                "switch_pair": None,
+            },
+        )
+    else:
+        saved_rules = load_weekend_league_rules()
+
+    with st.expander(
+        "⚙️ Regole Lega Opzionali (Capitano / Switch)",
+        expanded=bool(saved_rules.get("use_captain") or saved_rules.get("use_switch")),
+    ):
+        rc1, rc2, rc3 = st.columns([1.2, 1.4, 1.2])
+        with rc1:
+            use_captain = st.checkbox(
+                "© Abilita Capitano & Vicecapitano",
+                value=bool(saved_rules.get("use_captain", False)),
+                key=f"opt_use_captain_{active_team}",
+            )
+        with rc2:
+            rule_label_to_code = {label: code for code, label in CAPTAIN_RULES.items()}
+            rule_labels = list(rule_label_to_code.keys())
+            saved_rule_code = str(saved_rules.get("captain_rule", DEFAULT_CAPTAIN_RULE))
+            default_rule_label = CAPTAIN_RULES.get(saved_rule_code, CAPTAIN_RULES[DEFAULT_CAPTAIN_RULE])
+            selected_rule_label = st.selectbox(
+                "Regola bonus Capitano",
+                options=rule_labels,
+                index=rule_labels.index(default_rule_label) if default_rule_label in rule_labels else 0,
+                disabled=(not use_captain),
+                key=f"opt_captain_rule_{active_team}",
+            )
+            selected_captain_rule = rule_label_to_code[str(selected_rule_label)]
+        with rc3:
+            use_switch = st.checkbox(
+                "🔄 Abilita Switch (1 cambio pre-match)",
+                value=bool(saved_rules.get("use_switch", False)),
+                key=f"opt_use_switch_{active_team}",
+            )
+
     player_names = extract_team_player_names(roster_data, active_team)
-    base_enriched = enrich_with_matchup(master_df, calendario_df=calendario_df)
-    saved_presets = load_matchup_preset_labels()
+    demo_prob_ov = st.session_state.get(f"demo_prob_ov_{active_team}") if is_demo_mode else None
+    demo_pstart_ov = st.session_state.get(f"demo_pstart_ov_{active_team}") if is_demo_mode else None
+    base_enriched = enrich_with_matchup(
+        master_df,
+        calendario_df=calendario_df,
+        probabili_override=demo_prob_ov,
+        p_start_override=demo_pstart_ov,
+    )
+    saved_presets = (
+        st.session_state.get(f"demo_presets_{active_team}", {})
+        if is_demo_mode
+        else load_matchup_preset_labels()
+    )
     saved_presets_lower = {k.lower(): v for k, v in saved_presets.items()}
 
     names_lower = {n.strip().lower() for n in player_names}
@@ -126,77 +192,79 @@ def render_tab_lineup(
         else ["—"] * len(roster_view)
     )
 
-    editor_df = pd.DataFrame(
-        {
-            "R": roster_view["R"].astype(str).values,
-            "Nome": roster_view["Nome"].astype(str).values,
-            "Squadra": roster_view["Squadra"].astype(str).values,
-            "Titolarità": tit_col,
-            "Infermeria": roster_view["infermeria_badge"].astype(str).values,
-            "Rig.": rig_col,
-            "Diff.": diff_col,
-            "Partita": roster_view["avversario"].astype(str).values,
-            "xFM": roster_view["xFM"].round(2).values,
-            "xMV": roster_view["xMV"].round(2).values,
-            "Mult. Auto": roster_view["moltiplicatore_auto"].round(3).values,
-            "p_voto": roster_view["p_voto"].round(2).values,
-            "Difficoltà matchup": initial_presets,
-        }
-    )
+    editor_dict: dict[str, Any] = {
+        "R": roster_view["R"].astype(str).values,
+        "Nome": roster_view["Nome"].astype(str).values,
+        "Squadra": roster_view["Squadra"].astype(str).values,
+        "Titolarità": tit_col,
+        "Infermeria": roster_view["infermeria_badge"].astype(str).values,
+        "Rig.": rig_col,
+        "Diff.": diff_col,
+        "Partita": roster_view["avversario"].astype(str).values,
+        "xFM": roster_view["xFM"].round(2).values,
+        "xMV": roster_view["xMV"].round(2).values,
+        "Mult. Auto": roster_view["moltiplicatore_auto"].round(3).values,
+        "p_voto": roster_view["p_voto"].round(2).values,
+    }
+    if use_switch:
+        editor_dict["p_start"] = roster_view["p_start"].round(2).values
+    editor_dict["Difficoltà matchup"] = initial_presets
+    editor_df = pd.DataFrame(editor_dict)
+
+    col_cfg: dict[str, Any] = {
+        "Mult. Auto": st.column_config.NumberColumn(
+            "Mult. Auto",
+            format="%.3f",
+            help="Moltiplicatore ruolo-specifico calcolato automaticamente da FotMob / quote.",
+        ),
+        "p_voto": st.column_config.NumberColumn(
+            "p_voto",
+            min_value=0.0,
+            max_value=1.0,
+            step=0.05,
+            format="%.2f",
+            help="Probabilità di andare a voto (0.00 = indisponibile, 1.00 = titolare certo)",
+        ),
+        "Difficoltà matchup": st.column_config.SelectboxColumn(
+            "Difficoltà matchup",
+            options=list(MATCHUP_DIFFICULTY_PRESETS.keys()),
+            required=True,
+            help="Auto usa Mult. Auto; seleziona un preset per forzare un override manuale.",
+        ),
+    }
+    if use_switch:
+        col_cfg["p_start"] = st.column_config.NumberColumn(
+            "p_start",
+            min_value=0.0,
+            max_value=1.0,
+            step=0.05,
+            format="%.2f",
+            help="Probabilità di partire titolare dal 1° minuto (vincolata ≤ p_voto; usata per lo Switch).",
+        )
 
     st.markdown("#### Impostazioni Weekend (modifica `p_voto` o sovrascrivi il matchup automatico)")
     edited_df = st.data_editor(
         editor_df,
         hide_index=True,
         disabled=["R", "Nome", "Squadra", "Titolarità", "Infermeria", "Rig.", "Diff.", "Partita", "xFM", "xMV", "Mult. Auto"],
-        column_config={
-            "Mult. Auto": st.column_config.NumberColumn(
-                "Mult. Auto",
-                format="%.3f",
-                help="Moltiplicatore ruolo-specifico calcolato automaticamente da FotMob / quote.",
-            ),
-            "p_voto": st.column_config.NumberColumn(
-                "p_voto",
-                min_value=0.0,
-                max_value=1.0,
-                step=0.05,
-                format="%.2f",
-                help="Probabilità di andare a voto (0.00 = indisponibile, 1.00 = titolare certo)",
-            ),
-            "Difficoltà matchup": st.column_config.SelectboxColumn(
-                "Difficoltà matchup",
-                options=list(MATCHUP_DIFFICULTY_PRESETS.keys()),
-                required=True,
-                help="Auto usa Mult. Auto; seleziona un preset per forzare un override manuale.",
-            ),
-        },
+        column_config=col_cfg,
         height=380,
-        key=f"weekend_editor_{active_team}",
+        key=f"weekend_editor_{active_team}_{int(use_switch)}",
     )
 
     probabili_override: dict[str, float] = {}
+    p_start_override: dict[str, float] | None = {} if use_switch else None
     multiplier_override: dict[str, float | None] = {}
     preset_overrides: dict[str, str] = {}
     for row in edited_df.to_dict(orient="records"):
         nm = str(row["Nome"]).strip()
-        probabili_override[nm] = float(row["p_voto"])
+        pv_val = float(row["p_voto"])
+        probabili_override[nm] = pv_val
+        if use_switch and p_start_override is not None and "p_start" in row:
+            p_start_override[nm] = min(max(0.0, float(row["p_start"])), pv_val)
         preset_label = str(row["Difficoltà matchup"]).strip()
         preset_overrides[nm] = preset_label
         multiplier_override[nm] = MATCHUP_DIFFICULTY_PRESETS.get(preset_label, None)
-
-    col_btn, col_info = st.columns([1.2, 3.0])
-    with col_btn:
-        if st.button("Salva impostazioni weekend", key=f"save_weekend_btn_{active_team}"):
-            saved_path = save_probabili_weekend(
-                probabili_override,
-                matchup_overrides=preset_overrides,
-            )
-            st.success(f"Impostazioni weekend salvate in `{saved_path.name}`.")
-    with col_info:
-        st.caption(
-            "Le modifiche in tabella aggiornano immediatamente il calcolo della formazione qui sotto. "
-            "Lascia `Auto` per usare il moltiplicatore calcolato dal calendario."
-        )
 
     st.divider()
     strategy_label = st.radio(
@@ -215,12 +283,169 @@ def render_tab_lineup(
         modificatore_difesa=modificatore_difesa,
         calendario_df=calendario_df,
         probabili_override=probabili_override,
+        p_start_override=p_start_override,
         multiplier_override=multiplier_override,
         strategy=selected_strategy,
         run_monte_carlo=True,
         n_sim=10_000,
         seed=42,
+        use_captain=use_captain,
+        captain_name=saved_rules.get("captain_name") if use_captain else None,
+        vice_captain_name=saved_rules.get("vice_captain_name") if use_captain else None,
+        captain_rule=selected_captain_rule,
+        use_switch=use_switch,
+        switch_pair=saved_rules.get("switch_pair") if use_switch else None,
     )
+
+    # Gestione interattiva Switch & Capitano/Vice (visibile solo se attivati)
+    chosen_switch_pair: tuple[str, str] | None = result.get("active_switch_pair") if use_switch else None
+    chosen_captain: str | None = result.get("active_captain") if use_captain else None
+    chosen_vice: str | None = result.get("active_vice_captain") if use_captain else None
+    needs_mc_resim = False
+
+    if use_switch or use_captain:
+        opt_cols = st.columns(2 if (use_switch and use_captain) else 1)
+        col_cursor = 0
+
+        if use_switch:
+            with opt_cols[col_cursor]:
+                col_cursor += 1
+                st.markdown("#### 🔄 Switch Consigliato")
+                sw_rec = result.get("switch_recommendation") or {}
+                no_sw_label = "Nessuno (disattivato)"
+                sw_options: list[str] = [no_sw_label]
+                label_to_pair: dict[str, tuple[str, str] | None] = {no_sw_label: None}
+                for st_p in result["titolari"]:
+                    r_st = st_p["ruolo"]
+                    for bn_p in result["panchina"].get(r_st, []):
+                        lbl = f"[{r_st}] {st_p['nome']} → {bn_p['nome']}"
+                        sw_options.append(lbl)
+                        label_to_pair[lbl] = (st_p["nome"], bn_p["nome"])
+
+                default_sw_idx = 0
+                if chosen_switch_pair is not None:
+                    for i_opt, lbl in enumerate(sw_options):
+                        if label_to_pair[lbl] == chosen_switch_pair:
+                            default_sw_idx = i_opt
+                            break
+
+                sel_sw_lbl = st.selectbox(
+                    "Coppia Switch (Titolare → Panchinaro stesso ruolo)",
+                    options=sw_options,
+                    index=default_sw_idx,
+                    key=f"switch_pair_select_{active_team}_{result['modulo']}",
+                )
+                user_sw_pair = label_to_pair[str(sel_sw_lbl)]
+                if user_sw_pair != chosen_switch_pair:
+                    chosen_switch_pair = user_sw_pair
+                    needs_mc_resim = True
+
+                if sw_rec.get("recommended") and sw_rec.get("switch_pair"):
+                    st_nm, bn_nm = sw_rec["switch_pair"]
+                    st.caption(
+                        f"Consigliato: **{st_nm} → {bn_nm}** "
+                        f"(`Δ E[Punti] {sw_rec['delta_expected_points']:+.2f}`, "
+                        f"`Δ P(≥66) {sw_rec['delta_p66'] * 100:+.1f}%`, "
+                        f"attivazione `{sw_rec['switch_trigger_rate'] * 100:.1f}%`)."
+                    )
+                else:
+                    best_d = float(sw_rec.get("delta_expected_points", 0.0))
+                    st.caption(
+                        f"Nessuna coppia supera la soglia `+0.05` pt (miglior Δ: `{best_d:+.2f}` pt). "
+                        "Puoi comunque forzare manualmente una coppia dal selettore."
+                    )
+
+        if use_captain:
+            with opt_cols[col_cursor]:
+                st.markdown("#### © Capitano & Vice Consigliati")
+                cap_rec = result.get("captain_recommendation") or {}
+                starter_names = [t["nome"] for t in result["titolari"]]
+                c_idx = starter_names.index(chosen_captain) if chosen_captain in starter_names else 0
+                cs1, cs2 = st.columns(2)
+                with cs1:
+                    sel_cap = st.selectbox(
+                        "© Capitano",
+                        options=starter_names,
+                        index=c_idx,
+                        key=f"captain_select_{active_team}_{result['modulo']}",
+                    )
+                vice_opts = [n for n in starter_names if n != sel_cap] or starter_names
+                v_idx = vice_opts.index(chosen_vice) if chosen_vice in vice_opts else 0
+                with cs2:
+                    sel_vice = st.selectbox(
+                        "VC Vicecapitano",
+                        options=vice_opts,
+                        index=v_idx,
+                        key=f"vice_select_{active_team}_{result['modulo']}",
+                    )
+                if sel_cap != chosen_captain or sel_vice != chosen_vice:
+                    chosen_captain = str(sel_cap)
+                    chosen_vice = str(sel_vice)
+                    needs_mc_resim = True
+
+                top_c = cap_rec.get("top_candidates") or []
+                top_str = " · ".join(
+                    f"{c['nome']} (`{c['expected_solo_bonus']:+.2f}`)" for c in top_c[:3]
+                )
+                st.caption(
+                    f"Coppia ottimale: **© {cap_rec.get('best_captain', '—')}** / "
+                    f"**VC {cap_rec.get('best_vice', '—')}** "
+                    f"(bonus atteso `{cap_rec.get('expected_captain_bonus', 0.0):+.2f}` pt) • Top 3: {top_str}"
+                )
+
+    if needs_mc_resim:
+        enriched_for_mc = enrich_with_matchup(
+            master_df,
+            calendario_df=calendario_df,
+            probabili_override=probabili_override,
+            p_start_override=p_start_override,
+            multiplier_override=multiplier_override,
+        )
+        result["monte_carlo"] = simulate_lineup_monte_carlo(
+            lineup_dict=result,
+            roster_df=enriched_for_mc,
+            modificatore_difesa=modificatore_difesa,
+            n_sim=10_000,
+            seed=42,
+            use_switch=bool(use_switch and chosen_switch_pair is not None),
+            switch_pair=chosen_switch_pair,
+            use_captain=bool(use_captain),
+            captain_name=chosen_captain,
+            vice_captain_name=chosen_vice,
+            captain_rule=selected_captain_rule,
+        )
+
+    col_btn, col_info = st.columns([1.4, 3.0])
+    with col_btn:
+        if st.button("Salva impostazioni weekend", key=f"save_weekend_btn_{active_team}"):
+            rules_to_save = {
+                "use_captain": bool(use_captain),
+                "captain_rule": selected_captain_rule,
+                "captain_name": chosen_captain if use_captain else None,
+                "vice_captain_name": chosen_vice if use_captain else None,
+                "use_switch": bool(use_switch),
+                "switch_pair": list(chosen_switch_pair) if (use_switch and chosen_switch_pair) else None,
+            }
+            if is_demo_mode:
+                st.session_state[demo_rules_key] = rules_to_save
+                st.session_state[f"demo_prob_ov_{active_team}"] = probabili_override
+                if p_start_override is not None:
+                    st.session_state[f"demo_pstart_ov_{active_team}"] = p_start_override
+                st.session_state[f"demo_presets_{active_team}"] = preset_overrides
+                st.info("🧪 Impostazioni weekend salvate nella sessione Demo (nessun file modificato).")
+            else:
+                saved_path = save_probabili_weekend(
+                    probabili_override,
+                    matchup_overrides=preset_overrides,
+                    p_start_overrides=p_start_override,
+                    league_rules=rules_to_save if (use_captain or use_switch or saved_rules.get("use_captain") or saved_rules.get("use_switch")) else None,
+                )
+                st.success(f"Impostazioni weekend salvate in `{saved_path.name}`.")
+    with col_info:
+        st.caption(
+            "Le modifiche in tabella aggiornano immediatamente il calcolo della formazione qui sotto. "
+            "Lascia `Auto` per usare il moltiplicatore calcolato dal calendario."
+        )
 
     # KPI in alto
     k1, k2, k3, k4 = st.columns(4)
@@ -251,7 +476,21 @@ def render_tab_lineup(
     col_st, col_bn = st.columns([1.55, 1.0])
     with col_st:
         st.markdown(f"#### 11 Titolari ({result['modulo']})")
-        tit_df = pd.DataFrame(result["titolari"])[
+        tit_raw = pd.DataFrame(result["titolari"]).copy()
+        if use_captain and (chosen_captain or chosen_vice):
+            def _badge_cap(nm: str) -> str:
+                if chosen_captain and nm == chosen_captain:
+                    return f"© {nm}"
+                if chosen_vice and nm == chosen_vice:
+                    return f"VC {nm}"
+                return nm
+            tit_raw["nome"] = tit_raw["nome"].astype(str).map(_badge_cap)
+        if use_switch and chosen_switch_pair:
+            sw_st_nm = chosen_switch_pair[0]
+            tit_raw["nome"] = tit_raw["nome"].astype(str).map(
+                lambda n: f"{n} 🔄" if n.replace("© ", "").replace("VC ", "") == sw_st_nm else n
+            )
+        tit_df = tit_raw[
             [
                 "ruolo",
                 "nome",

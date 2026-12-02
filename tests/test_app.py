@@ -162,7 +162,7 @@ class TestStreamlitAppSmoke:
         assert len(demo_df) >= 200
         assert len(demo_rosters["rose"]) == 8
         assert "Alpha FC" in demo_rosters["rose"]
-        for col in ("stato_infermeria", "diffidato", "rigorista_rank", "p_voto_auto", "titolarita_tag"):
+        for col in ("stato_infermeria", "diffidato", "rigorista_rank", "p_voto_auto", "p_start_auto", "titolarita_tag"):
             assert col in demo_df.columns
         assert int((demo_df["stato_infermeria"] != "Disponibile").sum()) >= 8
 
@@ -174,3 +174,11 @@ class TestStreamlitAppSmoke:
         assert not at.exception, f"Eccezione in Demo Mode: {at.exception}"
         assert len(at.tabs) == 7
         assert any("Demo Mode" in info.value for info in at.sidebar.info)
+
+        # Verifica attivazione Capitano/Vice e Switch in Tab 3 (Demo Mode)
+        at.checkbox(key="opt_use_captain_Alpha FC").check()
+        at.checkbox(key="opt_use_switch_Alpha FC").check()
+        at.run()
+        assert not at.exception, f"Eccezione con Capitano + Switch in Demo Mode: {at.exception}"
+        assert any("Capitano" in md.value for md in at.markdown)
+        assert any("Switch" in md.value for md in at.markdown)
