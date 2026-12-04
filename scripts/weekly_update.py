@@ -16,6 +16,7 @@ import pandas as pd
 
 from engine.ingestion import (
     DATA_PROCESSED_DIR,
+    DATA_ROSTERS_DIR,
     DEFAULT_CALENDARIO_QUOTE_PATH,
     fetch_fotmob_fixtures_and_table,
     run_ingestion,
@@ -36,6 +37,7 @@ from engine.matchup import get_calendario_metadata, load_calendario_quote
 from engine.metrics import N_TOT, ROLE_ORDER, compute_all_metrics, detect_current_matchday
 from engine.penalties import DEFAULT_RIGORISTI_PATH
 from engine.probabili import DEFAULT_LINEUP_SIGNALS_PATH, fetch_fotmob_lineup_signals
+from engine.roster_importer import sync_newer_roster_excels
 
 DEFAULT_OUTPUT_PARQUET = DATA_PROCESSED_DIR / "master_listone.parquet"
 ROLE_LABELS: dict[str, str] = {
@@ -234,6 +236,23 @@ def main(argv: list[str] | None = None) -> int:
         force_refresh_fotmob=args.refresh_fotmob,
         verbose=False,
     )
+
+    # 0. Sincronizzazione automatica rose da eventuali .xlsx/.xls più recenti in data/rosters/
+    roster_updates = sync_newer_roster_excels(
+        rosters_dir=DATA_ROSTERS_DIR,
+        master_df=ingested["listone"],
+    )
+    for upd in roster_updates:
+        diff_info = upd["diff"]
+        print(
+            f"\n[ROSTERS] Aggiornato {upd['target'].name} da {upd['excel'].name} "
+            f"({diff_info['total_changes']} variazioni):"
+        )
+        if diff_info["summary_lines"]:
+            for line in diff_info["summary_lines"][:20]:
+                print(f"  - {line}")
+        else:
+            print("  - Nessuna variazione giocatori o crediti rispetto al JSON precedente.")
 
     current_g_est = detect_current_matchday(ingested["listone"], ingested["voti_giornate"])
     target_round_est = min(int(current_g_est) + 1, N_TOT)

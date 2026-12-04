@@ -183,6 +183,7 @@ class TestStreamlitAppSmoke:
         assert not at.exception, f"Eccezione in Demo Mode: {at.exception}"
         assert len(at.tabs) == 7
         assert any("Demo Mode" in info.value for info in at.sidebar.info)
+        assert any("Aggiorna Rose da Excel" in exp.label for exp in at.sidebar.expander)
         assert any("Trend Stagionale Giocatore" in md.value for md in at.markdown)
         assert any("Storico Variazioni Listone" in exp.label for exp in at.expander)
 

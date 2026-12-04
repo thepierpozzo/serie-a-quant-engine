@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import tempfile
+import time
 from pathlib import Path
 from typing import Any
 
@@ -305,6 +306,7 @@ def render_tab_rosters(
             updated["squadra_utente"] = selected_default_team
             updated["budget_asta"] = int(edit_budget)
             updated["modificatore_difesa"] = bool(edit_mod)
+            updated["source_updated_at"] = round(time.time(), 3)
             save_roster_file(updated, roster_path)
             on_rosters_changed()
             st.success(f"Impostazioni salvate in `{roster_path.name}`.")
@@ -357,6 +359,7 @@ def render_tab_rosters(
                     updated_rose = dict(updated.get("rose", {}))
                     updated_rose[manual_team_name.strip()] = entries
                     updated["rose"] = updated_rose
+                    updated["source_updated_at"] = round(time.time(), 3)
                     save_roster_file(updated, roster_path)
                     on_rosters_changed()
                     st.success(

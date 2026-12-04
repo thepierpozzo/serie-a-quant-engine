@@ -2186,7 +2186,26 @@ def run_ingestion(
         verbose=verbose,
     )
     merged_df["advanced_source"] = advanced_source
-    roster_payload = parse_rose_lega(listone_df=listone_df)
+
+    roster_payload: dict[str, Any] = {"rose": {}}
+    should_parse_raw_rose = not DEFAULT_ROSTER_JSON_PATH.exists()
+    if DEFAULT_ROSTER_JSON_PATH.exists():
+        try:
+            roster_payload = json.loads(DEFAULT_ROSTER_JSON_PATH.read_text(encoding="utf-8"))
+        except Exception:
+            should_parse_raw_rose = True
+            roster_payload = {"rose": {}}
+
+    if not should_parse_raw_rose and DEFAULT_ROSE_PATH.exists():
+        json_ts = DEFAULT_ROSTER_JSON_PATH.stat().st_mtime
+        raw_src_ts = roster_payload.get("source_updated_at")
+        if isinstance(raw_src_ts, (int, float)):
+            json_ts = max(json_ts, float(raw_src_ts))
+        if DEFAULT_ROSE_PATH.stat().st_mtime > json_ts + 2.0:
+            should_parse_raw_rose = True
+
+    if should_parse_raw_rose and DEFAULT_ROSE_PATH.exists():
+        roster_payload = parse_rose_lega(listone_df=listone_df)
 
     matched_count = int(merged_df["understat_id"].notna().sum())
     if verbose:

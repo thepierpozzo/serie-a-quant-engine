@@ -158,6 +158,12 @@ from engine.repair_auction import (
     toggle_watchlist_player,
     undo_last_pick,
 )
+from engine.roster_importer import (
+    diff_rosters,
+    parse_rosters_excel,
+    save_rosters_with_backup,
+    sync_newer_roster_excels,
+)
 from engine.trade_engine import (
     DEFAULT_MAX_ANCHOR_GAP,
     DEFAULT_MIN_P_VOTO,
@@ -288,6 +294,10 @@ __all__ = [
     "compute_repair_prices",
     "toggle_watchlist_player",
     "undo_last_pick",
+    "parse_rosters_excel",
+    "diff_rosters",
+    "save_rosters_with_backup",
+    "sync_newer_roster_excels",
     "optimize_lineup",
     "VALID_STRATEGIES",
     "PRIOR_SIGMA_FM",

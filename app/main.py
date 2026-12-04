@@ -7,6 +7,7 @@ import io
 import os
 import re
 import sys
+import time
 from pathlib import Path
 from typing import Any
 
@@ -48,6 +49,11 @@ from engine.metrics import (
     recompute_metrics_after_penalty_update,
 )
 from engine.penalties import DEFAULT_RIGORISTI_PATH
+from engine.roster_importer import (
+    diff_rosters,
+    parse_rosters_excel,
+    save_rosters_with_backup,
+)
 from scripts.generate_demo_data import (
     DEMO_CALENDARIO_PATH,
     DEMO_CHANGELOG_PATH,
@@ -253,6 +259,8 @@ def main() -> None:
                     _clear_all_caches()
                 st.success("Aggiornato con: " + ", ".join(saved_files))
 
+        rosters_upload_slot = st.container()
+
     parquet_mtime = active_parquet_path.stat().st_mtime
     master_df = _load_master_listone(str(active_parquet_path), parquet_mtime)
     current_g = detect_current_matchday(master_df)
@@ -297,6 +305,70 @@ def main() -> None:
         selected_roster_path = league_labels[selected_league_stem]
         roster_mtime = selected_roster_path.stat().st_mtime
         roster_data = _load_roster_cached(str(selected_roster_path), roster_mtime)
+        if is_demo_mode and st.session_state.get("demo_roster_override") is not None:
+            roster_data = st.session_state["demo_roster_override"]
+            demo_mutated = True
+
+        with rosters_upload_slot:
+            with st.expander("📥 Aggiorna Rose da Excel", expanded=False):
+                up_rosters_xlsx = st.file_uploader(
+                    "Carica Excel Rose (.xlsx)",
+                    type=["xlsx", "xls"],
+                    key="upload_rosters_excel",
+                )
+                if up_rosters_xlsx is not None:
+                    try:
+                        parsed_rosters = parse_rosters_excel(
+                            excel_source=io.BytesIO(up_rosters_xlsx.getvalue()),
+                            master_df=master_df,
+                            existing_rosters=roster_data,
+                        )
+                        roster_diff = diff_rosters(roster_data, parsed_rosters)
+                        n_chg = int(roster_diff["total_changes"])
+                        if n_chg == 0:
+                            st.info("Nessuna modifica rilevata rispetto alle rose attuali.")
+                        else:
+                            st.success(f"Rilevate **{n_chg}** variazioni:")
+                            preview_lines = roster_diff["summary_lines"][:10]
+                            if preview_lines:
+                                st.markdown("\n".join(f"- {ln}" for ln in preview_lines))
+                            if len(roster_diff["summary_lines"]) > 10:
+                                st.caption(f"...e altre {len(roster_diff['summary_lines']) - 10} modifiche.")
+
+                        if st.button(
+                            "✅ Applica Aggiornamento Rose",
+                            type="primary",
+                            key="apply_roster_update_btn",
+                            width="stretch",
+                        ):
+                            if is_demo_mode:
+                                st.session_state["demo_roster_override"] = parsed_rosters
+                                st.toast("🧪 Rose aggiornate nella sessione Demo!")
+                                st.rerun()
+                            else:
+                                max_old_xls_ts = 0.0
+                                for cand_dir in (DATA_ROSTERS_DIR, DEFAULT_LISTONE_PATH.parent):
+                                    if cand_dir.exists():
+                                        for xf in cand_dir.iterdir():
+                                            if xf.is_file() and xf.suffix.lower() in (".xlsx", ".xls"):
+                                                max_old_xls_ts = max(max_old_xls_ts, xf.stat().st_mtime)
+                                parsed_rosters["source_updated_at"] = round(
+                                    max(time.time(), max_old_xls_ts + 3.0),
+                                    3,
+                                )
+                                parsed_rosters["source_filename"] = str(up_rosters_xlsx.name)
+                                _, bak_p = save_rosters_with_backup(
+                                    parsed_rosters,
+                                    target_path=selected_roster_path,
+                                )
+                                _clear_all_caches()
+                                st.toast(
+                                    f"Rose salvate in {selected_roster_path.name}"
+                                    + (f" (backup: {bak_p.name})" if bak_p else "")
+                                )
+                                st.rerun()
+                    except Exception as exc:
+                        st.error(f"Errore parsing Excel rose: {exc}")
 
         teams_available = list(roster_data.get("rose", {}).keys())
         default_team = roster_data.get("squadra_utente")
