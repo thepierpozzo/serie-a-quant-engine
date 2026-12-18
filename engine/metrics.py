@@ -29,6 +29,7 @@ from engine.injuries import (
     STATO_SQUALIFICATO,
     STATO_STAGIONE_FINITA,
     detect_disciplinary_suspensions,
+    is_definitely_unavailable,
     load_injuries,
     merge_injuries_with_manual,
     normalize_injury_status,
@@ -40,8 +41,12 @@ from engine.penalties import (
 )
 from engine.probabili import (
     DEFAULT_LINEUP_SIGNALS_PATH,
+    DEFAULT_MANUAL_LINEUP_SIGNALS_JSON,
+    XI_UNKNOWN,
     classify_titolarita_tag,
+    compute_p_start_auto,
     compute_smart_probabili,
+    load_manual_lineup_signals_json,
 )
 
 logger = logging.getLogger(__name__)
@@ -1257,6 +1262,7 @@ def apply_injury_discount(
     df: pd.DataFrame,
     injuries_df: pd.DataFrame | None,
     current_g: int,
+    manual_lineup_overrides: dict[str, dict[str, float | None]] | Path | str | None = None,
 ) -> pd.DataFrame:
     """Fonde lo stato infermeria nel listone e sconta la componente futura di `xPV`.
 
@@ -1266,6 +1272,8 @@ def apply_injury_discount(
       - `xPV = PV + max(0, xPV_base - PV) * (playable_games / remaining_games)`
     Salva `xPV_base` (presenze attese pre-sconto) e le colonne `stato_infermeria`,
     `giornate_stop`, `rientro_stimato`, `motivo_stop`, `fonte_infermeria`.
+    Forza `p_voto_auto = 0.0` e `p_start_auto = 0.0` per i giocatori sicuramente
+    indisponibili (salvo override espliciti in `lineup_signals.json`).
     """
     out = df.copy()
     n = len(out)
@@ -1333,19 +1341,98 @@ def apply_injury_discount(
     out["motivo_stop"] = motivi
     out["fonte_infermeria"] = fonti
 
-    # Aggiorna il tag titolarità se p_voto_auto è presente
+    # Aggiorna p_voto_auto, p_start_auto e titolarita_tag in coerenza con l'infermeria
+    manual_ov_map: dict[str, dict[str, float | None]] = {}
+    if isinstance(manual_lineup_overrides, (str, Path)):
+        manual_ov_map = load_manual_lineup_signals_json(manual_lineup_overrides)
+    elif isinstance(manual_lineup_overrides, dict):
+        for k, v in manual_lineup_overrides.items():
+            nm_k = str(k).strip().lower()
+            if nm_k and isinstance(v, dict):
+                manual_ov_map[nm_k] = v
+
+    names_lower = [str(nm).strip().lower() for nm in out["Nome"].astype(str)]
+    g_safe = float(max(int(current_g), 1))
+
     if "p_voto_auto" in out.columns:
-        p_auto_vals = pd.to_numeric(out["p_voto_auto"], errors="coerce").fillna(0.0).to_numpy(dtype=float)
+        p_auto_curr = pd.to_numeric(out["p_voto_auto"], errors="coerce").fillna(0.0).to_numpy(dtype=float)
+        if "p_voto_auto_base" in out.columns:
+            raw_p_base = pd.to_numeric(out["p_voto_auto_base"], errors="coerce").to_numpy(dtype=float)
+            p_base_arr = np.where(np.isfinite(raw_p_base), raw_p_base, p_auto_curr)
+        else:
+            p_base_arr = p_auto_curr.copy()
+
+        xi_vals = (
+            out["fotmob_xi_status"].astype(str).tolist()
+            if "fotmob_xi_status" in out.columns
+            else [XI_UNKNOWN] * n
+        )
+        if "p_start_auto_base" in out.columns:
+            ps_base_arr = pd.to_numeric(out["p_start_auto_base"], errors="coerce").to_numpy(dtype=float, copy=True)
+        elif "p_start_auto" in out.columns:
+            ps_base_arr = pd.to_numeric(out["p_start_auto"], errors="coerce").to_numpy(dtype=float, copy=True)
+        else:
+            ps_base_arr = np.full(n, np.nan, dtype=float)
+
+        new_p_auto = np.zeros(n, dtype=float)
+        new_ps_auto = np.zeros(n, dtype=float)
         new_tags: list[str] = []
-        for p_a, st_i, sp_i in zip(p_auto_vals, stati, stops):
-            if sp_i >= 1:
-                p_eff = 0.0
+
+        for i in range(n):
+            st_i = stati[i]
+            sp_i = int(stops[i])
+            xi_i = xi_vals[i]
+            p_base_i = float(np.clip(p_base_arr[i], 0.0, 0.95))
+            if not is_definitely_unavailable(st_i, sp_i) and p_base_i <= 0.0 and pv[i] > 0.0:
+                p_base_i = float(np.clip(pv[i] / g_safe, 0.0, 0.95))
+                p_base_arr[i] = p_base_i
+
+            ps_base_i = (
+                float(np.clip(ps_base_arr[i], 0.0, p_base_i))
+                if np.isfinite(ps_base_arr[i]) and ps_base_arr[i] > 0.0
+                else compute_p_start_auto(p_base_i, xi_i)
+            )
+            ps_base_arr[i] = ps_base_i
+
+            manual_ov = manual_ov_map.get(names_lower[i])
+            if manual_ov is not None:
+                p_eff = float(manual_ov["p_voto"]) if manual_ov.get("p_voto") is not None else p_base_i
+                ps_eff = (
+                    float(manual_ov["p_start"])
+                    if manual_ov.get("p_start") is not None
+                    else compute_p_start_auto(p_eff, xi_i)
+                )
+                ps_eff = float(np.clip(min(ps_eff, p_eff), 0.0, 1.0))
+                new_p_auto[i] = p_eff
+                new_ps_auto[i] = ps_eff
+                p_for_tag = p_eff
+            elif is_definitely_unavailable(st_i, sp_i):
+                new_p_auto[i] = 0.0
+                new_ps_auto[i] = 0.0
+                p_for_tag = 0.0
             elif st_i == STATO_IN_DUBBIO:
-                p_eff = min(float(p_a), 0.35)
+                new_p_auto[i] = p_base_i
+                new_ps_auto[i] = ps_base_i
+                p_for_tag = min(p_base_i, 0.35)
             else:
-                p_eff = float(p_a)
-            new_tags.append(classify_titolarita_tag(p_eff))
+                new_p_auto[i] = p_base_i
+                new_ps_auto[i] = ps_base_i
+                p_for_tag = p_base_i
+            new_tags.append(classify_titolarita_tag(p_for_tag))
+
+        out["p_voto_auto_base"] = np.round(p_base_arr, 4)
+        out["p_start_auto_base"] = np.round(ps_base_arr, 4)
+        out["p_voto_auto"] = np.round(new_p_auto, 4)
+        out["p_start_auto"] = np.round(new_ps_auto, 4)
         out["titolarita_tag"] = new_tags
+
+        for opt_col, src_arr in (("p_voto", new_p_auto), ("p_start", new_ps_auto)):
+            if opt_col in out.columns:
+                curr_vals = pd.to_numeric(out[opt_col], errors="coerce").fillna(0.0).to_numpy(dtype=float, copy=True)
+                for i in range(n):
+                    if names_lower[i] not in manual_ov_map and is_definitely_unavailable(stati[i], stops[i]):
+                        curr_vals[i] = 0.0
+                out[opt_col] = np.round(curr_vals, 4)
 
     return out
 
@@ -1488,12 +1575,18 @@ def recompute_metrics_after_injury_update(
     current_g: int | None = None,
     budget_asta: int = 500,
     num_squadre: int = 8,
+    lineup_signals_json_path: Path | str | None = DEFAULT_MANUAL_LINEUP_SIGNALS_JSON,
 ) -> pd.DataFrame:
     """Riapplica lo stato infermeria a un `master_df` già calcolato e ricalcola `xPV`, `Overall` e `PCA Classic`."""
     if master_df.empty:
         return master_df.copy()
     g = detect_current_matchday(master_df) if current_g is None else int(np.clip(current_g, 1, N_TOT))
-    updated = apply_injury_discount(master_df, injuries_df, current_g=g)
+    updated = apply_injury_discount(
+        master_df,
+        injuries_df,
+        current_g=g,
+        manual_lineup_overrides=lineup_signals_json_path,
+    )
     updated["Overall"] = compute_overall(updated, current_g=g)
     updated["PCA Classic"] = compute_pca_classic(
         updated, budget_asta=budget_asta, num_squadre=num_squadre
@@ -1624,15 +1717,23 @@ def compute_all_metrics(
     df = apply_injury_discount(df, resolved_inj_df, current_g=g)
 
     # Probabili smart (decay 5G + segnali XI FotMob + tag titolarità)
+    manual_signals_path = (
+        DEFAULT_MANUAL_LINEUP_SIGNALS_JSON
+        if (lineup_signals_path is not None and not str(lineup_signals_path).lower().endswith(".json"))
+        else None
+    )
     prob_df = compute_smart_probabili(
         listone_df=df,
         voti_giornate_df=voti_giornate_df,
         current_g=g,
         lineup_signals_df=lineup_signals_df,
         lineup_signals_path=lineup_signals_path,
+        manual_signals_path=manual_signals_path,
     )
     df["p_voto_auto"] = prob_df["p_voto_auto"]
     df["p_start_auto"] = prob_df["p_start_auto"]
+    df["p_voto_auto_base"] = prob_df["p_voto_auto_base"]
+    df["p_start_auto_base"] = prob_df["p_start_auto_base"]
     df["p_voto_recente"] = prob_df["p_voto_recente"]
     df["trend_titolarita"] = prob_df["trend_titolarita"]
     df["fotmob_xi_status"] = prob_df["fotmob_xi_status"]

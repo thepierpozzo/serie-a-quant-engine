@@ -25,6 +25,7 @@ from engine.injuries import (
     STATO_DISPONIBILE,
     STATO_IN_DUBBIO,
     format_injury_badge,
+    is_definitely_unavailable,
     normalize_injury_status,
 )
 from engine.metrics import detect_current_matchday
@@ -744,8 +745,15 @@ def enrich_with_matchup(
 
         # Gerarchia rigorosa p_voto:
         #   1. Override manuale (probabili_weekend.json / probabili_override)
-        #   2. Infermeria / Squalifiche (stop >= 1 -> 0.0; In dubbio -> min(p_base, 0.35))
+        #   2. Infermeria / Squalifiche (stop >= 1 o stato certo -> 0.0; In dubbio -> min(p_base, 0.35))
         #   3. p_voto_auto (se presente) altrimenti fallback PV / G
+        has_manual_prob = (
+            (nome in probabili)
+            or (nome.lower() in probabili_lower)
+            or bool(pid_str and pid_str in probabili)
+        )
+        is_unav = is_definitely_unavailable(stato_i, stop_i)
+
         if nome in probabili:
             p_voto_arr[idx] = probabili[nome]
         elif nome.lower() in probabili_lower:
@@ -758,7 +766,7 @@ def enrich_with_matchup(
                 p_default = float(np.clip(p_auto_vals[idx], 0.0, DEFAULT_P_VOTO_CAP))
             else:
                 p_default = 0.0 if pv_i <= 0 else min(DEFAULT_P_VOTO_CAP, pv_i / float(max(g, 1)))
-            if stop_i >= 1 or stato_i not in (STATO_DISPONIBILE, STATO_IN_DUBBIO):
+            if is_unav:
                 p_voto_arr[idx] = 0.0
             elif stato_i == STATO_IN_DUBBIO:
                 p_voto_arr[idx] = min(p_default, DOUBTFUL_P_VOTO_CAP)
@@ -767,7 +775,9 @@ def enrich_with_matchup(
 
         # Stima p_start_auto e p_start effettivo (sempre vincolato a 0 <= p_start <= p_voto)
         xi_i = xi_col_vals[idx]
-        if has_p_start_auto and np.isfinite(p_start_col_vals[idx]):
+        if not has_manual_prob and is_unav:
+            ps_auto_i = 0.0
+        elif has_p_start_auto and np.isfinite(p_start_col_vals[idx]):
             ps_auto_i = float(np.clip(p_start_col_vals[idx], 0.0, 1.0))
         else:
             p_ref = float(p_auto_vals[idx]) if (has_p_voto_auto and np.isfinite(p_auto_vals[idx])) else float(p_voto_arr[idx])

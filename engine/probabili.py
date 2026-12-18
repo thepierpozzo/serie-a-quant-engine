@@ -26,10 +26,16 @@ from engine.ingestion import (
     _score_name_match,
     canonical_team_name,
 )
+from engine.injuries import (
+    STATO_IN_DUBBIO,
+    is_definitely_unavailable,
+    normalize_injury_status,
+)
 
 logger = logging.getLogger(__name__)
 
 DEFAULT_LINEUP_SIGNALS_PATH: Path = DATA_RAW_DIR / "fotmob_lineups.csv"
+DEFAULT_MANUAL_LINEUP_SIGNALS_JSON: Path = DATA_RAW_DIR / "lineup_signals.json"
 
 LINEUP_SIGNALS_COLS: tuple[str, ...] = (
     "Nome",
@@ -58,6 +64,72 @@ TAG_OUT: str = "🔴 Out"
 def empty_lineup_signals_df() -> pd.DataFrame:
     """Restituisce un DataFrame segnali XI FotMob vuoto con schema canonico."""
     return pd.DataFrame(columns=list(LINEUP_SIGNALS_COLS))
+
+
+def _parse_optional_prob(val: Any) -> float | None:
+    if val is None or (isinstance(val, float) and np.isnan(val)):
+        return None
+    try:
+        parsed = float(str(val).strip().replace(",", "."))
+    except (TypeError, ValueError):
+        return None
+    if not np.isfinite(parsed):
+        return None
+    if parsed > 1.0:
+        parsed = parsed / 100.0
+    return float(np.clip(parsed, 0.0, 1.0))
+
+
+def load_manual_lineup_signals_json(
+    json_path: Path | str | None = DEFAULT_MANUAL_LINEUP_SIGNALS_JSON,
+) -> dict[str, dict[str, float | None]]:
+    """Carica eventuali override manuali di titolarità da `lineup_signals.json`.
+
+    Supporta dizionario piatto `{"Nome": 0.85}`, dizionario annidato
+    `{"giocatori": {"Nome": {"p_voto": 0.85, "p_start": 0.70}}}` oppure lista di record.
+    Restituisce `{nome_lower: {"p_voto": float | None, "p_start": float | None}}`.
+    """
+    if json_path is None:
+        return {}
+    path = Path(json_path)
+    if not path.exists():
+        return {}
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except Exception as exc:
+        logger.warning("Impossibile leggere %s (%s): ignoro override manuali.", path, exc)
+        return {}
+
+    overrides: dict[str, dict[str, float | None]] = {}
+    if isinstance(raw, dict):
+        source = raw.get("giocatori", raw) if isinstance(raw.get("giocatori"), dict) else raw
+        if not isinstance(source, dict):
+            return {}
+        for name, val in source.items():
+            nm_k = str(name).strip().lower()
+            if not nm_k:
+                continue
+            if isinstance(val, dict):
+                pv = _parse_optional_prob(val.get("p_voto", val.get("p_voto_auto")))
+                ps = _parse_optional_prob(val.get("p_start", val.get("p_start_auto")))
+                if pv is not None or ps is not None or bool(val.get("force_available")):
+                    overrides[nm_k] = {"p_voto": pv, "p_start": ps}
+            else:
+                pv = _parse_optional_prob(val)
+                if pv is not None:
+                    overrides[nm_k] = {"p_voto": pv, "p_start": None}
+    elif isinstance(raw, list):
+        for rec in raw:
+            if not isinstance(rec, dict):
+                continue
+            nm_k = str(rec.get("Nome", rec.get("nome", ""))).strip().lower()
+            if not nm_k:
+                continue
+            pv = _parse_optional_prob(rec.get("p_voto", rec.get("p_voto_auto")))
+            ps = _parse_optional_prob(rec.get("p_start", rec.get("p_start_auto")))
+            if pv is not None or ps is not None or bool(rec.get("force_available")):
+                overrides[nm_k] = {"p_voto": pv, "p_start": ps}
+    return overrides
 
 
 def classify_titolarita_tag(p_voto_eff: float) -> str:
@@ -550,8 +622,9 @@ def compute_smart_probabili(
     current_g: int = 13,
     lineup_signals_df: pd.DataFrame | None = None,
     lineup_signals_path: Path | str | None = DEFAULT_LINEUP_SIGNALS_PATH,
+    manual_signals_path: Path | str | None = None,
 ) -> pd.DataFrame:
-    """Calcola `p_voto_auto`, `p_voto_recente`, `trend_titolarita`, `fotmob_xi_status` e `titolarita_tag`.
+    """Calcola `p_voto_auto`, `p_start_auto`, `p_voto_recente`, `trend_titolarita`, `fotmob_xi_status` e `titolarita_tag`.
 
     Formula:
       - `p_base = 0.65 * p_voto_recente + 0.35 * (PV / G)` (fallback `PV / G` se <2 giornate).
@@ -559,6 +632,8 @@ def compute_smart_probabili(
         * `"Titolare"` -> `min(0.95, 0.55 * p_base + 0.45 * 0.92)`
         * `"Panchina"` -> `max(0.15, 0.55 * p_base + 0.45 * 0.30)`
         * `"Sconosciuto"` -> `min(0.95, p_base)`
+      - Giocatori sicuramente indisponibili (infortunati certi o squalificati): `p_voto_auto = 0.0`
+        e `p_start_auto = 0.0`, salvo override manuale esplicito in `lineup_signals.json` o `fonte == "manual"`.
     """
     n = len(listone_df)
     if n == 0:
@@ -566,6 +641,8 @@ def compute_smart_probabili(
             columns=[
                 "p_voto_auto",
                 "p_start_auto",
+                "p_voto_auto_base",
+                "p_start_auto_base",
                 "p_voto_recente",
                 "trend_titolarita",
                 "fotmob_xi_status",
@@ -587,11 +664,19 @@ def compute_smart_probabili(
     trends = recent_df["trend_titolarita"].astype(str).tolist()
     has_recent = recent_df["has_recent_history"].to_numpy(dtype=bool)
 
-    sig_df = (
-        lineup_signals_df
-        if lineup_signals_df is not None
-        else (load_fotmob_lineup_signals(lineup_signals_path) if lineup_signals_path is not None else empty_lineup_signals_df())
-    )
+    manual_overrides: dict[str, dict[str, float | None]] = {}
+    if lineup_signals_path is not None and str(lineup_signals_path).lower().endswith(".json"):
+        manual_overrides.update(load_manual_lineup_signals_json(lineup_signals_path))
+        sig_df = lineup_signals_df if lineup_signals_df is not None else empty_lineup_signals_df()
+    else:
+        sig_df = (
+            lineup_signals_df
+            if lineup_signals_df is not None
+            else (load_fotmob_lineup_signals(lineup_signals_path) if lineup_signals_path is not None else empty_lineup_signals_df())
+        )
+    if manual_signals_path is not None:
+        manual_overrides.update(load_manual_lineup_signals_json(manual_signals_path))
+
     xi_lookup: dict[str, str] = {}
     if sig_df is not None and not sig_df.empty and "Nome" in sig_df.columns:
         for rec in sig_df.to_dict(orient="records"):
@@ -599,9 +684,15 @@ def compute_smart_probabili(
             st_xi = str(rec.get("fotmob_xi_status", XI_UNKNOWN)).strip()
             if nm_k and st_xi in (XI_STARTER, XI_BENCH):
                 xi_lookup[nm_k] = st_xi
+            if nm_k and str(rec.get("fonte", "")).strip().lower() == "manual":
+                pv_m = _parse_optional_prob(rec.get("p_voto", rec.get("p_voto_auto")))
+                ps_m = _parse_optional_prob(rec.get("p_start", rec.get("p_start_auto")))
+                manual_overrides.setdefault(nm_k, {"p_voto": pv_m, "p_start": ps_m})
 
     p_auto = np.zeros(n, dtype=float)
     p_start_auto = np.zeros(n, dtype=float)
+    p_auto_base = np.zeros(n, dtype=float)
+    p_start_auto_base = np.zeros(n, dtype=float)
     xi_statuses: list[str] = [XI_UNKNOWN] * n
     tags: list[str] = [TAG_OUT] * n
 
@@ -636,21 +727,42 @@ def compute_smart_probabili(
             p_val = min(0.95, p_base)
 
         p_val = float(np.clip(p_val, 0.0, 0.95))
-        p_auto[idx] = p_val
-        p_start_auto[idx] = compute_p_start_auto(p_val, xi_st)
+        ps_val = compute_p_start_auto(p_val, xi_st)
+        p_auto_base[idx] = p_val
+        p_start_auto_base[idx] = ps_val
 
-        # Tag titolarità leggibile riflette anche indisponibilità/in dubbio se già presenti
-        p_for_tag = p_val
-        if stops_arr[idx] >= 1:
+        manual_ov = manual_overrides.get(nm_k)
+        if manual_ov is not None:
+            p_eff = float(manual_ov["p_voto"]) if manual_ov.get("p_voto") is not None else p_val
+            ps_eff = (
+                float(manual_ov["p_start"])
+                if manual_ov.get("p_start") is not None
+                else compute_p_start_auto(p_eff, xi_st)
+            )
+            ps_eff = float(np.clip(min(ps_eff, p_eff), 0.0, 1.0))
+            p_auto[idx] = p_eff
+            p_start_auto[idx] = ps_eff
+            p_for_tag = p_eff
+        elif is_definitely_unavailable(stati_arr[idx], stops_arr[idx]):
+            p_auto[idx] = 0.0
+            p_start_auto[idx] = 0.0
             p_for_tag = 0.0
-        elif stati_arr[idx] == "In dubbio":
-            p_for_tag = min(p_val, 0.35)
+        else:
+            p_auto[idx] = p_val
+            p_start_auto[idx] = ps_val
+            p_for_tag = (
+                min(p_val, 0.35)
+                if normalize_injury_status(stati_arr[idx]) == STATO_IN_DUBBIO
+                else p_val
+            )
         tags[idx] = classify_titolarita_tag(p_for_tag)
 
     return pd.DataFrame(
         {
             "p_voto_auto": np.round(p_auto, 4),
             "p_start_auto": np.round(p_start_auto, 4),
+            "p_voto_auto_base": np.round(p_auto_base, 4),
+            "p_start_auto_base": np.round(p_start_auto_base, 4),
             "p_voto_recente": np.round(p_recent, 4),
             "trend_titolarita": trends,
             "fotmob_xi_status": xi_statuses,

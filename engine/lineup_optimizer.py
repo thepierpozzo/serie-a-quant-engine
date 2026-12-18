@@ -13,7 +13,11 @@ import pandas as pd
 from scipy.stats import norm
 
 from engine.ingestion import DATA_ROSTERS_DIR, DEFAULT_ROSTER_JSON_PATH
-from engine.injuries import format_injury_badge, normalize_injury_status
+from engine.injuries import (
+    format_injury_badge,
+    is_definitely_unavailable,
+    normalize_injury_status,
+)
 from engine.matchup import enrich_with_matchup
 from engine.metrics import N_TOT, PRIOR_SIGMA_FM, PRIOR_SIGMA_MV, ROLE_ORDER
 from engine.monte_carlo import (
@@ -42,9 +46,36 @@ VALID_MODULES: dict[str, tuple[int, int, int, int]] = {
 
 MODIFICATORE_SIGMA: float = 0.35
 RISK_P_VOTO_THRESHOLD: float = 0.70
+MIN_AVAILABLE_P_VOTO: float = 0.01
 RESERVE_WEIGHT: float = 0.15
 ROLE_SUB_BASELINE: tuple[float, float, float, float] = (4.50, 5.50, 5.50, 5.50)
 _SQRT2: float = math.sqrt(2.0)
+
+
+def _is_player_unavailable(player: dict[str, Any]) -> bool:
+    """Restituisce True se il giocatore è indisponibile (infortunato certo, squalificato o p_voto <= 0.01)."""
+    if bool(player.get("is_injured", False)):
+        return True
+    if is_definitely_unavailable(player.get("stato_infermeria"), player.get("giornate_stop", 0)):
+        return True
+    return float(player.get("p_voto", 0.0)) <= MIN_AVAILABLE_P_VOTO
+
+
+def _bench_sort_key(
+    player: dict[str, Any],
+    score_key: str,
+    prob_key: str,
+) -> tuple[int, float, float, float]:
+    """Ordina prima i panchinari disponibili per contributo atteso, poi gli indisponibili in coda."""
+    avail_flag = 0 if _is_player_unavailable(player) else 1
+    p_val = float(player[prob_key])
+    sc_val = float(player[score_key])
+    return (avail_flag, p_val * sc_val, p_val, sc_val)
+
+
+def _count_unavailable_starters(lineup_dict: dict[str, Any]) -> int:
+    """Conta quanti titolari nella formazione sono indisponibili."""
+    return sum(1 for t in lineup_dict.get("titolari", []) if _is_player_unavailable(t))
 
 
 def list_roster_files(rosters_dir: Path | str = DATA_ROSTERS_DIR) -> list[Path]:
@@ -199,7 +230,11 @@ def _compute_role_contributions(
     crescente) e ricevono in ordine i panchinari disponibili distinti (`bench[0]`, `bench[1]`, ...)
     così nessuno stesso panchinaro può essere contato due volte per due titolari diversi.
     """
-    avail_bench = [b for b in bench if b[prob_key] > 0.0]
+    avail_bench = [
+        b
+        for b in bench
+        if (not _is_player_unavailable(b)) and float(b[prob_key]) > MIN_AVAILABLE_P_VOTO
+    ]
     n_st = len(starters)
     contribs = [0.0] * n_st
     cover_names: list[str | None] = [None] * n_st
@@ -237,12 +272,13 @@ def _starter_selection_score(
     cover_p_voto: float = 0.0,
 ) -> float:
     """Calcola lo score di selezione per un titolare secondo la strategia scelta."""
+    penalty = -100.0 if _is_player_unavailable(starter) else 0.0
     if strategy == "safe":
         uncovered_risk = (1.0 - float(starter["p_voto"])) * (1.0 - float(cover_p_voto))
-        return contrib - 0.30 * float(starter["sigma_FM"]) - 1.20 * uncovered_risk
+        return penalty + contrib - 0.30 * float(starter["sigma_FM"]) - 1.20 * uncovered_risk
     if strategy == "upside":
-        return contrib + 0.30 * float(starter["sigma_FM"]) * float(starter["p_voto"])
-    return contrib
+        return penalty + contrib + 0.30 * float(starter["sigma_FM"]) * float(starter["p_voto"])
+    return penalty + contrib
 
 
 def _player_sort_key(
@@ -260,6 +296,8 @@ def _player_sort_key(
         primary = base + 0.30 * float(player["sigma_FM"]) * float(player[prob_key])
     else:
         primary = base
+    if _is_player_unavailable(player):
+        primary -= 100.0
     return (primary, float(player[prob_key]), float(player[score_key]))
 
 
@@ -272,22 +310,43 @@ def _select_best_role_split(
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], float, list[float], list[str | None], list[float]]:
     """Sceglie `k` titolari e ordina la panchina per un ruolo (senza modificatore).
 
-    Per ogni titolare calcola `p * score + (1 - p) * bench_cover`, assegnando
-    panchinari disponibili distinti ai titolari con `p < 1.0` (fallback `0.0`).
+    Esclude rigorosamente i giocatori indisponibili dai candidati titolari; li usa solo
+    come ultima risorsa se non ci sono abbastanza giocatori disponibili nel ruolo.
     """
-    p_sorted = sorted((float(p[prob_key]) for p in players), reverse=True)
+    available = [p for p in players if not _is_player_unavailable(p)]
+    unavailable = [p for p in players if _is_player_unavailable(p)]
+    unav_sorted = sorted(
+        unavailable,
+        key=lambda p: (float(p[prob_key]), float(p[score_key]), float(p.get("Overall", 0.0))),
+        reverse=True,
+    )
+
+    if len(available) < k:
+        avail_ordered = sorted(
+            available,
+            key=lambda p: _player_sort_key(p, score_key, prob_key, strategy, role_bench_cover=0.0),
+            reverse=True,
+        )
+        needed = k - len(avail_ordered)
+        starters = avail_ordered + unav_sorted[:needed]
+        bench = unav_sorted[needed:]
+        contribs, cov_names, cov_probs = _compute_role_contributions(
+            starters, bench, score_key, prob_key
+        )
+        return starters, bench, float(sum(contribs)), contribs, cov_names, cov_probs
+
+    p_sorted = sorted((float(p[prob_key]) for p in available), reverse=True)
     role_bench_cover = p_sorted[k] if len(p_sorted) > k else 0.0
 
     ordered = sorted(
-        players,
+        available,
         key=lambda p: _player_sort_key(p, score_key, prob_key, strategy, role_bench_cover=role_bench_cover),
         reverse=True,
     )
     starters = ordered[:k]
-    bench = ordered[k:]
+    avail_bench = ordered[k:]
 
-    # Per piccoli gruppi (<= 10), verifica anche combinazioni se un giocatore ad alto score
-    # o profilo varianza beneficia della copertura della panchina / strategia
+    # Per piccoli gruppi (<= 10), verifica anche combinazioni sul solo pool disponibile
     if len(ordered) <= 10 and k < len(ordered):
         best_val = -1e18
         best_split: tuple[
@@ -300,11 +359,12 @@ def _select_best_role_split(
         for comb in itertools.combinations(range(len(ordered)), k):
             comb_set = set(comb)
             cand_starters = [ordered[i] for i in comb]
-            cand_bench = [ordered[i] for i in range(len(ordered)) if i not in comb_set]
-            cand_bench.sort(
-                key=lambda p: (float(p[prob_key]) * float(p[score_key]), float(p[prob_key])),
+            cand_avail_bench = [ordered[i] for i in range(len(ordered)) if i not in comb_set]
+            cand_avail_bench.sort(
+                key=lambda p: _bench_sort_key(p, score_key, prob_key),
                 reverse=True,
             )
+            cand_bench = cand_avail_bench + unav_sorted
             contribs, cov_names, cov_probs = _compute_role_contributions(
                 cand_starters, cand_bench, score_key, prob_key
             )
@@ -320,10 +380,11 @@ def _select_best_role_split(
             starters, bench, contribs, cov_names, cov_probs = best_split
             return starters, bench, float(sum(contribs)), contribs, cov_names, cov_probs
 
-    bench.sort(
-        key=lambda p: (float(p[prob_key]) * float(p[score_key]), float(p[prob_key])),
+    avail_bench.sort(
+        key=lambda p: _bench_sort_key(p, score_key, prob_key),
         reverse=True,
     )
+    bench = avail_bench + unav_sorted
     contribs, cov_names, cov_probs = _compute_role_contributions(
         starters, bench, score_key, prob_key
     )
@@ -358,34 +419,72 @@ def _build_module_lineup(
         )
         mod_bonus, mod_avg = 0.0, None
     else:
-        p_probs_sorted = sorted((float(x["p_voto"]) for x in by_role["P"]), reverse=True)
-        d_probs_sorted = sorted((float(x["p_voto"]) for x in by_role["D"]), reverse=True)
-        p_cov_est = p_probs_sorted[n_p] if len(p_probs_sorted) > n_p else 0.0
-        d_cov_est = d_probs_sorted[n_d] if len(d_probs_sorted) > n_d else 0.0
+        p_all = by_role["P"]
+        p_avail = [x for x in p_all if not _is_player_unavailable(x)]
+        p_unav = sorted(
+            [x for x in p_all if _is_player_unavailable(x)],
+            key=lambda x: (float(x["p_voto"]), float(x["xFM_match"]), float(x.get("Overall", 0.0))),
+            reverse=True,
+        )
+        d_all = by_role["D"]
+        d_avail = [x for x in d_all if not _is_player_unavailable(x)]
+        d_unav = sorted(
+            [x for x in d_all if _is_player_unavailable(x)],
+            key=lambda x: (float(x["p_voto"]), float(x["xFM_match"]), float(x.get("Overall", 0.0))),
+            reverse=True,
+        )
 
-        p_ordered = sorted(
-            by_role["P"],
-            key=lambda x: (_player_sort_key(x, "xFM_match", "p_voto", selection_strategy, role_bench_cover=p_cov_est), x["xMV"]),
-            reverse=True,
-        )[:5]
-        d_ordered = sorted(
-            by_role["D"],
-            key=lambda x: (_player_sort_key(x, "xFM_match", "p_voto", selection_strategy, role_bench_cover=d_cov_est), x["xMV"]),
-            reverse=True,
-        )[:10]
+        if len(p_avail) >= n_p:
+            p_probs_sorted = sorted((float(x["p_voto"]) for x in p_avail), reverse=True)
+            p_cov_est = p_probs_sorted[n_p] if len(p_probs_sorted) > n_p else 0.0
+            p_ordered = sorted(
+                p_avail,
+                key=lambda x: (_player_sort_key(x, "xFM_match", "p_voto", selection_strategy, role_bench_cover=p_cov_est), x["xMV"]),
+                reverse=True,
+            )[:5]
+            p_ord_ids = {id(x) for x in p_ordered}
+            p_extra_bench = [x for x in p_avail if id(x) not in p_ord_ids] + p_unav
+        else:
+            p_ordered = p_unav[:n_p]
+            p_extra_bench = p_unav[n_p:]
 
         best_pd_total = -1e18
         best_pd_state: tuple[Any, ...] | None = None
-
         d_candidates: list[tuple[Any, ...]] = []
-        for d_comb in itertools.combinations(range(len(d_ordered)), n_d):
-            d_set = set(d_comb)
-            d_st = [d_ordered[i] for i in d_comb]
-            d_bn = [d_ordered[i] for i in range(len(d_ordered)) if i not in d_set]
-            if len(by_role["D"]) > len(d_ordered):
-                used_names = {x["nome"] for x in d_st} | {x["nome"] for x in d_bn}
-                d_bn.extend(x for x in by_role["D"] if x["nome"] not in used_names)
-            d_bn.sort(key=lambda x: (x["p_voto"] * x["xFM_match"], x["p_voto"]), reverse=True)
+
+        if len(d_avail) >= n_d:
+            d_probs_sorted = sorted((float(x["p_voto"]) for x in d_avail), reverse=True)
+            d_cov_est = d_probs_sorted[n_d] if len(d_probs_sorted) > n_d else 0.0
+            d_ordered = sorted(
+                d_avail,
+                key=lambda x: (_player_sort_key(x, "xFM_match", "p_voto", selection_strategy, role_bench_cover=d_cov_est), x["xMV"]),
+                reverse=True,
+            )[:10]
+            d_ord_ids = {id(x) for x in d_ordered}
+            d_extra_bench = [x for x in d_avail if id(x) not in d_ord_ids] + d_unav
+
+            for d_comb in itertools.combinations(range(len(d_ordered)), n_d):
+                d_set = set(d_comb)
+                d_st = [d_ordered[i] for i in d_comb]
+                d_bn = [d_ordered[i] for i in range(len(d_ordered)) if i not in d_set] + list(d_extra_bench)
+                d_bn.sort(key=lambda x: _bench_sort_key(x, "xFM_match", "p_voto"), reverse=True)
+                d_c, d_cn, d_cp = _compute_role_contributions(d_st, d_bn, "xFM_match", "p_voto")
+                d_obj = sum(
+                    _starter_selection_score(s, c, selection_strategy, cover_p_voto=cp)
+                    for s, c, cp in zip(d_st, d_c, d_cp)
+                )
+                d_xmvs = [s["xMV"] for s in d_st]
+                d_candidates.append((d_st, d_bn, d_c, d_cn, d_cp, sum(d_c), d_obj, d_xmvs))
+        else:
+            d_avail_ord = sorted(
+                d_avail,
+                key=lambda x: (_player_sort_key(x, "xFM_match", "p_voto", selection_strategy, role_bench_cover=0.0), x["xMV"]),
+                reverse=True,
+            )
+            needed_d = n_d - len(d_avail_ord)
+            d_st = d_avail_ord + d_unav[:needed_d]
+            d_bn = list(d_unav[needed_d:])
+            d_bn.sort(key=lambda x: _bench_sort_key(x, "xFM_match", "p_voto"), reverse=True)
             d_c, d_cn, d_cp = _compute_role_contributions(d_st, d_bn, "xFM_match", "p_voto")
             d_obj = sum(
                 _starter_selection_score(s, c, selection_strategy, cover_p_voto=cp)
@@ -396,18 +495,20 @@ def _build_module_lineup(
 
         for p_idx in range(len(p_ordered)):
             p_st = [p_ordered[p_idx]]
-            p_bn = [p_ordered[j] for j in range(len(p_ordered)) if j != p_idx]
-            if len(by_role["P"]) > len(p_ordered):
-                used_p = {x["nome"] for x in p_st} | {x["nome"] for x in p_bn}
-                p_bn.extend(x for x in by_role["P"] if x["nome"] not in used_p)
-            p_bn.sort(key=lambda x: (x["p_voto"] * x["xFM_match"], x["p_voto"]), reverse=True)
+            p_bn = [p_ordered[j] for j in range(len(p_ordered)) if j != p_idx] + list(p_extra_bench)
+            p_bn.sort(key=lambda x: _bench_sort_key(x, "xFM_match", "p_voto"), reverse=True)
             p_c, p_cn, p_cp = _compute_role_contributions(p_st, p_bn, "xFM_match", "p_voto")
             p_sc = p_c[0]
             p_obj = _starter_selection_score(p_st[0], p_sc, selection_strategy, cover_p_voto=p_cp[0])
             gk_xmv = p_st[0]["xMV"]
+            gk_avail = not _is_player_unavailable(p_st[0])
 
             for d_st, d_bn, d_c, d_cn, d_cp, d_sc, d_obj, d_xmvs in d_candidates:
-                bonus, avg_mod = compute_defense_modifier_bonus(gk_xmv, d_xmvs)
+                avail_d_count = sum(1 for s in d_st if not _is_player_unavailable(s))
+                if gk_avail and avail_d_count >= 4:
+                    bonus, avg_mod = compute_defense_modifier_bonus(gk_xmv, d_xmvs)
+                else:
+                    bonus, avg_mod = 0.0, None
                 tie_b = 1e-5 * (p_st[0]["p_voto"] + sum(s["p_voto"] for s in d_st))
                 tot_pd = p_obj + d_obj + bonus + tie_b
                 if tot_pd > best_pd_total:
@@ -567,6 +668,7 @@ def optimize_weekend_lineup(
         raise ValueError("Nessun giocatore della rosa trovato nel listone.")
 
     by_role: dict[str, list[dict[str, Any]]] = {r: [] for r in ROLE_ORDER}
+    forced_zero_names: set[str] = set()
     for row in roster_df.to_dict(orient="records"):
         role = str(row["R"]).strip().upper()
         if role not in by_role:
@@ -591,16 +693,26 @@ def optimize_weekend_lineup(
             else 0
         )
         badge_i = str(row.get("infermeria_badge") or format_injury_badge(stato_i, stop_i))
-        p_voto_val = float(row.get("p_voto", 0.0))
-        raw_ps = row.get("p_start", row.get("p_start_auto"))
-        p_start_val = (
-            float(np.clip(min(float(raw_ps), p_voto_val), 0.0, 1.0))
-            if raw_ps is not None and pd.notna(raw_ps) and np.isfinite(float(raw_ps))
-            else min(p_voto_val, p_voto_val * (0.85 if p_voto_val >= 0.75 else 0.65))
-        )
+        raw_inj = row.get("is_injured", False)
+        is_inj_flag = bool(raw_inj) if pd.notna(raw_inj) else False
+        nome_clean = str(row["Nome"]).strip()
+
+        if is_inj_flag or is_definitely_unavailable(stato_i, stop_i):
+            p_voto_val = 0.0
+            p_start_val = 0.0
+            forced_zero_names.add(nome_clean)
+        else:
+            p_voto_val = float(row.get("p_voto", 0.0))
+            raw_ps = row.get("p_start", row.get("p_start_auto"))
+            p_start_val = (
+                float(np.clip(min(float(raw_ps), p_voto_val), 0.0, 1.0))
+                if raw_ps is not None and pd.notna(raw_ps) and np.isfinite(float(raw_ps))
+                else min(p_voto_val, p_voto_val * (0.85 if p_voto_val >= 0.75 else 0.65))
+            )
+
         by_role[role].append(
             {
-                "nome": str(row["Nome"]).strip(),
+                "nome": nome_clean,
                 "ruolo": role,
                 "squadra": str(row.get("Squadra", "")).strip(),
                 "avversario": str(row.get("avversario", row.get("Avversario", "—"))).strip() or "—",
@@ -618,8 +730,15 @@ def optimize_weekend_lineup(
                 "stato_infermeria": stato_i,
                 "giornate_stop": stop_i,
                 "infermeria_badge": badge_i,
+                "is_injured": is_inj_flag,
             }
         )
+
+    if forced_zero_names:
+        zero_mask = roster_df["Nome"].astype(str).str.strip().isin(forced_zero_names)
+        for col_z in ("p_voto", "p_start"):
+            if col_z in roster_df.columns:
+                roster_df.loc[zero_mask, col_z] = 0.0
 
     evaluated_modules: list[dict[str, Any]] = []
     should_run_mc = bool(run_monte_carlo) or strategy_clean in ("safe", "upside")
@@ -663,11 +782,13 @@ def optimize_weekend_lineup(
                     seed=seed,
                 )
                 key_safe = (
+                    -_count_unavailable_starters(cand_safe),
                     cand_safe["monte_carlo"]["prob_66"],
                     cand_safe["monte_carlo"]["p10"],
                     -cand_safe["monte_carlo"]["std"],
                 )
                 key_bal = (
+                    -_count_unavailable_starters(cand_bal),
                     cand_bal["monte_carlo"]["prob_66"],
                     cand_bal["monte_carlo"]["p10"],
                     -cand_bal["monte_carlo"]["std"],
@@ -697,6 +818,7 @@ def optimize_weekend_lineup(
     if strategy_clean == "safe":
         evaluated_modules.sort(
             key=lambda m: (
+                -_count_unavailable_starters(m),
                 m["monte_carlo"]["prob_66"],
                 m["monte_carlo"]["p10"],
                 m["punteggio_atteso"],
@@ -706,6 +828,7 @@ def optimize_weekend_lineup(
     elif strategy_clean == "upside":
         evaluated_modules.sort(
             key=lambda m: (
+                -_count_unavailable_starters(m),
                 0.45 * m["monte_carlo"]["prob_72"] + 0.55 * m["monte_carlo"]["prob_78"],
                 m["monte_carlo"]["p90"],
                 m["punteggio_atteso"],
@@ -713,7 +836,10 @@ def optimize_weekend_lineup(
             reverse=True,
         )
     else:
-        evaluated_modules.sort(key=lambda m: m["punteggio_atteso"], reverse=True)
+        evaluated_modules.sort(
+            key=lambda m: (-_count_unavailable_starters(m), m["punteggio_atteso"]),
+            reverse=True,
+        )
 
     best = evaluated_modules[0]
     classifica: list[dict[str, Any]] = []

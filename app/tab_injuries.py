@@ -331,6 +331,16 @@ def render_tab_injuries(
                 rientro_stimato=chosen_rientro,
             )
             st.session_state["demo_injuries_df"] = updated_inj
+            sel_nm_lower = str(sel_rec["Nome"]).strip().lower()
+            for ov_prefix in ("demo_prob_ov_", "demo_pstart_ov_"):
+                ov_key = f"{ov_prefix}{active_team}"
+                if ov_key in st.session_state and isinstance(st.session_state[ov_key], dict):
+                    stale_keys = [
+                        k for k in st.session_state[ov_key].keys()
+                        if str(k).strip().lower() == sel_nm_lower
+                    ]
+                    for sk in stale_keys:
+                        st.session_state[ov_key].pop(sk, None)
             st.success(
                 f"Override Demo applicato in sessione per **{sel_rec['Nome']}** "
                 f"({format_injury_badge(chosen_status, stop_to_save)})."

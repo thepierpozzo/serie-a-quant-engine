@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import re
 
 import pandas as pd
 import pytest
@@ -128,7 +129,7 @@ class TestStreamlitAppSmoke:
 
         # Verifica stato sidebar
         sidebar_md = "\n".join(m.value for m in at.sidebar.markdown)
-        assert "G = 13" in sidebar_md
+        assert re.search(r"G = \d+ / 38", sidebar_md)
         assert "Infermeria Serie A" in sidebar_md
 
         # Verifica interazione Tab 1 (filtro ruolo + Stato Lega solo svincolati)

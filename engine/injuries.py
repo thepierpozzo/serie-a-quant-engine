@@ -48,6 +48,15 @@ STATO_INFORTUNIO_BREVE: str = "Infortunio breve"
 STATO_LUNGO_STOP: str = "Lungo stop"
 STATO_STAGIONE_FINITA: str = "Stagione finita"
 
+UNAVAILABLE_INJURY_STATUSES: frozenset[str] = frozenset(
+    {
+        STATO_SQUALIFICATO,
+        STATO_INFORTUNIO_BREVE,
+        STATO_LUNGO_STOP,
+        STATO_STAGIONE_FINITA,
+    }
+)
+
 ALLOWED_INJURY_STATUSES: tuple[str, ...] = (
     STATO_DISPONIBILE,
     STATO_IN_DUBBIO,
@@ -170,7 +179,19 @@ def normalize_injury_status(raw_status: Any) -> str:
         return STATO_LUNGO_STOP
     if "infort" in low or "injur" in low or "stop" in low:
         return STATO_INFORTUNIO_BREVE
+    if low == "out" or low.startswith("out ") or "🔴 out" in low or "indisp" in low:
+        return STATO_INFORTUNIO_BREVE
     return STATO_DISPONIBILE
+
+
+def is_definitely_unavailable(stato_infermeria: Any, giornate_stop: Any = 0) -> bool:
+    """Restituisce True solo se il giocatore è sicuramente indisponibile (escluso 'In dubbio')."""
+    stato = normalize_injury_status(stato_infermeria)
+    try:
+        stop_val = int(round(float(giornate_stop))) if giornate_stop is not None and pd.notna(giornate_stop) else 0
+    except (TypeError, ValueError):
+        stop_val = 0
+    return (stato in UNAVAILABLE_INJURY_STATUSES) or (stop_val >= 1)
 
 
 def format_injury_badge(stato_infermeria: Any, giornate_stop: Any = 0) -> str:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 from pathlib import Path
 from typing import Any
 
@@ -17,6 +18,7 @@ from app.ui_theme import (
     render_tactical_pitch,
     style_plotly_figure,
 )
+from engine.injuries import is_definitely_unavailable
 from engine.lineup_optimizer import extract_team_player_names, optimize_weekend_lineup
 from engine.matchup import (
     DEFAULT_CALENDARIO_PATH,
@@ -190,6 +192,28 @@ def render_tab_lineup(
     roster_view["_rk"] = roster_view["R"].map(role_rank)
     roster_view = roster_view.sort_values(["_rk", "Overall"], ascending=[True, False]).drop(columns=["_rk"])
 
+    st_vals = (
+        roster_view["stato_infermeria"].astype(str).tolist()
+        if "stato_infermeria" in roster_view.columns
+        else ["Disponibile"] * len(roster_view)
+    )
+    sp_vals = (
+        pd.to_numeric(roster_view["giornate_stop"], errors="coerce").fillna(0).astype(int).tolist()
+        if "giornate_stop" in roster_view.columns
+        else [0] * len(roster_view)
+    )
+    unav_mask = [is_definitely_unavailable(st_i, sp_i) for st_i, sp_i in zip(st_vals, sp_vals)]
+    if any(unav_mask):
+        roster_view = roster_view.copy()
+        roster_view.loc[unav_mask, "p_voto"] = 0.0
+        if "p_start" in roster_view.columns:
+            roster_view.loc[unav_mask, "p_start"] = 0.0
+    inj_sig_raw = "|".join(
+        f"{nm}:{st_i}:{sp_i}"
+        for nm, st_i, sp_i in zip(roster_view["Nome"].astype(str), st_vals, sp_vals)
+    )
+    inj_sig = hashlib.sha1(inj_sig_raw.encode("utf-8")).hexdigest()[:8]
+
     initial_presets: list[str] = []
     for nm in roster_view["Nome"].astype(str).values:
         nm_clean = nm.strip()
@@ -272,7 +296,7 @@ def render_tab_lineup(
             column_config=col_cfg,
             height=380,
             width="stretch",
-            key=f"weekend_editor_{active_team}_{int(use_switch)}",
+            key=f"weekend_editor_{active_team}_{int(use_switch)}_{inj_sig}",
         )
 
     probabili_override: dict[str, float] = {}

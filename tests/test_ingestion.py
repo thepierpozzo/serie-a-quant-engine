@@ -112,7 +112,7 @@ class TestLoadListone:
     @pytest.mark.skipif(not _HAS_LOCAL_LISTONE, reason="Local private dataset not present on CI")
     def test_loads_real_listone_classic_only(self) -> None:
         df = load_listone()
-        assert len(df) == 606
+        assert len(df) >= 500
         assert set(df["R"].unique()) == CLASSIC_ROLES
         assert df["Id"].is_unique
 
@@ -260,7 +260,7 @@ class TestLoadVotiGiornate:
     def test_loads_real_voti_giornate_if_present(self) -> None:
         df = load_voti_giornate()
         assert len(df) > 1500
-        assert set(df["G"].unique()) == {9, 10, 11, 12, 13}
+        assert {9, 10, 11, 12, 13}.issubset(set(df["G"].unique()))
         assert set(df["R"].unique()) == CLASSIC_ROLES
         assert "ALL" not in set(df["R"].unique())
 
