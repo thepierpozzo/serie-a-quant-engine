@@ -314,25 +314,33 @@ def render_tab_lineup(
         multiplier_override[nm] = MATCHUP_DIFFICULTY_PRESETS.get(preset_label, None)
 
     # Esegue l'ottimizzatore + simulazione Monte Carlo (10.000 scenari, seed fisso 42)
-    result = optimize_weekend_lineup(
-        player_names=player_names,
-        listone_df=master_df,
-        modificatore_difesa=modificatore_difesa,
-        calendario_df=calendario_df,
-        probabili_override=probabili_override,
-        p_start_override=p_start_override,
-        multiplier_override=multiplier_override,
-        strategy=selected_strategy,
-        run_monte_carlo=True,
-        n_sim=10_000,
-        seed=42,
-        use_captain=use_captain,
-        captain_name=saved_rules.get("captain_name") if use_captain else None,
-        vice_captain_name=saved_rules.get("vice_captain_name") if use_captain else None,
-        captain_rule=selected_captain_rule,
-        use_switch=use_switch,
-        switch_pair=saved_rules.get("switch_pair") if use_switch else None,
-    )
+    try:
+        result = optimize_weekend_lineup(
+            player_names=player_names,
+            listone_df=master_df,
+            modificatore_difesa=modificatore_difesa,
+            calendario_df=calendario_df,
+            probabili_override=probabili_override,
+            p_start_override=p_start_override,
+            multiplier_override=multiplier_override,
+            strategy=selected_strategy,
+            run_monte_carlo=True,
+            n_sim=10_000,
+            seed=42,
+            use_captain=use_captain,
+            captain_name=saved_rules.get("captain_name") if use_captain else None,
+            vice_captain_name=saved_rules.get("vice_captain_name") if use_captain else None,
+            captain_rule=selected_captain_rule,
+            use_switch=use_switch,
+            switch_pair=saved_rules.get("switch_pair") if use_switch else None,
+        )
+    except ValueError as exc:
+        with results_container:
+            st.warning(
+                f"⚠️ Impossibile calcolare la formazione per **{active_team}**: {exc} "
+                "Completa la rosa nella Tab **👥 Rose → 🛠️ Componi Lega Manualmente**."
+            )
+        return
 
     # Mappa rigoristi per il campo tattico 2D
     penalty_lookup: dict[str, int] = {}

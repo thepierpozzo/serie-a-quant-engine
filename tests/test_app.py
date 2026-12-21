@@ -208,3 +208,24 @@ class TestStreamlitAppSmoke:
         at.run()
         assert not at.exception, f"Eccezione in Live Auction War Room (Demo Mode): {at.exception}"
         assert any("Radar Avversari" in md.value for md in at.markdown)
+
+        # Verifica Componi Lega Manualmente in Tab 2 (Demo Mode end-to-end)
+        at.radio(key="rosters_view_mode").set_value("🛠️ Componi Lega Manualmente")
+        at.run()
+        assert not at.exception, f"Eccezione in Componi Lega Manualmente (Demo Mode): {at.exception}"
+        assert any("Step 1 — Impostazioni Lega" in md.value for md in at.markdown)
+
+        at.button(key="mb_apply_step1_btn").click()
+        at.run()
+        assert not at.exception, f"Eccezione in creazione bozza manuale (Demo Mode): {at.exception}"
+        assert any("Step 2 — Composizione Rose" in md.value for md in at.markdown)
+
+        at.button(key="mb_add_player_btn").click()
+        at.run()
+        assert not at.exception, f"Eccezione in aggiunta giocatore bozza manuale (Demo Mode): {at.exception}"
+
+        at.button(key="mb_save_activate_btn").click()
+        at.run()
+        assert not at.exception, f"Eccezione in salvataggio lega Demo: {at.exception}"
+        assert at.session_state["demo_roster_override"] is not None
+        assert at.session_state["demo_roster_override"]["source_filename"] == "manual_builder"

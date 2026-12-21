@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import re
 import time
 from pathlib import Path
 
@@ -12,12 +13,19 @@ import openpyxl
 import pandas as pd
 import pytest
 
+import engine
 import engine.ingestion as ing_mod
 from engine.roster_importer import (
+    DEFAULT_CLASSIC_SLOTS,
+    add_player_to_roster,
+    create_empty_league,
     diff_rosters,
     parse_rosters_excel,
+    remove_player_from_roster,
     save_rosters_with_backup,
+    slugify_league_name,
     sync_newer_roster_excels,
+    validate_league_rosters,
 )
 
 
@@ -282,3 +290,215 @@ class TestRosterImporter:
         after_ing = json.loads(target_json.read_text(encoding="utf-8"))
         assert [p["nome"] for p in after_ing["rose"]["Alpha FC"]] == alpha_names
         assert [p["nome"] for p in res_ing["rosters"]["rose"]["Alpha FC"]] == alpha_names
+
+    def test_slugify_league_name(self) -> None:
+        assert slugify_league_name("Lega Amici 2026") == "lega_amici_2026"
+        assert slugify_league_name("  Città & Amici — Serie A!  ") == "citta_amici_serie_a"
+        assert slugify_league_name("___") == "nuova_lega"
+        assert slugify_league_name("") == "nuova_lega"
+        for sample in ("Lega Amici 2026", "Top-10 / Gold", "èàìòù", ""):
+            slug = slugify_league_name(sample)
+            assert re.fullmatch(r"^[a-z0-9_]+$", slug) is not None
+
+    def test_create_empty_league_and_exports(self) -> None:
+        # Verifica esportazioni pubbliche da engine/__init__.py
+        for sym in (
+            "DEFAULT_CLASSIC_SLOTS",
+            "slugify_league_name",
+            "create_empty_league",
+            "add_player_to_roster",
+            "remove_player_from_roster",
+            "validate_league_rosters",
+        ):
+            assert hasattr(engine, sym)
+
+        league = create_empty_league(
+            league_name="Lega Amici 2026",
+            team_names=["Alpha FC", "Beta FC"],
+            initial_budget=500,
+        )
+        assert league["league_name"] == "Lega Amici 2026"
+        assert league["nome_lega"] == "Lega Amici 2026"
+        assert league["budget_asta"] == 500
+        assert league["modificatore_difesa"] is True
+        assert league["squadra_utente"] == "Alpha FC"
+        assert league["crediti_residui"] == {"Alpha FC": 500, "Beta FC": 500}
+        assert league["rose"] == {"Alpha FC": [], "Beta FC": []}
+        assert league["source_filename"] == "manual_builder"
+        assert isinstance(league["source_updated_at"], float)
+
+        with pytest.raises(ValueError):
+            create_empty_league("   ", ["Alpha FC", "Beta FC"])
+        with pytest.raises(ValueError):
+            create_empty_league("Lega Test", [])
+        with pytest.raises(ValueError):
+            create_empty_league("Lega Test", ["Alpha FC", "alpha fc"])
+        with pytest.raises(ValueError):
+            create_empty_league("Lega Test", ["Alpha FC", "Beta FC"], initial_budget=-10)
+
+    def test_add_and_remove_player_with_credits(self) -> None:
+        league = create_empty_league("Lega Demo", ["Alpha FC", "Beta FC"], initial_budget=100)
+
+        # Aggiunta con detrazione crediti
+        league = add_player_to_roster(
+            league,
+            "Alpha FC",
+            "Moretti",
+            "P",
+            price=25,
+            deduct_budget=True,
+            id_fantacalcio=101,
+            squadra_serie_a="Inter",
+        )
+        assert league["crediti_residui"]["Alpha FC"] == 75
+        assert league["rose"]["Alpha FC"][0] == {
+            "nome": "Moretti",
+            "costo": 25,
+            "id_fantacalcio": 101,
+            "ruolo": "P",
+            "squadra_serie_a": "Inter",
+        }
+
+        # Aggiunta senza detrazione crediti
+        league = add_player_to_roster(
+            league,
+            "Alpha FC",
+            "Conti",
+            "d",
+            price=18,
+            deduct_budget=False,
+            id_fantacalcio=102,
+            squadra_serie_a="Milan",
+        )
+        assert league["crediti_residui"]["Alpha FC"] == 75
+        assert league["rose"]["Alpha FC"][1]["ruolo"] == "D"
+
+        # Blocco crediti negativi di default (senza mutazione parziale)
+        with pytest.raises(ValueError, match="Crediti insufficienti"):
+            add_player_to_roster(league, "Alpha FC", "Esposito", "A", price=90, deduct_budget=True)
+        assert league["crediti_residui"]["Alpha FC"] == 75
+        assert len(league["rose"]["Alpha FC"]) == 2
+
+        # Consente crediti negativi solo se esplicitamente richiesto
+        over = add_player_to_roster(
+            league,
+            "Alpha FC",
+            "Esposito",
+            "A",
+            price=90,
+            deduct_budget=True,
+            allow_negative_budget=True,
+        )
+        assert over["crediti_residui"]["Alpha FC"] == -15
+
+        # Rimozione con rimborso
+        after_rem_refund = remove_player_from_roster(league, "Alpha FC", "Moretti", refund_budget=True)
+        assert after_rem_refund["crediti_residui"]["Alpha FC"] == 100
+        assert [p["nome"] for p in after_rem_refund["rose"]["Alpha FC"]] == ["Conti"]
+
+        # Rimozione senza rimborso
+        after_rem_no_refund = remove_player_from_roster(league, "Alpha FC", "moretti", refund_budget=False)
+        assert after_rem_no_refund["crediti_residui"]["Alpha FC"] == 75
+        assert [p["nome"] for p in after_rem_no_refund["rose"]["Alpha FC"]] == ["Conti"]
+
+        # Edge cases di validazione
+        with pytest.raises(ValueError):
+            remove_player_from_roster(league, "Alpha FC", "Inesistente")
+        with pytest.raises(ValueError):
+            add_player_to_roster(league, "Gamma FC", "Rinaldi", "C", price=10)
+        with pytest.raises(ValueError):
+            add_player_to_roster(league, "Alpha FC", "Rinaldi", "ALL", price=10)
+
+    def test_add_player_blocks_duplicates_across_teams(self) -> None:
+        league = create_empty_league("Lega Unica", ["Alpha FC", "Beta FC"], initial_budget=500)
+        league = add_player_to_roster(league, "Alpha FC", "Rinaldi", "C", price=40)
+
+        with pytest.raises(ValueError, match="Alpha FC"):
+            add_player_to_roster(league, "Beta FC", "Rinaldi", "C", price=35)
+        with pytest.raises(ValueError, match="Alpha FC"):
+            add_player_to_roster(league, "Beta FC", "rinaldi", "C", price=35)
+        with pytest.raises(ValueError, match="Alpha FC"):
+            add_player_to_roster(league, "Alpha FC", "Rinaldi", "C", price=20)
+
+        # Dopo la rimozione da Alpha FC, il giocatore torna assegnabile a Beta FC
+        league = remove_player_from_roster(league, "Alpha FC", "Rinaldi", refund_budget=True)
+        league = add_player_to_roster(league, "Beta FC", "Rinaldi", "C", price=35)
+        assert league["crediti_residui"]["Alpha FC"] == 500
+        assert league["crediti_residui"]["Beta FC"] == 465
+
+    def test_validate_league_rosters_and_manual_save_protected_from_sync(
+        self, tmp_path: Path
+    ) -> None:
+        league = create_empty_league("Lega Amici 2026", ["Alpha FC", "Beta FC"], initial_budget=500)
+
+        # Popola Alpha FC con esattamente 3P, 8D, 8C, 6A = 25 giocatori
+        idx = 1
+        for role, count in DEFAULT_CLASSIC_SLOTS.items():
+            for n in range(count):
+                league = add_player_to_roster(
+                    league,
+                    "Alpha FC",
+                    f"Alpha_{role}_{n}",
+                    role,
+                    price=10,
+                    id_fantacalcio=idx,
+                    squadra_serie_a="Inter",
+                )
+                idx += 1
+
+        # Beta FC volutamente incompleta (solo 1 portiere)
+        league = add_player_to_roster(
+            league,
+            "Beta FC",
+            "Beta_P_0",
+            "P",
+            price=15,
+            id_fantacalcio=idx,
+            squadra_serie_a="Milan",
+        )
+
+        report = validate_league_rosters(league)
+        assert report["is_valid"] is True
+        assert report["has_errors"] is False
+        assert report["is_complete"] is False
+        assert report["complete_teams"] == 1
+        assert report["total_players"] == 26
+        assert report["duplicates"] == []
+        assert report["teams"]["Alpha FC"]["is_complete"] is True
+        assert report["teams"]["Alpha FC"]["crediti_residui"] == 250
+        assert report["teams"]["Beta FC"]["is_complete"] is False
+        assert report["teams"]["Beta FC"]["missing_slots"] == {"P": 2, "D": 8, "C": 8, "A": 6}
+        assert report["warnings"]
+
+        # Rilevamento duplicati e crediti negativi
+        corrupted = json.loads(json.dumps(league))
+        corrupted["rose"]["Beta FC"].append(
+            {"nome": "Alpha_P_0", "costo": 1, "id_fantacalcio": 999, "ruolo": "P", "squadra_serie_a": "Inter"}
+        )
+        corrupted["crediti_residui"]["Beta FC"] = -5
+        bad_report = validate_league_rosters(corrupted)
+        assert bad_report["is_valid"] is False
+        assert bad_report["has_errors"] is True
+        assert len(bad_report["duplicates"]) == 1
+        assert bad_report["duplicates"][0]["player"] == "Alpha_P_0"
+
+        # Salvataggio manuale protetto da sync_newer_roster_excels() con vecchio Excel
+        rosters_dir = tmp_path / "rosters"
+        rosters_dir.mkdir()
+        slug = slugify_league_name(league["league_name"])
+        old_xls = rosters_dir / f"{slug}.xlsx"
+        old_xls.write_bytes(_build_horizontal_excel_bytes().getvalue())
+        t0 = time.time() - 300.0
+        os.utime(old_xls, (t0, t0))
+
+        league["source_updated_at"] = round(time.time(), 3)
+        target_json = rosters_dir / f"{slug}.json"
+        saved_path, _ = save_rosters_with_backup(league, target_path=target_json)
+        assert saved_path == target_json
+
+        updates = sync_newer_roster_excels(rosters_dir=rosters_dir, master_df=_synthetic_master_df())
+        assert updates == []
+        reloaded = json.loads(target_json.read_text(encoding="utf-8"))
+        assert reloaded["source_filename"] == "manual_builder"
+        assert len(reloaded["rose"]["Alpha FC"]) == 25
+        assert len(reloaded["rose"]["Beta FC"]) == 1

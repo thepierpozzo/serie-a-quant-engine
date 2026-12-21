@@ -159,10 +159,16 @@ from engine.repair_auction import (
     undo_last_pick,
 )
 from engine.roster_importer import (
+    DEFAULT_CLASSIC_SLOTS,
+    add_player_to_roster,
+    create_empty_league,
     diff_rosters,
     parse_rosters_excel,
+    remove_player_from_roster,
     save_rosters_with_backup,
+    slugify_league_name,
     sync_newer_roster_excels,
+    validate_league_rosters,
 )
 from engine.trade_engine import (
     DEFAULT_MAX_ANCHOR_GAP,
@@ -294,6 +300,12 @@ __all__ = [
     "compute_repair_prices",
     "toggle_watchlist_player",
     "undo_last_pick",
+    "DEFAULT_CLASSIC_SLOTS",
+    "slugify_league_name",
+    "create_empty_league",
+    "add_player_to_roster",
+    "remove_player_from_roster",
+    "validate_league_rosters",
     "parse_rosters_excel",
     "diff_rosters",
     "save_rosters_with_backup",

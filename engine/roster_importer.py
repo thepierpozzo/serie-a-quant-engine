@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import copy
 import datetime as dt
 import io
 import json
 import re
 import time
+import unicodedata
 from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any
@@ -17,6 +19,8 @@ import pandas as pd
 from engine.ingestion import DATA_ROSTERS_DIR, DEFAULT_ROSTER_JSON_PATH
 
 MTIME_SAFETY_MARGIN_SEC: float = 2.0
+DEFAULT_CLASSIC_SLOTS: dict[str, int] = {"P": 3, "D": 8, "C": 8, "A": 6}
+VALID_CLASSIC_ROLES: tuple[str, ...] = ("P", "D", "C", "A")
 
 
 class _HTMLTableParser(HTMLParser):
@@ -782,3 +786,324 @@ def sync_newer_roster_excels(
             }
         )
     return updates
+
+
+def slugify_league_name(name: str) -> str:
+    """Converte un nome lega in uno slug sicuro per nome file (`^[a-z0-9_]+$`)."""
+    normalized = (
+        unicodedata.normalize("NFKD", str(name or ""))
+        .encode("ascii", "ignore")
+        .decode("ascii")
+    )
+    slug = re.sub(r"[^a-z0-9]+", "_", normalized.lower()).strip("_")
+    return slug or "nuova_lega"
+
+
+def _resolve_team_raw_credits(rosters_data: dict[str, Any], team_name: str) -> int:
+    """Restituisce i crediti residui della squadra preservando eventuali valori negativi."""
+    explicit = rosters_data.get("crediti_residui")
+    if isinstance(explicit, dict) and team_name in explicit:
+        return _to_int(explicit[team_name], 0)
+    budget_asta = _to_int(rosters_data.get("budget_asta"), 500)
+    entries = rosters_data.get("rose", {}).get(team_name, [])
+    spent = sum(
+        max(0, _to_int(item.get("costo", 0), 0))
+        for item in (entries if isinstance(entries, list) else [])
+        if isinstance(item, dict)
+    )
+    return budget_asta - spent
+
+
+def create_empty_league(
+    league_name: str,
+    team_names: list[str],
+    initial_budget: int = 500,
+    *,
+    modificatore_difesa: bool = True,
+    user_team: str | None = None,
+) -> dict[str, Any]:
+    """Inizializza la struttura canonica di una nuova lega Classic vuota."""
+    clean_league = str(league_name or "").strip()
+    if not clean_league:
+        raise ValueError("Il nome della lega non può essere vuoto.")
+
+    budget = int(initial_budget)
+    if budget < 0:
+        raise ValueError("Il budget iniziale non può essere negativo.")
+
+    if not team_names:
+        raise ValueError("Inserisci almeno una squadra per creare la lega.")
+
+    clean_teams: list[str] = []
+    seen_lower: set[str] = set()
+    for raw_t in team_names:
+        t_clean = str(raw_t or "").strip()
+        if not t_clean:
+            raise ValueError("I nomi delle squadre non possono essere vuoti.")
+        t_low = t_clean.lower()
+        if t_low in seen_lower:
+            raise ValueError(f"Nome squadra duplicato: '{t_clean}'.")
+        seen_lower.add(t_low)
+        clean_teams.append(t_clean)
+
+    resolved_user_team = (
+        str(user_team).strip()
+        if user_team and str(user_team).strip() in clean_teams
+        else clean_teams[0]
+    )
+
+    return {
+        "nome_lega": clean_league,
+        "league_name": clean_league,
+        "budget_asta": budget,
+        "modificatore_difesa": bool(modificatore_difesa),
+        "squadra_utente": resolved_user_team,
+        "crediti_residui": {team: budget for team in clean_teams},
+        "rose": {team: [] for team in clean_teams},
+        "source_updated_at": round(time.time(), 3),
+        "source_filename": "manual_builder",
+    }
+
+
+def add_player_to_roster(
+    rosters_data: dict[str, Any],
+    team_name: str,
+    player_name: str,
+    role: str,
+    price: int,
+    deduct_budget: bool = True,
+    *,
+    id_fantacalcio: int = 0,
+    squadra_serie_a: str = "",
+    allow_negative_budget: bool = False,
+) -> dict[str, Any]:
+    """Aggiunge un giocatore a una squadra verificando unicità globale e budget residuo."""
+    updated = copy.deepcopy(rosters_data)
+    rose = updated.get("rose")
+    if not isinstance(rose, dict) or team_name not in rose:
+        raise ValueError(f"Squadra '{team_name}' non trovata nella lega.")
+
+    clean_player = str(player_name or "").strip()
+    if not clean_player:
+        raise ValueError("Il nome del giocatore non può essere vuoto.")
+
+    clean_role = str(role or "").strip().upper()
+    if clean_role not in VALID_CLASSIC_ROLES:
+        raise ValueError(
+            f"Ruolo '{role}' non valido per Classic. Ammessi: {', '.join(VALID_CLASSIC_ROLES)}."
+        )
+
+    clean_price = int(price)
+    if clean_price < 0:
+        raise ValueError("Il prezzo d'asta non può essere negativo.")
+
+    target_low = clean_player.lower()
+    for owner_team, entries in rose.items():
+        if not isinstance(entries, list):
+            continue
+        for item in entries:
+            existing_name = (
+                str(item.get("nome", "")).strip()
+                if isinstance(item, dict)
+                else str(item).strip()
+            )
+            if existing_name and existing_name.lower() == target_low:
+                raise ValueError(
+                    f"Giocatore '{clean_player}' già presente nella rosa di '{owner_team}'."
+                )
+
+    if deduct_budget:
+        if not isinstance(updated.get("crediti_residui"), dict):
+            updated["crediti_residui"] = {}
+        current_credits = _resolve_team_raw_credits(updated, team_name)
+        new_credits = current_credits - clean_price
+        if new_credits < 0 and not allow_negative_budget:
+            raise ValueError(
+                f"Crediti insufficienti per '{team_name}': disponibili {current_credits}, prezzo {clean_price}."
+            )
+        updated["crediti_residui"][team_name] = new_credits
+
+    entry: dict[str, Any] = {
+        "nome": clean_player,
+        "costo": clean_price,
+        "id_fantacalcio": int(id_fantacalcio or 0),
+        "ruolo": clean_role,
+        "squadra_serie_a": str(squadra_serie_a or "").strip(),
+    }
+    rose[team_name].append(entry)
+    updated["source_updated_at"] = round(time.time(), 3)
+    return updated
+
+
+def remove_player_from_roster(
+    rosters_data: dict[str, Any],
+    team_name: str,
+    player_name: str,
+    refund_budget: bool = True,
+) -> dict[str, Any]:
+    """Rimuove un giocatore da una squadra e opzionalmente rimborsa il prezzo ai crediti residui."""
+    updated = copy.deepcopy(rosters_data)
+    rose = updated.get("rose")
+    if not isinstance(rose, dict) or team_name not in rose:
+        raise ValueError(f"Squadra '{team_name}' non trovata nella lega.")
+
+    entries = rose[team_name]
+    if not isinstance(entries, list):
+        raise ValueError(f"Rosa non valida per la squadra '{team_name}'.")
+
+    target_low = str(player_name or "").strip().lower()
+    if not target_low:
+        raise ValueError("Il nome del giocatore da rimuovere non può essere vuoto.")
+
+    removed_idx: int | None = None
+    removed_cost = 0
+    for idx, item in enumerate(entries):
+        existing_name = (
+            str(item.get("nome", "")).strip()
+            if isinstance(item, dict)
+            else str(item).strip()
+        )
+        if existing_name.lower() == target_low:
+            removed_idx = idx
+            removed_cost = (
+                max(0, _to_int(item.get("costo", 0), 0))
+                if isinstance(item, dict)
+                else 0
+            )
+            break
+
+    if removed_idx is None:
+        raise ValueError(
+            f"Giocatore '{player_name}' non trovato nella rosa di '{team_name}'."
+        )
+
+    current_credits = _resolve_team_raw_credits(updated, team_name)
+    entries.pop(removed_idx)
+
+    if refund_budget:
+        if not isinstance(updated.get("crediti_residui"), dict):
+            updated["crediti_residui"] = {}
+        updated["crediti_residui"][team_name] = current_credits + removed_cost
+
+    updated["source_updated_at"] = round(time.time(), 3)
+    return updated
+
+
+def validate_league_rosters(
+    rosters_data: dict[str, Any],
+    target_slots: dict[str, int] | None = None,
+) -> dict[str, Any]:
+    """Valida slot per ruolo, duplicati globali e crediti residui di tutte le squadre."""
+    raw_slots = target_slots if target_slots is not None else DEFAULT_CLASSIC_SLOTS
+    slots: dict[str, int] = {r: int(DEFAULT_CLASSIC_SLOTS[r]) for r in VALID_CLASSIC_ROLES}
+    for key, val in raw_slots.items():
+        k_up = str(key).strip().upper()
+        if k_up in slots:
+            slots[k_up] = max(0, int(val))
+
+    rose = rosters_data.get("rose", {}) if isinstance(rosters_data, dict) else {}
+    if not isinstance(rose, dict):
+        rose = {}
+
+    occurrences: dict[str, tuple[str, list[str]]] = {}
+    teams_report: dict[str, dict[str, Any]] = {}
+    errors: list[str] = []
+    warnings: list[str] = []
+    total_players = 0
+    complete_teams = 0
+
+    if not rose:
+        errors.append("La lega non contiene alcuna squadra.")
+
+    for team_name, entries in rose.items():
+        plist = entries if isinstance(entries, list) else []
+        counts: dict[str, int] = {r: 0 for r in VALID_CLASSIC_ROLES}
+        invalid_role_count = 0
+        spent = 0
+
+        for item in plist:
+            total_players += 1
+            if isinstance(item, dict):
+                nm = str(item.get("nome", "")).strip()
+                role_up = str(item.get("ruolo", "")).strip().upper()
+                spent += max(0, _to_int(item.get("costo", 0), 0))
+            else:
+                nm = str(item).strip()
+                role_up = ""
+
+            if nm:
+                low_nm = nm.lower()
+                if low_nm not in occurrences:
+                    occurrences[low_nm] = (nm, [team_name])
+                else:
+                    occurrences[low_nm][1].append(team_name)
+
+            if role_up in counts:
+                counts[role_up] += 1
+            else:
+                invalid_role_count += 1
+
+        team_credits = _resolve_team_raw_credits(rosters_data, team_name)
+        missing_slots = {r: max(0, slots[r] - counts[r]) for r in VALID_CLASSIC_ROLES}
+        excess_slots = {r: max(0, counts[r] - slots[r]) for r in VALID_CLASSIC_ROLES}
+        issues: list[str] = []
+
+        for r in VALID_CLASSIC_ROLES:
+            if counts[r] < slots[r]:
+                issues.append(f"{r}: {counts[r]}/{slots[r]} (-{slots[r] - counts[r]})")
+            elif counts[r] > slots[r]:
+                issues.append(f"{r}: {counts[r]}/{slots[r]} (+{counts[r] - slots[r]})")
+        if invalid_role_count > 0:
+            issues.append(f"{invalid_role_count} ruolo/i non valido/i")
+        if team_credits < 0:
+            issues.append(f"crediti negativi ({team_credits})")
+            errors.append(f"{team_name}: crediti residui negativi ({team_credits} cr).")
+
+        is_complete = (
+            all(counts[r] == slots[r] for r in VALID_CLASSIC_ROLES)
+            and invalid_role_count == 0
+            and team_credits >= 0
+        )
+        if is_complete:
+            complete_teams += 1
+        elif issues:
+            slot_issues = [i for i in issues if not i.startswith("crediti negativi")]
+            if slot_issues:
+                warnings.append(f"{team_name}: {', '.join(slot_issues)}")
+
+        teams_report[team_name] = {
+            "counts": counts,
+            "target_slots": dict(slots),
+            "missing_slots": missing_slots,
+            "excess_slots": excess_slots,
+            "invalid_role_count": invalid_role_count,
+            "total_players": len(plist),
+            "target_total": sum(slots.values()),
+            "spent": spent,
+            "crediti_residui": team_credits,
+            "is_complete": is_complete,
+            "issues": issues,
+        }
+
+    duplicates: list[dict[str, Any]] = []
+    for canon_name, team_list in sorted(occurrences.values(), key=lambda kv: kv[0].lower()):
+        if len(team_list) > 1:
+            duplicates.append({"player": canon_name, "teams": team_list})
+            errors.append(
+                f"Giocatore duplicato '{canon_name}' presente in: {', '.join(team_list)}."
+            )
+
+    has_errors = len(errors) > 0
+    return {
+        "is_valid": not has_errors,
+        "has_errors": has_errors,
+        "is_complete": (len(rose) > 0 and complete_teams == len(rose) and not has_errors),
+        "target_slots": dict(slots),
+        "total_teams": len(rose),
+        "total_players": total_players,
+        "complete_teams": complete_teams,
+        "duplicates": duplicates,
+        "teams": teams_report,
+        "warnings": warnings,
+        "errors": errors,
+    }

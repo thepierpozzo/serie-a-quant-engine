@@ -296,6 +296,19 @@ def main() -> None:
     with st.sidebar:
         st.markdown('<div class="q-sidebar-section">📊 Stato Lega</div>', unsafe_allow_html=True)
         league_labels = {f.stem: f for f in roster_files}
+        pending_league = st.session_state.pop("pending_league_select", None)
+        if pending_league and pending_league in league_labels:
+            st.session_state["sidebar_league_select"] = pending_league
+        elif (
+            "sidebar_league_select" in st.session_state
+            and st.session_state["sidebar_league_select"] not in league_labels
+        ):
+            st.session_state["sidebar_league_select"] = next(iter(league_labels.keys()))
+
+        pending_toast = st.session_state.pop("pending_league_toast", None)
+        if pending_toast:
+            st.toast(pending_toast)
+
         selected_league_stem = st.selectbox(
             "Lega attiva",
             options=list(league_labels.keys()),
@@ -373,11 +386,21 @@ def main() -> None:
         teams_available = list(roster_data.get("rose", {}).keys())
         default_team = roster_data.get("squadra_utente")
         default_team_idx = teams_available.index(default_team) if default_team in teams_available else 0
+        team_select_key = f"sidebar_team_select_{selected_league_stem}"
+        pending_team_reset = st.session_state.pop("pending_team_reset", False)
+        if teams_available and (
+            pending_team_reset
+            or (
+                team_select_key in st.session_state
+                and st.session_state[team_select_key] not in teams_available
+            )
+        ):
+            st.session_state[team_select_key] = teams_available[default_team_idx]
         active_team = st.selectbox(
             "Squadra attiva",
             options=teams_available,
             index=default_team_idx,
-            key=f"sidebar_team_select_{selected_league_stem}",
+            key=team_select_key,
         )
 
         modificatore_difesa = st.toggle(
@@ -511,6 +534,8 @@ def main() -> None:
             active_team=active_team,
             league_summary=league_summary,
             on_rosters_changed=_clear_all_caches,
+            is_demo_mode=is_demo_mode,
+            all_roster_files=roster_files,
         )
 
     with tab3:
