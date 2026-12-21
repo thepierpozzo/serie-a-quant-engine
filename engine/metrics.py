@@ -19,6 +19,8 @@ from engine.ingestion import (
     _normalize_text,
     _parse_fantacalcio_name,
     _score_name_match,
+    normalize_player_name_key,
+    reconstruct_listone_stats_from_voti,
 )
 from engine.injuries import (
     DEFAULT_INFORTUNI_PATH,
@@ -101,7 +103,7 @@ VOLATILITY_PRIOR_K: float = 5.0
 
 
 def _standardize_base_columns(df: pd.DataFrame) -> pd.DataFrame:
-    """Normalizza i nomi colonna base del listone (PV, MV, FM) mantenendo gli altri."""
+    """Normalizza i nomi colonna base del listone (PV, MV, FM, Id) senza mai sollevare KeyError."""
     out = df.copy()
     rename_map: dict[str, str] = {}
     if "Pv" in out.columns and "PV" not in out.columns:
@@ -115,10 +117,24 @@ def _standardize_base_columns(df: pd.DataFrame) -> pd.DataFrame:
 
     out["R"] = out["R"].astype(str).str.strip().str.upper()
     out = out[out["R"].isin(CLASSIC_ROLES)].copy()
+    if "PV" not in out.columns:
+        out["PV"] = 0
+    if "MV" not in out.columns:
+        out["MV"] = 0.0
+    if "FM" not in out.columns:
+        out["FM"] = 0.0
     out["PV"] = pd.to_numeric(out["PV"], errors="coerce").fillna(0).astype(int)
     out["MV"] = pd.to_numeric(out["MV"], errors="coerce").fillna(0.0).astype(float)
     out["FM"] = pd.to_numeric(out["FM"], errors="coerce").fillna(0.0).astype(float)
-    return out.reset_index(drop=True)
+    out = out.reset_index(drop=True)
+    if "Id" not in out.columns:
+        out["Id"] = np.arange(900_001, 900_001 + len(out), dtype=int)
+    else:
+        fallback_ids = pd.Series(np.arange(900_001, 900_001 + len(out), dtype=int), index=out.index)
+        out["Id"] = pd.to_numeric(out["Id"], errors="coerce").fillna(fallback_ids).astype(int)
+    if "listone_source" not in out.columns:
+        out["listone_source"] = "fantacalcio"
+    return out
 
 
 def detect_current_matchday(
@@ -222,17 +238,23 @@ def compute_historical_metrics(
     hist["season_w"] = hist["Anno"].astype(int).map(year_weight_map).astype(float)
     hist["Rp_num"] = pd.to_numeric(hist["Rp"], errors="coerce").fillna(0.0) if "Rp" in hist.columns else 0.0
 
-    # Aggregazione per Id (chiave primaria stabile) e per Nome (fallback)
+    # Aggregazione per Id (chiave primaria stabile), Nome esatto e chiave normalizzata
     by_id: dict[int, list[dict[str, Any]]] = {}
     by_name: dict[str, list[dict[str, Any]]] = {}
+    by_norm_name: dict[str, list[dict[str, Any]]] = {}
     for row in hist[["Id", "Nome", "PV", "MV", "FM", "Rp_num", "season_w"]].to_dict(orient="records"):
         by_id.setdefault(int(row["Id"]), []).append(row)
-        by_name.setdefault(str(row["Nome"]).strip().lower(), []).append(row)
+        raw_nm = str(row["Nome"]).strip().lower()
+        by_name.setdefault(raw_nm, []).append(row)
+        norm_nm = normalize_player_name_key(raw_nm)
+        if norm_nm:
+            by_norm_name.setdefault(norm_nm, []).append(row)
 
     for idx, row in enumerate(listone_df[["Id", "Nome", "R"]].to_dict(orient="records")):
         pid = int(row["Id"])
         pname = str(row["Nome"]).strip().lower()
-        records = by_id.get(pid) or by_name.get(pname)
+        pnorm = normalize_player_name_key(pname)
+        records = by_id.get(pid) or by_name.get(pname) or (by_norm_name.get(pnorm) if pnorm else None)
         if not records:
             continue
 
@@ -311,6 +333,7 @@ def compute_forma_and_trend(
 
     recent_by_id: dict[int, np.ndarray] = {}
     recent_by_name: dict[str, np.ndarray] = {}
+    recent_by_norm_name: dict[str, np.ndarray] = {}
 
     if voti_giornate_df is not None and not voti_giornate_df.empty:
         valid = voti_giornate_df.copy()
@@ -326,12 +349,19 @@ def compute_forma_and_trend(
             vals = grp["Fantavoto"].to_numpy(dtype=float)[-5:]
             if len(vals) > 0:
                 recent_by_name[str(pname)] = vals
+        for pnorm, grp in valid.groupby(valid["Nome"].astype(str).map(normalize_player_name_key)):
+            if not pnorm:
+                continue
+            vals = grp["Fantavoto"].to_numpy(dtype=float)[-5:]
+            if len(vals) > 0:
+                recent_by_norm_name[str(pnorm)] = vals
 
     hfm_vals = hmv_hfm_df["hFM"].to_numpy(dtype=float)
 
     for idx, row in enumerate(listone_df[["Id", "Nome", "R", "PV", "FM"]].to_dict(orient="records")):
         pid = int(row["Id"])
         pname = str(row["Nome"]).strip().lower()
+        pnorm = normalize_player_name_key(pname)
         role = str(row["R"])
         pv = int(row["PV"])
         fm = float(row["FM"])
@@ -339,6 +369,8 @@ def compute_forma_and_trend(
         vals = recent_by_id.get(pid)
         if vals is None:
             vals = recent_by_name.get(pname)
+        if vals is None and pnorm:
+            vals = recent_by_norm_name.get(pnorm)
 
         if vals is not None and len(vals) > 0:
             raw_forma = _ema_last(vals, alpha=EMA_ALPHA)
@@ -430,6 +462,8 @@ def compute_volatility(
     mv_by_id: dict[int, np.ndarray] = {}
     fm_by_name: dict[str, np.ndarray] = {}
     mv_by_name: dict[str, np.ndarray] = {}
+    fm_by_norm_name: dict[str, np.ndarray] = {}
+    mv_by_norm_name: dict[str, np.ndarray] = {}
 
     if "Id" in valid.columns:
         for pid, grp in valid.groupby("Id"):
@@ -448,6 +482,15 @@ def compute_volatility(
                 fm_by_name[str(pname)] = fv_vals
             if len(mv_vals) >= 2:
                 mv_by_name[str(pname)] = mv_vals
+        for pnorm, grp in valid.groupby(valid["Nome"].astype(str).map(normalize_player_name_key)):
+            if not pnorm:
+                continue
+            fv_vals = pd.to_numeric(grp["Fantavoto"], errors="coerce").dropna().to_numpy(dtype=float)
+            mv_vals = pd.to_numeric(grp["Voto"], errors="coerce").dropna().to_numpy(dtype=float)
+            if len(fv_vals) >= 2:
+                fm_by_norm_name[str(pnorm)] = fv_vals
+            if len(mv_vals) >= 2:
+                mv_by_norm_name[str(pnorm)] = mv_vals
 
     has_id = "Id" in listone_df.columns
     for idx, row in enumerate(listone_df.to_dict(orient="records")):
@@ -457,10 +500,13 @@ def compute_volatility(
 
         pid = int(row["Id"]) if has_id and pd.notna(row.get("Id")) else None
         pname = str(row.get("Nome", "")).strip().lower()
+        pnorm = normalize_player_name_key(pname)
 
         fv_vals = fm_by_id.get(pid) if pid is not None else None
         if fv_vals is None:
             fv_vals = fm_by_name.get(pname)
+        if fv_vals is None and pnorm:
+            fv_vals = fm_by_norm_name.get(pnorm)
         if fv_vals is not None and len(fv_vals) >= 2:
             n_i = float(len(fv_vals))
             s_sq = float(np.var(fv_vals, ddof=1))
@@ -469,6 +515,8 @@ def compute_volatility(
         mv_vals = mv_by_id.get(pid) if pid is not None else None
         if mv_vals is None:
             mv_vals = mv_by_name.get(pname)
+        if mv_vals is None and pnorm:
+            mv_vals = mv_by_norm_name.get(pnorm)
         if mv_vals is not None and len(mv_vals) >= 2:
             n_i = float(len(mv_vals))
             s_sq = float(np.var(mv_vals, ddof=1))
@@ -1659,6 +1707,28 @@ def compute_all_metrics(
         - Dizionario `metadata` con `G`, `understat_active`, `budget_asta`, `num_squadre`,
           conteggi infermeria, diffidati, rigoristi e probabili smart.
     """
+    # Ricostruisce automaticamente PV/MV/FM e bonus/malus se il listone ne è sprovvisto (es. FantaMaster)
+    pv_existing_col = "PV" if "PV" in listone_df.columns else ("Pv" if "Pv" in listone_df.columns else None)
+    listone_src_hint = (
+        str(listone_df["listone_source"].dropna().iloc[0]).strip().lower()
+        if "listone_source" in listone_df.columns and listone_df["listone_source"].notna().any()
+        else "fantacalcio"
+    )
+    all_pv_zero = (
+        bool(pv_existing_col is None)
+        or (
+            not listone_df.empty
+            and pd.to_numeric(listone_df[pv_existing_col], errors="coerce").fillna(0).eq(0).all()
+        )
+    )
+    needs_recon = (
+        pv_existing_col is None
+        or bool(listone_df.attrs.get("needs_stats_reconstruction"))
+        or (listone_src_hint == "fantamaster" and all_pv_zero)
+    )
+    if needs_recon and voti_giornate_df is not None and not voti_giornate_df.empty:
+        listone_df = reconstruct_listone_stats_from_voti(listone_df, voti_giornate_df)
+
     df = _standardize_base_columns(listone_df)
     g = detect_current_matchday(df, voti_giornate_df) if current_g is None else int(np.clip(current_g, 1, N_TOT))
 
@@ -1792,8 +1862,16 @@ def compute_all_metrics(
     rigoristi_rank1_count = int((df["rigorista_rank"] == 1).sum())
     fotmob_xi_covered = int((df["fotmob_xi_status"] != "Sconosciuto").sum())
 
+    listone_source = (
+        str(df["listone_source"].dropna().iloc[0]).strip().lower()
+        if "listone_source" in df.columns and df["listone_source"].notna().any()
+        else "fantacalcio"
+    )
+    df["listone_source"] = listone_source
+
     metadata: dict[str, Any] = {
         "G": g,
+        "listone_source": listone_source,
         "understat_active": understat_active,
         "advanced_source": effective_source,
         "fia_players_active": fia_players_active,

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import io
 import json
 import logging
 import re
@@ -195,6 +196,22 @@ def _normalize_text(text: str) -> str:
     return re.sub(r"\s+", " ", cleaned).strip()
 
 
+def normalize_player_name_key(name: str) -> str:
+    """Normalizza un nome giocatore per join robusti tra fonti (FantaMaster ↔ Fantacalcio).
+
+    Rimuove accenti, apostrofi (`N'Dicka` == `Ndicka`), punti finali sulle iniziali
+    (`Martinez L.` == `Martinez L`), trattini e spazi doppi.
+    """
+    if not name or (isinstance(name, float) and pd.isna(name)):
+        return ""
+    transliterated = str(name).translate(_EXTRA_ASCII_MAP)
+    decomposed = unicodedata.normalize("NFKD", transliterated)
+    ascii_str = "".join(ch for ch in decomposed if not unicodedata.combining(ch))
+    no_apostrophes = re.sub(r"['’`]", "", ascii_str)
+    cleaned = re.sub(r"[^a-zA-Z0-9\s]", " ", no_apostrophes).lower()
+    return re.sub(r"\s+", " ", cleaned).strip()
+
+
 # Nomi canonici Fantacalcio.it per le squadre di Serie A
 CANONICAL_SERIE_A_TEAMS: dict[str, str] = {
     "atalanta": "Atalanta",
@@ -280,6 +297,374 @@ def _parse_fantacalcio_name(name: str) -> tuple[str, list[str]]:
     return surname, initials
 
 
+_ROLE_ALIASES: dict[str, str] = {
+    "P": "P",
+    "POR": "P",
+    "PORTIERE": "P",
+    "D": "D",
+    "DIF": "D",
+    "DIFENSORE": "D",
+    "C": "C",
+    "CEN": "C",
+    "CC": "C",
+    "CENTROCAMPISTA": "C",
+    "A": "A",
+    "ATT": "A",
+    "ATTACCANTE": "A",
+}
+
+
+def _parse_bool_flag(val: Any) -> bool:
+    """Converte flag Excel testuali (`SI`/`NO`, `YES`/`NO`, `1`/`0`, bool) in booleano."""
+    if val is None or (isinstance(val, float) and pd.isna(val)):
+        return False
+    if isinstance(val, bool):
+        return val
+    if isinstance(val, (int, float)):
+        return val != 0
+    s = _normalize_text(str(val))
+    return s in ("si", "s", "yes", "y", "true", "1")
+
+
+def _normalize_classic_role(raw: Any) -> str:
+    """Normalizza un ruolo Classic (`P`, `D`, `C`, `A`) gestendo forme estese."""
+    if raw is None or (isinstance(raw, float) and pd.isna(raw)):
+        return ""
+    key = str(raw).strip().upper()
+    return _ROLE_ALIASES.get(key, key)
+
+
+def _read_listone_raw_rows(source: Path | str | bytes | Any) -> tuple[str, pd.DataFrame]:
+    """Legge il titolo in riga 0 e la tabella listone da percorso file o buffer in memoria."""
+    raw_bytes: bytes
+    if isinstance(source, (str, Path)):
+        file_path = Path(source)
+        if not file_path.exists():
+            raise FileNotFoundError(f"Listone non trovato: {file_path}")
+        raw_bytes = file_path.read_bytes()
+    elif isinstance(source, (bytes, bytearray)):
+        raw_bytes = bytes(source)
+    elif hasattr(source, "getvalue"):
+        raw_bytes = bytes(source.getvalue())
+    elif hasattr(source, "read"):
+        if hasattr(source, "seek"):
+            try:
+                source.seek(0)
+            except Exception:
+                pass
+        raw_bytes = bytes(source.read())
+    else:
+        raise TypeError(f"Sorgente listone non supportata: {type(source)!r}")
+
+    if not raw_bytes:
+        raise ValueError("Il file Excel del listone è vuoto.")
+
+    wb = openpyxl.load_workbook(io.BytesIO(raw_bytes), data_only=True, read_only=True)
+    try:
+        sheet_name = "Tutti" if "Tutti" in wb.sheetnames else wb.sheetnames[0]
+        ws = wb[sheet_name]
+        rows = [list(r) for r in ws.iter_rows(values_only=True)]
+    finally:
+        wb.close()
+
+    if not rows:
+        return "", pd.DataFrame()
+
+    row0_tokens = [str(c).strip() for c in rows[0] if c is not None and str(c).strip()]
+    title_text = " ".join(row0_tokens)
+
+    def _row_has_nome(row: list[Any]) -> bool:
+        return any(str(c).strip().lower() == "nome" for c in row if c is not None)
+
+    if len(rows) >= 2 and _row_has_nome(rows[1]):
+        header_idx = 1
+    elif _row_has_nome(rows[0]):
+        header_idx = 0
+        title_text = ""
+    else:
+        header_idx = 1 if len(rows) >= 2 else 0
+
+    raw_header = rows[header_idx]
+    headers: list[str] = []
+    seen_cols: dict[str, int] = {}
+    for idx, cell in enumerate(raw_header):
+        col = str(cell).strip() if cell is not None and str(cell).strip() else f"Unnamed_{idx}"
+        if col in seen_cols:
+            seen_cols[col] += 1
+            col = f"{col}_{seen_cols[col]}"
+        else:
+            seen_cols[col] = 0
+        headers.append(col)
+
+    data_rows = rows[header_idx + 1 :]
+    padded_rows: list[list[Any]] = []
+    n_cols = len(headers)
+    for r in data_rows:
+        if len(r) < n_cols:
+            padded_rows.append(list(r) + [None] * (n_cols - len(r)))
+        else:
+            padded_rows.append(list(r[:n_cols]))
+
+    return title_text, pd.DataFrame(padded_rows, columns=headers)
+
+
+def _clean_fantamaster_df(df: pd.DataFrame) -> pd.DataFrame:
+    """Converte il DataFrame grezzo FantaMaster nello schema canonico interno."""
+    work = df.copy()
+    work.columns = [str(c).strip() for c in work.columns]
+    cols_lower = {c.lower(): c for c in work.columns}
+
+    work = work.dropna(how="all")
+
+    out = pd.DataFrame(index=work.index)
+    if "nome" in cols_lower:
+        out["Nome"] = work[cols_lower["nome"]].fillna("").astype(str).str.strip()
+    else:
+        out["Nome"] = ""
+
+    if "squadra" in cols_lower:
+        out["Squadra"] = (
+            work[cols_lower["squadra"]]
+            .fillna("")
+            .astype(str)
+            .str.strip()
+            .map(canonical_team_name)
+        )
+    else:
+        out["Squadra"] = ""
+
+    if "ruolo" in cols_lower:
+        out["R"] = work[cols_lower["ruolo"]].map(_normalize_classic_role)
+    elif "r" in cols_lower:
+        out["R"] = work[cols_lower["r"]].map(_normalize_classic_role)
+    else:
+        out["R"] = ""
+
+    out = out[(out["Nome"] != "") & (out["R"].isin(CLASSIC_ROLES))].copy()
+    work_aligned = work.loc[out.index]
+
+    if "rm" in cols_lower:
+        out["Rm"] = work_aligned[cols_lower["rm"]].fillna("").astype(str).str.strip()
+    else:
+        out["Rm"] = ""
+
+    if "quotazione" in cols_lower:
+        qta = pd.to_numeric(work_aligned[cols_lower["quotazione"]], errors="coerce").fillna(0.0).astype(float)
+    elif "qt.a" in cols_lower:
+        qta = pd.to_numeric(work_aligned[cols_lower["qt.a"]], errors="coerce").fillna(0.0).astype(float)
+    else:
+        qta = pd.Series(0.0, index=out.index, dtype=float)
+    out["Qt.A"] = qta
+
+    if "qt.i" in cols_lower:
+        out["Qt.I"] = (
+            pd.to_numeric(work_aligned[cols_lower["qt.i"]], errors="coerce")
+            .fillna(qta)
+            .astype(float)
+        )
+    else:
+        out["Qt.I"] = qta.copy()
+
+    if "trequartista" in cols_lower:
+        out["Trequartista"] = work_aligned[cols_lower["trequartista"]].map(_parse_bool_flag).astype(bool)
+
+    out = out.reset_index(drop=True)
+    if "id" in cols_lower:
+        ids = pd.to_numeric(work_aligned[cols_lower["id"]].reset_index(drop=True), errors="coerce")
+        fallback_ids = pd.Series(range(900_001, 900_001 + len(out)), dtype=int)
+        out["Id"] = ids.fillna(fallback_ids).astype(int)
+    else:
+        out["Id"] = np.arange(900_001, 900_001 + len(out), dtype=int)
+
+    # Preserva eventuali colonne statistiche già presenti nel file (es. esportazioni miste)
+    for stat_col in ("Pv", "PV", "Mv", "MV", "Fm", "FM", "Gf", "Gs", "Rp", "Rc", "R+", "R-", "Rs", "Ass", "Amm", "Esp", "Au"):
+        if stat_col.lower() in cols_lower and stat_col not in out.columns:
+            src_col = cols_lower[stat_col.lower()]
+            vals = work_aligned[src_col].reset_index(drop=True)
+            if stat_col in ("Mv", "MV", "Fm", "FM"):
+                out[stat_col] = pd.to_numeric(vals, errors="coerce").fillna(0.0).astype(float)
+            else:
+                out[stat_col] = pd.to_numeric(vals, errors="coerce").fillna(0).astype(int)
+
+    out["listone_source"] = "fantamaster"
+    preferred = ["Id", "R", "Rm", "Nome", "Squadra", "Qt.A", "Qt.I"]
+    if "Trequartista" in out.columns:
+        preferred.append("Trequartista")
+    remaining = [c for c in out.columns if c not in preferred]
+    return out[preferred + remaining]
+
+
+def reconstruct_listone_stats_from_voti(
+    listone_df: pd.DataFrame,
+    voti_giornate_df: pd.DataFrame | None,
+) -> pd.DataFrame:
+    """Ricostruisce `PV`, `MV`, `FM` e bonus/malus dai voti giornate quando mancano nel listone.
+
+    Usa `normalize_player_name_key` con disambiguazione per `Squadra` (e fallback univoco
+    per nome normalizzato o solo cognome nella stessa squadra).
+    """
+    out = listone_df.copy()
+    use_upper = ("PV" in out.columns) and ("Pv" not in out.columns)
+    pv_col = "PV" if use_upper else "Pv"
+    mv_col = "MV" if use_upper else "Mv"
+    fm_col = "FM" if use_upper else "Fm"
+
+    int_stat_cols = (pv_col, "Gf", "Gs", "Rp", "Rc", "R+", "R-", "Rs", "Ass", "Amm", "Esp", "Au")
+    float_stat_cols = (mv_col, fm_col)
+
+    for col in int_stat_cols:
+        if col not in out.columns:
+            out[col] = 0
+        else:
+            out[col] = pd.to_numeric(out[col], errors="coerce").fillna(0).astype(int)
+
+    for col in float_stat_cols:
+        if col not in out.columns:
+            out[col] = 0.0
+        else:
+            out[col] = pd.to_numeric(out[col], errors="coerce").fillna(0.0).astype(float)
+
+    if voti_giornate_df is None or voti_giornate_df.empty:
+        out.attrs["needs_stats_reconstruction"] = True
+        return out
+
+    vg = voti_giornate_df.copy()
+    if "Nome" not in vg.columns:
+        out.attrs["needs_stats_reconstruction"] = True
+        return out
+
+    vg["_norm_name"] = vg["Nome"].astype(str).map(normalize_player_name_key)
+    vg["_norm_team"] = (
+        vg["Squadra"].astype(str).map(_normalize_team) if "Squadra" in vg.columns else ""
+    )
+    vg = vg[vg["_norm_name"] != ""].copy()
+    if vg.empty:
+        out.attrs["needs_stats_reconstruction"] = True
+        return out
+
+    for num_col in ("Gf", "Gs", "Rp", "Rs", "Rf", "Au", "Amm", "Esp", "Ass"):
+        if num_col not in vg.columns:
+            vg[num_col] = 0
+        else:
+            vg[num_col] = pd.to_numeric(vg[num_col], errors="coerce").fillna(0).astype(int)
+
+    if "Voto" in vg.columns:
+        vg["_voto_num"] = pd.to_numeric(vg["Voto"], errors="coerce")
+    else:
+        vg["_voto_num"] = np.nan
+
+    if "Fantavoto" in vg.columns:
+        vg["_fv_num"] = pd.to_numeric(vg["Fantavoto"], errors="coerce")
+    else:
+        vg["_fv_num"] = vg["_voto_num"]
+
+    if "ha_voto" in vg.columns:
+        vg["_ha_voto"] = vg["ha_voto"].astype(bool) & vg["_voto_num"].notna()
+    else:
+        vg["_ha_voto"] = vg["_voto_num"].notna()
+
+    has_vg_id = "Id" in vg.columns
+
+    # Aggrega statistiche per coppia (norm_name, norm_team)
+    stats_by_name_team: dict[tuple[str, str], dict[str, Any]] = {}
+    name_to_keys: dict[str, list[tuple[str, str]]] = {}
+    surname_team_to_keys: dict[tuple[str, str], list[tuple[str, str]]] = {}
+
+    for (n_key, t_key), grp in vg.groupby(["_norm_name", "_norm_team"], sort=False):
+        scored = grp[grp["_ha_voto"]]
+        pv_val = int(len(scored))
+        mv_val = round(float(scored["_voto_num"].mean()), 2) if pv_val > 0 else 0.0
+        fv_valid = scored["_fv_num"].dropna()
+        fm_val = round(float(fv_valid.mean()), 2) if len(fv_valid) > 0 else mv_val
+
+        gf_action = int(grp["Gf"].sum())
+        rf_val = int(grp["Rf"].sum())
+        rs_val = int(grp["Rs"].sum())
+        rp_val = int(grp["Rp"].sum())
+        gs_val = int(grp["Gs"].sum())
+        ass_val = int(grp["Ass"].sum())
+        amm_val = int(grp["Amm"].sum())
+        esp_val = int(grp["Esp"].sum())
+        au_val = int(grp["Au"].sum())
+
+        real_id: int | None = None
+        if has_vg_id:
+            id_vals = pd.to_numeric(grp["Id"], errors="coerce").dropna()
+            if not id_vals.empty:
+                real_id = int(id_vals.iloc[-1])
+
+        agg = {
+            pv_col: pv_val,
+            mv_col: mv_val,
+            fm_col: fm_val,
+            "Gf": gf_action + rf_val,
+            "Gs": gs_val,
+            "Rp": rp_val,
+            "Rc": rf_val + rs_val,
+            "R+": rf_val,
+            "R-": rs_val,
+            "Rs": rs_val,
+            "Ass": ass_val,
+            "Amm": amm_val,
+            "Esp": esp_val,
+            "Au": au_val,
+            "_real_id": real_id,
+        }
+        pair = (str(n_key), str(t_key))
+        stats_by_name_team[pair] = agg
+        name_to_keys.setdefault(str(n_key), []).append(pair)
+        surname_tok = str(n_key).split()[0] if str(n_key).split() else ""
+        if surname_tok:
+            surname_team_to_keys.setdefault((surname_tok, str(t_key)), []).append(pair)
+
+    used_ids: set[int] = set()
+    if "Id" in out.columns:
+        for raw_id in pd.to_numeric(out["Id"], errors="coerce").dropna().tolist():
+            if int(raw_id) < 900_000:
+                used_ids.add(int(raw_id))
+
+    for idx in out.index:
+        nm_key = normalize_player_name_key(str(out.at[idx, "Nome"]))
+        tm_key = _normalize_team(str(out.at[idx, "Squadra"])) if "Squadra" in out.columns else ""
+        if not nm_key:
+            continue
+
+        matched_agg: dict[str, Any] | None = None
+        pair = (nm_key, tm_key)
+        if pair in stats_by_name_team:
+            matched_agg = stats_by_name_team[pair]
+        else:
+            candidates = name_to_keys.get(nm_key, [])
+            if len(candidates) == 1:
+                matched_agg = stats_by_name_team[candidates[0]]
+            elif " " not in nm_key and tm_key:
+                # Fallback univoco per cognome singolo nella stessa squadra (es. "Martinez" se unico)
+                sur_cands = surname_team_to_keys.get((nm_key, tm_key), [])
+                if len(sur_cands) == 1:
+                    matched_agg = stats_by_name_team[sur_cands[0]]
+
+        if matched_agg is None:
+            continue
+
+        for col in int_stat_cols:
+            out.at[idx, col] = int(matched_agg[col])
+        for col in float_stat_cols:
+            out.at[idx, col] = float(matched_agg[col])
+
+        real_id = matched_agg["_real_id"]
+        if (
+            real_id is not None
+            and "Id" in out.columns
+            and int(pd.to_numeric(out.at[idx, "Id"], errors="coerce") or 0) >= 900_000
+            and real_id not in used_ids
+        ):
+            out.at[idx, "Id"] = int(real_id)
+            used_ids.add(int(real_id))
+
+    out.attrs["needs_stats_reconstruction"] = False
+    return out
+
+
 def _clean_fantacalcio_stats_df(df: pd.DataFrame) -> pd.DataFrame:
     """Pulizia comune per listone corrente e file storico Fantacalcio.it."""
     df = df.copy()
@@ -292,7 +677,7 @@ def _clean_fantacalcio_stats_df(df: pd.DataFrame) -> pd.DataFrame:
         df = df.dropna(subset=["Id"])
 
     if "R" in df.columns:
-        df["R"] = df["R"].astype(str).str.strip().str.upper()
+        df["R"] = df["R"].map(_normalize_classic_role)
         df = df[df["R"].isin(CLASSIC_ROLES)]
 
     for str_col in ("Rm", "Nome", "Squadra"):
@@ -303,28 +688,54 @@ def _clean_fantacalcio_stats_df(df: pd.DataFrame) -> pd.DataFrame:
         if col in df.columns:
             df[col] = pd.to_numeric(df[col], errors="coerce").fillna(0).astype(int)
 
-    for col in LISTONE_FLOAT_COLS:
+    for col in LISTONE_FLOAT_COLS + ("Qt.A", "Qt.I"):
         if col in df.columns:
             df[col] = pd.to_numeric(df[col], errors="coerce").fillna(0.0).astype(float)
 
-    return df.reset_index(drop=True)
+    df = df.reset_index(drop=True)
+    if "Id" not in df.columns:
+        df["Id"] = np.arange(900_001, 900_001 + len(df), dtype=int)
+    return df
 
 
-def load_listone(path: Path | str = DEFAULT_LISTONE_PATH) -> pd.DataFrame:
-    """Carica e pulisce il listone corrente di Fantacalcio.it (solo ruoli Classic).
+def load_listone(
+    path: Path | str | bytes | Any = DEFAULT_LISTONE_PATH,
+    voti_giornate_df: pd.DataFrame | None = None,
+) -> pd.DataFrame:
+    """Carica e pulisce il listone corrente (Fantacalcio.it o FantaMaster, solo ruoli Classic).
 
     Args:
-        path: Percorso al file Excel del listone (foglio 'Tutti', header riga 2).
+        path: Percorso al file Excel del listone oppure buffer `bytes`/`BytesIO`.
+        voti_giornate_df: Se il listone non contiene `Pv`/`Mv`/`Fm` (es. FantaMaster o
+            Quotazioni Fantacalcio.it), ricostruisce le statistiche dai voti giornate.
 
     Returns:
-        DataFrame pulito con i soli ruoli Classic ('P', 'D', 'C', 'A').
+        DataFrame pulito con i soli ruoli Classic ('P', 'D', 'C', 'A') e colonna `listone_source`.
     """
-    file_path = Path(path)
-    if not file_path.exists():
-        raise FileNotFoundError(f"Listone non trovato: {file_path}")
+    title_text, raw_df = _read_listone_raw_rows(path)
+    title_lower = title_text.lower()
+    cols_lower = {str(c).strip().lower() for c in raw_df.columns}
 
-    df = pd.read_excel(file_path, sheet_name="Tutti", header=1, engine="openpyxl")
-    return _clean_fantacalcio_stats_df(df)
+    is_fantamaster = (
+        "fantamaster" in title_lower
+        or {"nome", "squadra", "ruolo", "quotazione"}.issubset(cols_lower)
+    )
+
+    if is_fantamaster:
+        cleaned = _clean_fantamaster_df(raw_df)
+    else:
+        cleaned = _clean_fantacalcio_stats_df(raw_df)
+        cleaned["listone_source"] = "fantacalcio"
+
+    has_core_stats = (
+        ({"Pv", "Mv", "Fm"}.issubset(cleaned.columns))
+        or ({"PV", "MV", "FM"}.issubset(cleaned.columns))
+    )
+    if not has_core_stats:
+        cleaned = reconstruct_listone_stats_from_voti(cleaned, voti_giornate_df)
+    else:
+        cleaned.attrs["needs_stats_reconstruction"] = False
+    return cleaned
 
 
 def load_storico(storico_dir: Path | str = DEFAULT_STORICO_DIR) -> pd.DataFrame:
@@ -2175,6 +2586,13 @@ def run_ingestion(
     listone_df = load_listone()
     storico_df = load_storico()
     voti_df = load_voti_giornate()
+    if bool(listone_df.attrs.get("needs_stats_reconstruction")) and not voti_df.empty:
+        listone_df = reconstruct_listone_stats_from_voti(listone_df, voti_df)
+    listone_source = (
+        str(listone_df["listone_source"].dropna().iloc[0]).strip().lower()
+        if "listone_source" in listone_df.columns and listone_df["listone_source"].notna().any()
+        else "fantacalcio"
+    )
     advanced_df, advanced_source = load_advanced_stats(
         force_refresh_understat=force_refresh_understat,
         force_refresh_fotmob=force_refresh_fotmob,
@@ -2186,6 +2604,7 @@ def run_ingestion(
         verbose=verbose,
     )
     merged_df["advanced_source"] = advanced_source
+    merged_df["listone_source"] = listone_source
 
     roster_payload: dict[str, Any] = {"rose": {}}
     should_parse_raw_rose = not DEFAULT_ROSTER_JSON_PATH.exists()
@@ -2223,6 +2642,7 @@ def run_ingestion(
         "voti_giornate": voti_df,
         "understat": advanced_df,
         "advanced_source": advanced_source,
+        "listone_source": listone_source,
         "name_mapping": name_mapping,
         "rosters": roster_payload,
     }

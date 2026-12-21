@@ -133,6 +133,17 @@ def _clear_all_caches() -> None:
     st.cache_data.clear()
 
 
+def _detect_listone_source(master_df: pd.DataFrame) -> str:
+    """Rileva il formato del listone (`fantamaster` o `fantacalcio`)."""
+    if "listone_source" in master_df.columns and master_df["listone_source"].notna().any():
+        val = str(master_df["listone_source"].dropna().iloc[0]).strip().lower()
+        if val in ("fantamaster", "fantacalcio"):
+            return val
+    if "Trequartista" in master_df.columns:
+        return "fantamaster"
+    return "fantacalcio"
+
+
 def _detect_advanced_source(master_df: pd.DataFrame) -> str:
     if "advanced_source" in master_df.columns and master_df["advanced_source"].notna().any():
         return str(master_df["advanced_source"].dropna().iloc[0]).strip().lower()
@@ -210,6 +221,7 @@ def main() -> None:
         st.markdown('<div class="q-sidebar-section">📂 Sorgenti Dati</div>', unsafe_allow_html=True)
         if is_demo_mode:
             st.info("🧪 **Demo Mode — Synthetic Dataset**")
+        listone_source_slot = st.container()
 
         refresh_btn = st.button(
             "🔄 Aggiorna Dataset Settimanale",
@@ -226,7 +238,7 @@ def main() -> None:
 
         with st.expander("📥 Carica nuovi Excel settimanali", expanded=False):
             up_listone = st.file_uploader(
-                "Listone Statistiche (listone_corrente.xlsx)",
+                "Listone (Fantacalcio.it / FantaMaster — listone_corrente.xlsx)",
                 type=["xlsx"],
                 key="upload_listone_xlsx",
             )
@@ -287,6 +299,18 @@ def main() -> None:
         demo_mutated = True
 
     adv_source = _detect_advanced_source(master_df)
+    listone_source = _detect_listone_source(master_df)
+    listone_badge_label = "🟣 Listone: FantaMaster" if listone_source == "fantamaster" else "🟢 Listone: Fantacalcio.it"
+    listone_badge_color = "#A855F7" if listone_source == "fantamaster" else "#10B981"
+    listone_badge_bg = "rgba(168, 85, 247, 0.14)" if listone_source == "fantamaster" else "rgba(16, 185, 129, 0.14)"
+    with listone_source_slot:
+        st.markdown(
+            f'<div style="display:inline-block;padding:3px 10px;border-radius:999px;'
+            f'background:{listone_badge_bg};color:{listone_badge_color};'
+            f'border:1px solid {listone_badge_color}55;font-size:0.78rem;font-weight:700;'
+            f'margin-bottom:6px;">{listone_badge_label}</div>',
+            unsafe_allow_html=True,
+        )
     last_updated_str = dt.datetime.fromtimestamp(parquet_mtime).strftime("%d/%m/%Y %H:%M")
 
     if not roster_files:
@@ -460,6 +484,7 @@ def main() -> None:
 
         with st.expander("⚙️ Dettagli Pipeline & Cache", expanded=False):
             st.markdown(
+                f"- **Formato Listone**: {listone_badge_label}\n"
                 f"- **Sorgente xG/xA**: {us_badge}{match_line}\n"
                 f"- **FIA Allenatori**: {fia_badge}\n"
                 f"- **Calendario Matchup**: {cal_badge}\n"

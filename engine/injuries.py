@@ -25,6 +25,7 @@ from engine.ingestion import (
     _parse_fantacalcio_name,
     _score_name_match,
     canonical_team_name,
+    normalize_player_name_key,
 )
 
 logger = logging.getLogger(__name__)
@@ -642,26 +643,33 @@ def detect_disciplinary_suspensions(
     latest["_esp"] = pd.to_numeric(latest["Esp"], errors="coerce").fillna(0).astype(int) if "Esp" in latest.columns else 0
     latest["_amm"] = pd.to_numeric(latest["Amm"], errors="coerce").fillna(0).astype(int) if "Amm" in latest.columns else 0
 
-    # Aggrega per giocatore nell'ultima giornata (per Id e per Nome lower)
+    # Aggrega per giocatore nell'ultima giornata (per Id, Nome lower e chiave normalizzata)
     esp_by_id: set[int] = set()
     amm_by_id: set[int] = set()
     esp_by_name: set[str] = set()
     amm_by_name: set[str] = set()
+    esp_by_norm: set[str] = set()
+    amm_by_norm: set[str] = set()
     has_latest_id = "Id" in latest.columns
 
     for rec in latest.to_dict(orient="records"):
         nm_l = str(rec.get("Nome", "")).strip().lower()
+        nm_norm = normalize_player_name_key(nm_l)
         pid = int(rec["Id"]) if has_latest_id and pd.notna(rec.get("Id")) else None
         if int(rec["_esp"]) >= 1:
             if pid is not None:
                 esp_by_id.add(pid)
             if nm_l:
                 esp_by_name.add(nm_l)
+            if nm_norm:
+                esp_by_norm.add(nm_norm)
         if int(rec["_amm"]) >= 1:
             if pid is not None:
                 amm_by_id.add(pid)
             if nm_l:
                 amm_by_name.add(nm_l)
+            if nm_norm:
+                amm_by_norm.add(nm_norm)
 
     has_list_id = "Id" in listone_df.columns
     amm_list_col = "Amm" if "Amm" in listone_df.columns else ("ammonizioni" if "ammonizioni" in listone_df.columns else None)
@@ -675,14 +683,15 @@ def detect_disciplinary_suspensions(
         if not nome:
             continue
         nm_l = nome.lower()
+        nm_norm = normalize_player_name_key(nm_l)
         if nm_l in seen_names:
             continue
         squadra = canonical_team_name(str(rec.get("Squadra", "")).strip())
         pid = int(rec["Id"]) if has_list_id and pd.notna(rec.get("Id")) else None
         cum_amm = int(pd.to_numeric(rec.get(amm_list_col, 0), errors="coerce") or 0) if amm_list_col else 0
 
-        had_red = (pid is not None and pid in esp_by_id) or (nm_l in esp_by_name)
-        had_yellow_latest = (pid is not None and pid in amm_by_id) or (nm_l in amm_by_name)
+        had_red = (pid is not None and pid in esp_by_id) or (nm_l in esp_by_name) or (bool(nm_norm) and nm_norm in esp_by_norm)
+        had_yellow_latest = (pid is not None and pid in amm_by_id) or (nm_l in amm_by_name) or (bool(nm_norm) and nm_norm in amm_by_norm)
 
         if had_red:
             seen_names.add(nm_l)

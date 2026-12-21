@@ -25,6 +25,7 @@ from engine.ingestion import (
     _parse_fantacalcio_name,
     _score_name_match,
     canonical_team_name,
+    normalize_player_name_key,
 )
 from engine.injuries import (
     STATO_IN_DUBBIO,
@@ -207,8 +208,8 @@ def compute_recent_availability(
     weights = RECENT_DECAY_WEIGHTS[: len(recent_rounds)]
     total_weight = float(sum(weights))
 
-    # Mappa {round_num: (set_id_a_voto, set_nome_lower_a_voto)}
-    attended_by_round: dict[int, tuple[set[int], set[str]]] = {}
+    # Mappa {round_num: (set_id_a_voto, set_nome_lower_a_voto, set_nome_norm_a_voto)}
+    attended_by_round: dict[int, tuple[set[int], set[str], set[str]]] = {}
     has_vg_id = "Id" in vg.columns
     has_ha_voto = "ha_voto" in vg.columns
 
@@ -221,7 +222,12 @@ def compute_recent_availability(
 
         ids_set = set(pd.to_numeric(sub["Id"], errors="coerce").dropna().astype(int).tolist()) if has_vg_id else set()
         names_set = set(sub["Nome"].astype(str).str.strip().str.lower().tolist()) if "Nome" in sub.columns else set()
-        attended_by_round[rnd] = (ids_set, names_set)
+        norm_names_set = (
+            {normalize_player_name_key(n) for n in sub["Nome"].astype(str).tolist() if normalize_player_name_key(n)}
+            if "Nome" in sub.columns
+            else set()
+        )
+        attended_by_round[rnd] = (ids_set, names_set, norm_names_set)
 
     p_recent = np.zeros(n, dtype=float)
     trends: list[str] = [TREND_STABLE] * n
@@ -230,11 +236,16 @@ def compute_recent_availability(
     for idx, rec in enumerate(listone_df.to_dict(orient="records")):
         pid = int(rec["Id"]) if has_list_id and pd.notna(rec.get("Id")) else None
         nm_l = str(rec.get("Nome", "")).strip().lower()
+        nm_norm = normalize_player_name_key(nm_l)
 
         w_sum = 0.0
         for rnd, w in zip(recent_rounds, weights):
-            ids_r, names_r = attended_by_round[rnd]
-            present = (pid is not None and pid in ids_r) or (nm_l in names_r)
+            ids_r, names_r, norms_r = attended_by_round[rnd]
+            present = (
+                (pid is not None and pid in ids_r)
+                or (nm_l in names_r)
+                or (bool(nm_norm) and nm_norm in norms_r)
+            )
             if present:
                 w_sum += w
 

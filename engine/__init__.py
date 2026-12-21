@@ -19,9 +19,11 @@ from engine.ingestion import (
     load_storico,
     load_voti_giornate,
     merge_understat_stats,
+    normalize_player_name_key,
     parse_fotmob_fixtures_and_table,
     parse_fotmob_stat_payloads,
     parse_rose_lega,
+    reconstruct_listone_stats_from_voti,
     run_ingestion,
 )
 from engine.injuries import (
@@ -200,8 +202,10 @@ __all__ = [
     "load_storico",
     "load_voti_giornate",
     "merge_understat_stats",
+    "normalize_player_name_key",
     "parse_fotmob_stat_payloads",
     "parse_rose_lega",
+    "reconstruct_listone_stats_from_voti",
     "run_ingestion",
     "compute_all_metrics",
     "apply_injury_discount",

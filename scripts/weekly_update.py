@@ -102,6 +102,9 @@ def print_summary(master_df: pd.DataFrame, metadata: dict[str, object], output_p
     print("\n" + "=" * 84)
     print("  SERIE A QUANT ENGINE — AGGIORNAMENTO SETTIMANALE")
     print("=" * 84)
+    listone_src = str(metadata.get("listone_source", "fantacalcio")).lower()
+    listone_label = "FantaMaster" if listone_src == "fantamaster" else "Fantacalcio.it"
+    print(f"  Formato listone rilevato   : {listone_label}")
     print(f"  Giornata corrente rilevata : G = {g} / 38")
     print(f"  Sorgente xG / xA           : {us_status}")
     if adv_source != "fallback":
