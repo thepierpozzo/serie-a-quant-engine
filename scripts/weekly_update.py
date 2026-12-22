@@ -14,30 +14,9 @@ if str(PROJECT_ROOT) not in sys.path:
 
 import pandas as pd
 
-from engine.ingestion import (
-    DATA_PROCESSED_DIR,
-    DATA_ROSTERS_DIR,
-    DEFAULT_CALENDARIO_QUOTE_PATH,
-    fetch_fotmob_fixtures_and_table,
-    run_ingestion,
-)
-from engine.injuries import (
-    DEFAULT_INFORTUNI_PATH,
-    detect_disciplinary_suspensions,
-    fetch_fotmob_injuries,
-    load_injuries,
-    merge_injuries_with_manual,
-)
-from engine.listone_changelog import (
-    DEFAULT_CHANGELOG_PATH,
-    append_listone_changelog,
-    compute_listone_changelog,
-)
-from engine.matchup import get_calendario_metadata, load_calendario_quote
-from engine.metrics import N_TOT, ROLE_ORDER, compute_all_metrics, detect_current_matchday
-from engine.penalties import DEFAULT_RIGORISTI_PATH
-from engine.probabili import DEFAULT_LINEUP_SIGNALS_PATH, fetch_fotmob_lineup_signals
-from engine.roster_importer import sync_newer_roster_excels
+from engine.ingestion import DATA_PROCESSED_DIR
+from engine.metrics import ROLE_ORDER
+from engine.setup_wizard import run_weekly_pipeline_in_app
 
 DEFAULT_OUTPUT_PARQUET = DATA_PROCESSED_DIR / "master_listone.parquet"
 ROLE_LABELS: dict[str, str] = {
@@ -234,18 +213,19 @@ def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.WARNING, format="%(levelname)s: %(message)s")
     args = parse_args(argv)
 
-    ingested = run_ingestion(
-        force_refresh_understat=args.refresh_understat,
-        force_refresh_fotmob=args.refresh_fotmob,
-        verbose=False,
+    result = run_weekly_pipeline_in_app(
+        output_path=args.output,
+        budget_asta=args.budget,
+        num_squadre=args.num_squadre,
+        refresh_understat=args.refresh_understat,
+        refresh_fotmob=args.refresh_fotmob,
+        refresh_fixtures=args.refresh_fixtures,
+        force_fixtures=args.force_fixtures,
+        skip_injuries=args.skip_injuries,
+        skip_lineups=args.skip_lineups,
     )
 
-    # 0. Sincronizzazione automatica rose da eventuali .xlsx/.xls più recenti in data/rosters/
-    roster_updates = sync_newer_roster_excels(
-        rosters_dir=DATA_ROSTERS_DIR,
-        master_df=ingested["listone"],
-    )
-    for upd in roster_updates:
+    for upd in result["roster_updates"]:
         diff_info = upd["diff"]
         print(
             f"\n[ROSTERS] Aggiornato {upd['target'].name} da {upd['excel'].name} "
@@ -257,93 +237,10 @@ def main(argv: list[str] | None = None) -> int:
         else:
             print("  - Nessuna variazione giocatori o crediti rispetto al JSON precedente.")
 
-    current_g_est = detect_current_matchday(ingested["listone"], ingested["voti_giornate"])
-    target_round_est = min(int(current_g_est) + 1, N_TOT)
+    for warn in result["warnings"]:
+        print(f"  [WARN] {warn}")
 
-    # 1. Infermeria FotMob + Auto-squalifiche deterministiche (manual > auto_disciplinary > fotmob)
-    if not args.skip_injuries:
-        fm_inj = fetch_fotmob_injuries(
-            master_df=ingested["listone"],
-            current_round=current_g_est,
-            output_path=DEFAULT_INFORTUNI_PATH,
-        )
-    else:
-        fm_inj = load_injuries(DEFAULT_INFORTUNI_PATH)
-
-    auto_disc = detect_disciplinary_suspensions(ingested["listone"], ingested["voti_giornate"])
-    fm_only = fm_inj[fm_inj["fonte"] == "fotmob"].copy() if not fm_inj.empty else fm_inj
-    merged_inj = merge_injuries_with_manual(
-        fotmob_df=fm_only,
-        existing_csv_path=DEFAULT_INFORTUNI_PATH,
-        auto_disciplinary_df=auto_disc,
-    )
-    DEFAULT_INFORTUNI_PATH.parent.mkdir(parents=True, exist_ok=True)
-    merged_inj.to_csv(DEFAULT_INFORTUNI_PATH, index=False)
-
-    # 2. Segnali XI FotMob (attivo di default con fallback silenzioso offline)
-    if not args.skip_lineups:
-        fetch_fotmob_lineup_signals(
-            master_df=ingested["listone"],
-            target_round=target_round_est,
-            output_path=DEFAULT_LINEUP_SIGNALS_PATH,
-        )
-
-    master_df, metadata = compute_all_metrics(
-        listone_df=ingested["listone"],
-        storico_df=ingested["storico"],
-        voti_giornate_df=ingested["voti_giornate"],
-        budget_asta=args.budget,
-        num_squadre=args.num_squadre,
-        infortuni_path=DEFAULT_INFORTUNI_PATH,
-        rigoristi_path=DEFAULT_RIGORISTI_PATH,
-        save_rigoristi_csv=True,
-        lineup_signals_path=DEFAULT_LINEUP_SIGNALS_PATH,
-    )
-
-    output_path: Path = args.output
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-    old_master_df: pd.DataFrame | None = None
-    if output_path.exists():
-        try:
-            old_master_df = pd.read_parquet(output_path)
-        except Exception:
-            old_master_df = None
-
-    changelog_entries = compute_listone_changelog(
-        old_df=old_master_df,
-        new_df=master_df,
-        giornata=int(metadata["G"]),
-    )
-    if not changelog_entries.empty:
-        changelog_target = output_path.parent / DEFAULT_CHANGELOG_PATH.name
-        append_listone_changelog(changelog_entries, path=changelog_target)
-    metadata["changelog_new_entries"] = int(len(changelog_entries))
-
-    master_df.to_parquet(output_path, index=False)
-
-    # Aggiorna calendario/matchup per G+1 (attivo di default se manca o giornata < G+1)
-    target_round = min(int(metadata["G"]) + 1, N_TOT)
-    existing_cal = load_calendario_quote(DEFAULT_CALENDARIO_QUOTE_PATH)
-    existing_meta = get_calendario_metadata(existing_cal)
-    existing_round = existing_meta.get("giornata")
-    needs_fixtures = (
-        bool(args.refresh_fixtures)
-        or bool(args.force_fixtures)
-        or not existing_meta.get("disponibile")
-        or existing_round is None
-        or int(existing_round) < target_round
-    )
-    if needs_fixtures:
-        cal_df = fetch_fotmob_fixtures_and_table(
-            target_round=target_round,
-            output_path=DEFAULT_CALENDARIO_QUOTE_PATH,
-            force_fixtures=bool(args.force_fixtures),
-        )
-        metadata["calendario_meta"] = get_calendario_metadata(cal_df)
-    else:
-        metadata["calendario_meta"] = existing_meta
-
-    print_summary(master_df, metadata, output_path)
+    print_summary(result["master_df"], result["metadata"], result["output_path"])
     return 0
 
 

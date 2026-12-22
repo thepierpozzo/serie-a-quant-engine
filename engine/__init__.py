@@ -194,6 +194,15 @@ from engine.player_profile import (
     compute_mv_no_bonus,
     enrich_classic_stats_columns,
 )
+from engine.setup_wizard import (
+    get_setup_status,
+    inspect_and_save_listone,
+    inspect_and_save_roster_excel,
+    inspect_and_save_voti_files,
+    resolve_voti_giornata_number,
+    run_weekly_pipeline_in_app,
+    save_manual_quick_league,
+)
 from engine.watchlists import (
     DEFAULT_WATCHLISTS_PATH,
     add_player_to_watchlist,
@@ -353,6 +362,13 @@ __all__ = [
     "build_serie_a_team_profile",
     "compare_two_players",
     "compute_mv_no_bonus",
+    "get_setup_status",
+    "inspect_and_save_listone",
+    "inspect_and_save_roster_excel",
+    "inspect_and_save_voti_files",
+    "resolve_voti_giornata_number",
+    "run_weekly_pipeline_in_app",
+    "save_manual_quick_league",
     "DEFAULT_WATCHLISTS_PATH",
     "create_empty_watchlists",
     "load_watchlists",

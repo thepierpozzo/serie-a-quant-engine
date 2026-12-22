@@ -102,9 +102,19 @@ class TestEngineUIHelpers:
 
 
 class TestStreamlitAppSmoke:
-    def test_app_loads_all_seven_tabs_without_exceptions(self) -> None:
+    def test_app_loads_all_seven_tabs_without_exceptions(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         app_path = Path(__file__).resolve().parent.parent / "app" / "main.py"
         assert app_path.exists()
+
+        real_master = Path("data/processed/master_listone.parquet")
+        real_rosters_dir = Path("data/rosters")
+        has_local_live = real_master.exists() and real_rosters_dir.exists() and any(
+            real_rosters_dir.glob("*.json")
+        )
+        if not has_local_live:
+            monkeypatch.setenv("QUANT_DEMO_MODE", "1")
 
         at = AppTest.from_file(app_path, default_timeout=25)
         at.run()
@@ -393,3 +403,50 @@ class TestStreamlitAppSmoke:
         names_b = [p["nome"] for p in overridden["rose"][t_b]]
         assert p_in in names_a and p_out not in names_a
         assert p_out in names_b and p_in not in names_b
+
+        # Verifica apertura Setup Guidato OLED dalla sidebar e ritorno alla dashboard
+        at_wiz = AppTest.from_file(app_path, default_timeout=25)
+        at_wiz.run()
+        assert not at_wiz.exception
+        assert len(at_wiz.tabs) == 7
+        at_wiz.sidebar.button(key="sidebar_open_wizard_btn").click()
+        at_wiz.run()
+        assert not at_wiz.exception, f"Eccezione apertura Setup Guidato: {at_wiz.exception}"
+        assert len(at_wiz.tabs) == 0
+        wiz_md = "\n".join(m.value for m in at_wiz.markdown)
+        assert "Setup Guidato & Centro Dati" in wiz_md
+        assert "q-wizard-steps" in wiz_md
+
+        at_wiz.button(key="wizard_back_to_dashboard_btn").click()
+        at_wiz.run()
+        assert not at_wiz.exception, f"Eccezione ritorno alla Dashboard: {at_wiz.exception}"
+        assert len(at_wiz.tabs) == 7
+
+    def test_first_launch_auto_wizard_and_demo_bypass(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import app.main as app_main
+
+        monkeypatch.delenv("QUANT_DEMO_MODE", raising=False)
+        monkeypatch.setattr(app_main, "DATA_DIR", tmp_path)
+        monkeypatch.setattr(app_main, "MASTER_PARQUET_PATH", tmp_path / "processed" / "master_listone.parquet")
+        monkeypatch.setattr(app_main, "DATA_ROSTERS_DIR", tmp_path / "rosters")
+
+        def _run_app() -> None:
+            import app.main as _m
+
+            _m.main()
+
+        at = AppTest.from_function(_run_app, default_timeout=25)
+        at.run()
+        assert not at.exception, f"Eccezione auto-wizard primo avvio: {at.exception}"
+        assert len(at.tabs) == 0
+        md = "\n".join(m.value for m in at.markdown)
+        assert "Setup Guidato & Centro Dati" in md
+        assert "q-wizard-steps" in md
+
+        at.button(key="wizard_explore_demo_btn").click()
+        at.run()
+        assert not at.exception, f"Eccezione bypass Demo Mode da wizard: {at.exception}"
+        assert len(at.tabs) == 7
+        assert any("Demo Mode" in info.value for info in at.sidebar.info)

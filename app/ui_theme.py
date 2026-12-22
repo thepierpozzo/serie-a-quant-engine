@@ -1600,6 +1600,132 @@ hr {
 .q-pitch-row-5 .q-dark-player-meta {
     font-size: 0.57rem;
 }
+
+/* OLED Setup Guidato & Centro Dati (v4.2) */
+.q-wizard-steps {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 0.65rem;
+    margin: 0.55rem 0 1.05rem 0;
+}
+.q-wizard-step-pill {
+    background: #111318;
+    border: 1px solid rgba(255, 255, 255, 0.09);
+    border-radius: 14px;
+    padding: 0.72rem 0.90rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.16rem;
+    min-width: 0;
+}
+.q-wizard-step-ok {
+    border-color: rgba(34, 197, 94, 0.45);
+    background: linear-gradient(135deg, rgba(34, 197, 94, 0.10) 0%, #111318 65%);
+}
+.q-wizard-step-pending {
+    border-color: rgba(255, 255, 255, 0.09);
+}
+.q-wizard-step-title {
+    font-size: 0.84rem;
+    font-weight: 700;
+    color: #FFFFFF;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.q-wizard-step-meta {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.72rem;
+    color: #8B92A0;
+    line-height: 1.32;
+    word-break: break-word;
+}
+.q-wizard-step-ok .q-wizard-step-meta {
+    color: #86EFAC;
+}
+.q-wizard-card {
+    background: #111318;
+    border: 1px solid rgba(255, 255, 255, 0.09);
+    border-radius: 14px;
+    padding: 0.92rem 1.05rem 0.78rem 1.05rem;
+    margin: 0.45rem 0 0.35rem 0;
+}
+.q-wizard-card-head {
+    display: flex;
+    align-items: center;
+    gap: 0.56rem;
+    margin-bottom: 0.25rem;
+}
+.q-wizard-step-num {
+    width: 24px;
+    height: 24px;
+    border-radius: 999px;
+    background: #171A21;
+    border: 1px solid rgba(255, 255, 255, 0.20);
+    color: #FFFFFF;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.72rem;
+    font-weight: 700;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+}
+.q-wizard-step-num-ok {
+    background: rgba(34, 197, 94, 0.18);
+    border-color: rgba(34, 197, 94, 0.65);
+    color: #86EFAC;
+}
+.q-wizard-card-title {
+    font-size: 0.98rem;
+    font-weight: 700;
+    color: #FFFFFF;
+}
+.q-wizard-card-desc {
+    font-size: 0.80rem;
+    color: #8B92A0;
+    line-height: 1.42;
+    margin: 0;
+}
+.q-matchday-pills {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.34rem;
+    margin: 0.35rem 0 0.25rem 0;
+}
+.q-matchday-pill {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.70rem;
+    font-weight: 700;
+    color: #86EFAC;
+    background: rgba(34, 197, 94, 0.10);
+    border: 1px solid rgba(34, 197, 94, 0.32);
+    border-radius: 999px;
+    padding: 0.16rem 0.52rem;
+}
+.q-wizard-feedback-ok {
+    background: rgba(34, 197, 94, 0.09);
+    border: 1px solid rgba(34, 197, 94, 0.35);
+    border-radius: 10px;
+    padding: 0.52rem 0.78rem;
+    font-size: 0.80rem;
+    color: #DCFCE7;
+    margin: 0.32rem 0;
+}
+.q-wizard-feedback-warn {
+    background: rgba(245, 158, 11, 0.10);
+    border: 1px solid rgba(245, 158, 11, 0.38);
+    border-radius: 10px;
+    padding: 0.52rem 0.78rem;
+    font-size: 0.80rem;
+    color: #FDE68A;
+    margin: 0.32rem 0;
+}
+@media (max-width: 760px) {
+    .q-wizard-steps {
+        grid-template-columns: 1fr;
+    }
+}
 </style>
         """,
         unsafe_allow_html=True,

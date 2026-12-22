@@ -1,8 +1,33 @@
-# Serie A Quant Engine v4.0 — Fantasy Football Analytics & Decision Optimizer
+# Serie A Quant Engine v4.2 — Fantasy Football Analytics & Decision Optimizer
 [![CI](https://github.com/thepierpozzo/serie-a-quant-engine/actions/workflows/ci.yml/badge.svg)](https://github.com/thepierpozzo/serie-a-quant-engine/actions/workflows/ci.yml)
 A quantitative analytics, Bayesian projection, and stochastic decision-optimization platform for **Italian Serie A Classic Fantasy Football** (`P / D / C / A`).
 
 Built with a strict separation between a pure Python statistical/optimization core (`engine/`) and an interactive 7-tab Streamlit dashboard (`app/`), the system turns raw match logs, live expected-goals (`xG`/`xA`/`xGA`) feeds, disciplinary & injury reports, penalty-taker hierarchies, smart starting-XI probabilities, historical coach data, and upcoming fixtures into actionable lineup, trade, auction, and matchday decisions.
+
+---
+
+## Avvio Rapido (Zero Terminale)
+
+Non serve usare il terminale né rinominare manualmente alcun file Excel:
+
+1. **Avvia l'app con doppio clic** dalla cartella del progetto:
+   - **Windows**: doppio clic su **`AVVIA_WINDOWS.bat`** (rileva Python 3.10+, crea `.venv` e installa le dipendenze automaticamente solo al primo avvio o quando cambia `requirements.txt`).
+   - **macOS**: doppio clic su **`AVVIA_MAC.command`** (stessa procedura automatica e apertura nel browser).
+   - *(Opzionale Windows)* **`AGGIORNA_WINDOWS.bat`** controlla e scarica gli aggiornamenti da Git se la cartella è clonata.
+2. **Setup Guidato Drag & Drop (3 step)**: al primo avvio si apre automaticamente la schermata **Setup Guidato & Centro Dati**:
+   - **Step 1 — Listone**: trascina il file Excel di Fantacalcio.it (`Statistiche` o `Quotazioni`) oppure `FantaMaster`.
+   - **Step 2 — Voti Giornate**: trascina tutti i file voti giornata insieme (oppure solo l'ultima giornata ogni settimana). Il numero giornata viene riconosciuto in automatico.
+   - **Step 3 — La tua Lega**: importa l'Excel delle rose di Leghe Fantacalcio oppure crea una lega manuale rapida.
+   - Premi **`Elabora Dati e Avvia l'App`** (o **`Esplora prima con dati Demo`** se vuoi provare subito la dashboard senza file locali).
+3. In qualsiasi momento puoi riaprire il pannello Drag & Drop dal pulsante **`Configurazione & Carica File`** nella sidebar.
+
+---
+
+## What's New in v4.2 (vs v4.0)
+
+- **Zero-Terminal Launchers (`AVVIA_WINDOWS.bat`, `AVVIA_MAC.command`, `AGGIORNA_WINDOWS.bat`)**: One-click bootstrap with Python 3.10+ detection (avoiding the Windows Store stub), automatic `.venv` creation, and SHA-256 incremental dependency installation.
+- **OLED Setup Guidato & Centro Dati (3-Step Drag & Drop)**: Full in-app validation and auto-renaming for Listone (`Fantacalcio.it` / `FantaMaster`), multi-file Voti Giornate (`gXX.xlsx`), Excel Rose import, quick manual league creation, and offline-safe in-app pipeline execution (`run_weekly_pipeline_in_app`) with live progress bar.
+- **v4.1 UX Upgrades Included**: Enhanced 1 vs 1 Comparison (**Prossima giornata** / **Stagione** + `MVnoB`), customizable **Osservati** watchlists, compact OLED **Asta Live** HUD in Tab 5, and clickable **Le mie squadre** league strip in Tab 2.
 
 ---
 
@@ -70,7 +95,8 @@ Built with a strict separation between a pure Python statistical/optimization co
 
 ```text
 ├── app/
-│   ├── main.py                # Streamlit entry point (v4.0), Demo Mode fallback & Excel uploader
+│   ├── main.py                # Streamlit entry point (v4.2), Setup Guidato & Demo fallback
+│   ├── setup_wizard_ui.py     # OLED 3-step Drag & Drop Setup Guidato & Centro Dati
 │   ├── ui_theme.py            # OLED Dark Scout design system, KPI grids, Scout cards & dark pitch
 │   ├── player_card.py         # Reusable OLED Player Card (2x3 KPIs & matchday availability grid)
 │   ├── tab_listone.py         # Tab 1: Calciatori (Scout/Table), Squadre, Allenatori & 1 vs 1 comparison
@@ -85,6 +111,7 @@ Built with a strict separation between a pure Python statistical/optimization co
 │   ├── coaches.py             # Coaches registry fallback & read-only per-role FIA calculation
 │   ├── player_profile.py      # Classic stats enrichment, player card, 1v1 comparison & team profiles
 │   ├── roster_importer.py     # Manual league builder, Excel sync, untouchables & atomic trade apply
+│   ├── setup_wizard.py        # Drag & Drop validation, setup status & in-app weekly pipeline
 │   ├── injuries.py            # FotMob unavailability fetcher, disciplinary auto-bans & manual merge
 │   ├── penalties.py           # Automatic 20-club penalty hierarchy, manual overrides & xFM adjustment
 │   ├── probabili.py           # 5-matchday exponential decay availability & FotMob XI signal fetcher

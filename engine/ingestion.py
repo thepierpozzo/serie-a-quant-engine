@@ -2581,11 +2581,81 @@ def run_ingestion(
     force_refresh_fotmob: bool = False,
     score_threshold: float = 85.0,
     verbose: bool = True,
+    *,
+    listone_path: Path | str | None = None,
+    storico_dir: Path | str | None = None,
+    voti_dir: Path | str | None = None,
+    name_mapping_path: Path | str | None = None,
+    understat_cache: Path | str | None = None,
+    fotmob_cache: Path | str | None = None,
+    fbref_stats_path: Path | str | None = None,
+    fbref_gk_path: Path | str | None = None,
+    roster_json_path: Path | str | None = None,
+    rose_excel_path: Path | str | None = None,
+    skip_network: bool = False,
 ) -> dict[str, Any]:
     """Esegue la pipeline completa di ingestion dati (Understat → FotMob → FBref → Fallback)."""
-    listone_df = load_listone()
-    storico_df = load_storico()
-    voti_df = load_voti_giornate()
+    listone_df = load_listone() if listone_path is None else load_listone(path=listone_path)
+
+    eff_storico_dir = DEFAULT_STORICO_DIR if storico_dir is None else Path(storico_dir)
+    if eff_storico_dir.exists():
+        storico_df = (
+            load_storico() if storico_dir is None else load_storico(storico_dir=eff_storico_dir)
+        )
+    else:
+        storico_df = pd.DataFrame(
+            columns=[
+                "Id",
+                "R",
+                "Rm",
+                "Nome",
+                "Squadra",
+                "Pv",
+                "Mv",
+                "Fm",
+                "Gf",
+                "Gs",
+                "Rp",
+                "Rc",
+                "R+",
+                "R-",
+                "Ass",
+                "Amm",
+                "Esp",
+                "Au",
+                "Stagione",
+                "Anno",
+            ]
+        )
+
+    eff_voti_dir = DEFAULT_VOTI_DIR if voti_dir is None else Path(voti_dir)
+    if eff_voti_dir.exists():
+        voti_df = (
+            load_voti_giornate() if voti_dir is None else load_voti_giornate(voti_dir=eff_voti_dir)
+        )
+    else:
+        voti_df = pd.DataFrame(
+            columns=[
+                "G",
+                "Id",
+                "R",
+                "Nome",
+                "Squadra",
+                "Voto",
+                "Fantavoto",
+                "ha_voto",
+                "Gf",
+                "Gs",
+                "Rp",
+                "Rs",
+                "Rf",
+                "Au",
+                "Amm",
+                "Esp",
+                "Ass",
+            ]
+        )
+
     if bool(listone_df.attrs.get("needs_stats_reconstruction")) and not voti_df.empty:
         listone_df = reconstruct_listone_stats_from_voti(listone_df, voti_df)
     listone_source = (
@@ -2593,30 +2663,81 @@ def run_ingestion(
         if "listone_source" in listone_df.columns and listone_df["listone_source"].notna().any()
         else "fantacalcio"
     )
-    advanced_df, advanced_source = load_advanced_stats(
-        force_refresh_understat=force_refresh_understat,
-        force_refresh_fotmob=force_refresh_fotmob,
-    )
-    merged_df, name_mapping = merge_understat_stats(
-        listone_df,
-        advanced_df,
-        score_threshold=score_threshold,
-        verbose=verbose,
-    )
+
+    eff_us_cache = DEFAULT_UNDERSTAT_CACHE if understat_cache is None else understat_cache
+    eff_fm_cache = DEFAULT_FOTMOB_CACHE if fotmob_cache is None else fotmob_cache
+    eff_fb_stats = DEFAULT_FBREF_STATS_PATH if fbref_stats_path is None else fbref_stats_path
+    eff_fb_gk = DEFAULT_FBREF_GK_PATH if fbref_gk_path is None else fbref_gk_path
+
+    if skip_network:
+        fm_cached = load_fotmob_stats(eff_fm_cache)
+        if not fm_cached.empty and (
+            fm_cached["xG"].notna().any() or fm_cached["xGA"].notna().any()
+        ):
+            advanced_df, advanced_source = fm_cached, "fotmob_cache"
+        else:
+            fbref_df = load_fbref_stats(
+                stats_path=eff_fb_stats,
+                gk_path=eff_fb_gk,
+            )
+            if not fbref_df.empty and (
+                fbref_df["xG"].notna().any() or fbref_df["xGA"].notna().any()
+            ):
+                advanced_df, advanced_source = fbref_df, "fbref"
+            else:
+                advanced_df, advanced_source = _empty_understat_df(), "fallback"
+    else:
+        if (
+            understat_cache is None
+            and fotmob_cache is None
+            and fbref_stats_path is None
+            and fbref_gk_path is None
+        ):
+            advanced_df, advanced_source = load_advanced_stats(
+                force_refresh_understat=force_refresh_understat,
+                force_refresh_fotmob=force_refresh_fotmob,
+            )
+        else:
+            advanced_df, advanced_source = load_advanced_stats(
+                understat_cache=eff_us_cache,
+                fotmob_cache=eff_fm_cache,
+                fbref_stats_path=eff_fb_stats,
+                fbref_gk_path=eff_fb_gk,
+                force_refresh_understat=force_refresh_understat,
+                force_refresh_fotmob=force_refresh_fotmob,
+            )
+
+    if name_mapping_path is None:
+        merged_df, name_mapping = merge_understat_stats(
+            listone_df,
+            advanced_df,
+            score_threshold=score_threshold,
+            verbose=verbose,
+        )
+    else:
+        merged_df, name_mapping = merge_understat_stats(
+            listone_df,
+            advanced_df,
+            mapping_path=name_mapping_path,
+            score_threshold=score_threshold,
+            verbose=verbose,
+        )
     merged_df["advanced_source"] = advanced_source
     merged_df["listone_source"] = listone_source
 
+    roster_json = DEFAULT_ROSTER_JSON_PATH if roster_json_path is None else Path(roster_json_path)
+    rose_excel = DEFAULT_ROSE_PATH if rose_excel_path is None else Path(rose_excel_path)
     roster_payload: dict[str, Any] = {"rose": {}}
-    should_parse_raw_rose = not DEFAULT_ROSTER_JSON_PATH.exists()
-    if DEFAULT_ROSTER_JSON_PATH.exists():
+    should_parse_raw_rose = not roster_json.exists()
+    if roster_json.exists():
         try:
-            roster_payload = json.loads(DEFAULT_ROSTER_JSON_PATH.read_text(encoding="utf-8"))
+            roster_payload = json.loads(roster_json.read_text(encoding="utf-8"))
         except Exception:
             should_parse_raw_rose = True
             roster_payload = {"rose": {}}
 
-    if not should_parse_raw_rose and DEFAULT_ROSE_PATH.exists():
-        json_ts = DEFAULT_ROSTER_JSON_PATH.stat().st_mtime
+    if not should_parse_raw_rose and rose_excel.exists():
+        json_ts = roster_json.stat().st_mtime
         raw_src_ts = roster_payload.get("source_updated_at")
         if isinstance(raw_src_ts, (int, float)):
             json_ts = max(json_ts, float(raw_src_ts))
@@ -2625,11 +2746,15 @@ def run_ingestion(
                 json_ts = max(json_ts, dt.datetime.fromisoformat(raw_src_ts.strip()).timestamp())
             except Exception:
                 pass
-        if DEFAULT_ROSE_PATH.stat().st_mtime > json_ts + 2.0:
+        if rose_excel.stat().st_mtime > json_ts + 2.0:
             should_parse_raw_rose = True
 
-    if should_parse_raw_rose and DEFAULT_ROSE_PATH.exists():
-        roster_payload = parse_rose_lega(listone_df=listone_df)
+    if should_parse_raw_rose and rose_excel.exists():
+        roster_payload = parse_rose_lega(
+            path=rose_excel,
+            output_path=roster_json,
+            listone_df=listone_df,
+        )
 
     matched_count = int(merged_df["understat_id"].notna().sum())
     if verbose:

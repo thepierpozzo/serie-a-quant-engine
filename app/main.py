@@ -5,7 +5,6 @@ from __future__ import annotations
 import datetime as dt
 import io
 import os
-import re
 import sys
 import time
 from pathlib import Path
@@ -16,10 +15,10 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-import openpyxl
 import pandas as pd
 import streamlit as st
 
+from app.setup_wizard_ui import render_setup_wizard
 from app.tab_advisor import render_tab_advisor
 from app.tab_injuries import render_tab_injuries
 from app.tab_lineup import render_tab_lineup
@@ -54,6 +53,10 @@ from engine.roster_importer import (
     parse_rosters_excel,
     save_rosters_with_backup,
 )
+from engine.setup_wizard import (
+    resolve_voti_giornata_number,
+    run_weekly_pipeline_in_app,
+)
 from scripts.generate_demo_data import (
     DEMO_CALENDARIO_PATH,
     DEMO_CHANGELOG_PATH,
@@ -63,10 +66,10 @@ from scripts.generate_demo_data import (
     DEMO_ROSTERS_PATH,
     generate_demo_dataset,
 )
-from scripts.weekly_update import main as run_weekly_update
 
+DATA_DIR: Path = PROJECT_ROOT / "data"
 MASTER_PARQUET_PATH: Path = DATA_PROCESSED_DIR / "master_listone.parquet"
-APP_VERSION: str = "v4.1"
+APP_VERSION: str = "v4.2"
 
 
 def _can_save_first_live_league(is_demo_mode: bool) -> bool:
@@ -187,31 +190,9 @@ def _count_fia_coverage(master_df: pd.DataFrame) -> tuple[int, int, int]:
 
 def _resolve_voti_filename(uploaded_name: str, raw_bytes: bytes) -> str:
     """Determina il nome file `gXX.xlsx` dal nome file caricato o dall'intestazione Excel."""
-    stem = Path(uploaded_name).stem.strip()
-    m = re.search(r"g(?:iornata)?[_\s-]*(\d{1,2})", stem, flags=re.IGNORECASE)
-    if m:
-        return f"g{int(m.group(1)):02d}.xlsx"
-
-    try:
-        wb = openpyxl.load_workbook(io.BytesIO(raw_bytes), data_only=True, read_only=True)
-        try:
-            ws = wb["Fantacalcio"] if "Fantacalcio" in wb.sheetnames else wb.active
-            for idx, row in enumerate(ws.iter_rows(values_only=True), start=1):
-                if idx > 5:
-                    break
-                for cell in row[:4]:
-                    if cell is None:
-                        continue
-                    text = str(cell)
-                    mg = re.search(r"(\d{1,2})\s*[ª°a]?\s*giornata|giornata\s*[n°\.]?\s*(\d{1,2})", text, flags=re.IGNORECASE)
-                    if mg:
-                        num = int(mg.group(1) or mg.group(2))
-                        return f"g{num:02d}.xlsx"
-        finally:
-            wb.close()
-    except Exception:
-        pass
-
+    g_num = resolve_voti_giornata_number(uploaded_name, raw_bytes)
+    if g_num is not None:
+        return f"g{g_num:02d}.xlsx"
     safe_name = Path(uploaded_name).name
     return safe_name if safe_name.lower().endswith(".xlsx") else f"{safe_name}.xlsx"
 
@@ -225,6 +206,25 @@ def main() -> None:
     )
     inject_custom_css()
 
+    force_demo_env = os.environ.get("QUANT_DEMO_MODE", "").strip().lower() in ("1", "true", "yes")
+    is_ready_for_live = bool(
+        MASTER_PARQUET_PATH.exists() and bool(list_roster_files(DATA_ROSTERS_DIR))
+    )
+    opened_from_dashboard = bool(st.session_state.get("open_setup_wizard", False))
+    auto_first_launch_wizard = (
+        not force_demo_env
+        and not is_ready_for_live
+        and not bool(st.session_state.get("wizard_explore_demo", False))
+    )
+    if opened_from_dashboard or auto_first_launch_wizard:
+        render_setup_wizard(
+            data_dir=DATA_DIR,
+            opened_from_dashboard=opened_from_dashboard,
+            is_demo_env_forced=force_demo_env,
+            on_pipeline_complete=_clear_all_caches,
+        )
+        return
+
     active_parquet_path, roster_files, active_cal_path, is_demo_mode = _resolve_runtime_paths()
 
     # Sidebar: sezione Sorgenti Dati
@@ -233,6 +233,14 @@ def main() -> None:
         if is_demo_mode:
             st.info("**Demo Mode — Synthetic Dataset**")
         listone_source_slot = st.container()
+
+        if st.button(
+            "Configurazione & Carica File",
+            key="sidebar_open_wizard_btn",
+            width="stretch",
+        ):
+            st.session_state["open_setup_wizard"] = True
+            st.rerun()
 
         refresh_btn = st.button(
             "Aggiorna Dataset Settimanale",
@@ -243,7 +251,7 @@ def main() -> None:
         )
         if refresh_btn and not is_demo_mode:
             with st.spinner("Aggiornamento dataset in corso..."):
-                run_weekly_update([])
+                run_weekly_pipeline_in_app(data_dir=DATA_DIR)
                 _clear_all_caches()
             st.success("Dataset aggiornato con successo!")
 
@@ -278,7 +286,7 @@ def main() -> None:
                         (DEFAULT_VOTI_DIR / target_name).write_bytes(raw_b)
                         saved_files.append(f"voti_giornate/{target_name}")
                 with st.spinner("Salvataggio e ricalcolo pipeline in corso..."):
-                    run_weekly_update([])
+                    run_weekly_pipeline_in_app(data_dir=DATA_DIR)
                     _clear_all_caches()
                 st.success("Aggiornato con: " + ", ".join(saved_files))
 
