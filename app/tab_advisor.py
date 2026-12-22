@@ -186,7 +186,8 @@ def render_tab_advisor(
     # 2. Start & Scommesse vs Trappole & Da Evitare (G+1)
     col_st, col_si = st.columns(2)
     with col_st:
-        st.markdown("### 🔥 Start & Scommesse G+1")
+        st.markdown("### Start G+1")
+        st.caption("Migliori profili per matchup e forma attesa.")
         if starts_df.empty:
             render_empty_state(
                 "🔥",
@@ -194,23 +195,26 @@ def render_tab_advisor(
                 "Disattiva il filtro 'solo sulla mia rosa' per visualizzare i migliori profili di tutta la Serie A.",
             )
         else:
-            st_disp = starts_df[["R", "Nome", "Squadra", "Partita", "Mult.", "xFM", "Forma", "Rigorista", "motivazione"]].copy()
+            st_disp = starts_df[["R", "Nome", "Partita", "Mult.", "xFM", "Forma", "motivazione"]].copy()
             st_disp["R"] = st_disp["R"].astype(str).map(lambda r: ROLE_PILL_LABELS.get(r, r))
-            st_disp = st_disp.rename(columns={"R": "Ruolo", "motivazione": "Motivazione"})
+            st_disp = st_disp.rename(columns={"motivazione": "Motivo"})
             st.dataframe(
                 st_disp,
                 hide_index=True,
                 height=320,
                 width="stretch",
                 column_config={
-                    "Mult.": st.column_config.NumberColumn("Mult.", format="%.2f"),
-                    "xFM": st.column_config.NumberColumn("xFM", format="%.2f"),
-                    "Forma": st.column_config.ProgressColumn("Forma", min_value=0.0, max_value=100.0, format="%.1f"),
+                    "R": st.column_config.TextColumn("R", width="small"),
+                    "Mult.": st.column_config.NumberColumn("Mult.", format="%.2f", width="small"),
+                    "xFM": st.column_config.NumberColumn("xFM", format="%.2f", width="small"),
+                    "Forma": st.column_config.ProgressColumn("Forma", min_value=0.0, max_value=100.0, format="%.0f", width="small"),
+                    "Motivo": st.column_config.TextColumn("Motivo", width="medium"),
                 },
             )
 
     with col_si:
-        st.markdown("### ⚠️ Trappole & Da Evitare G+1")
+        st.markdown("### Trappole G+1")
+        st.caption("Profili da evitare per matchup o regressione.")
         if sits_df.empty:
             render_empty_state(
                 "✅",
@@ -218,29 +222,32 @@ def render_tab_advisor(
                 "Non risultano profili ad alto rischio matchup/regressione con i filtri attuali.",
             )
         else:
-            si_disp = sits_df[["R", "Nome", "Squadra", "Partita", "Mult.", "xFM", "Under/Over", "motivazione"]].copy()
+            si_disp = sits_df[["R", "Nome", "Mult.", "xFM", "Under/Over", "Partita", "motivazione"]].copy()
             si_disp["R"] = si_disp["R"].astype(str).map(lambda r: ROLE_PILL_LABELS.get(r, r))
-            si_disp = si_disp.rename(columns={"R": "Ruolo", "Under/Over": "Buy/Sell Δ", "motivazione": "Motivazione"})
+            si_disp = si_disp.rename(columns={"Under/Over": "Δ", "motivazione": "Motivo"})
             st.dataframe(
                 si_disp,
                 hide_index=True,
                 height=320,
                 width="stretch",
                 column_config={
-                    "Mult.": st.column_config.NumberColumn("Mult.", format="%.2f"),
-                    "xFM": st.column_config.NumberColumn("xFM", format="%.2f"),
-                    "Buy/Sell Δ": st.column_config.NumberColumn("Buy/Sell Δ", format="%+.2f"),
+                    "R": st.column_config.TextColumn("R", width="small"),
+                    "Mult.": st.column_config.NumberColumn("Mult.", format="%.2f", width="small"),
+                    "xFM": st.column_config.NumberColumn("xFM", format="%.2f", width="small"),
+                    "Δ": st.column_config.NumberColumn("Δ", format="%+.2f", width="small"),
+                    "Motivo": st.column_config.TextColumn("Motivo", width="medium"),
                 },
             )
 
     st.divider()
 
     # 3. Mercato Scambi: Buy-Low vs Sell-High
-    st.markdown("### 📈 Mercato Scambi: Buy-Low vs Sell-High")
+    st.markdown("### Mercato Scambi: Buy-Low vs Sell-High")
 
     col_bl, col_sh = st.columns(2)
     with col_bl:
-        st.markdown("#### 🟢 Top Buy-Low (Sfortunati da acquistare)")
+        st.markdown("#### 🟢 Top Buy-Low")
+        st.caption("Sotto gli attesi xG/xA: possibili acquisti a sconto.")
         if buy_low_df.empty:
             render_empty_state(
                 "🟢",
@@ -248,23 +255,27 @@ def render_tab_advisor(
                 "Servono almeno 5 presenze a voto con resa reale inferiore agli xG/xA attesi.",
             )
         else:
-            bl_disp = buy_low_df[["R", "Nome", "Squadra", "PV", "FM", "xFM", "Under/Over", "motivazione"]].copy()
+            bl_disp = buy_low_df[["R", "Nome", "xFM", "FM", "Under/Over", "PV", "motivazione"]].copy()
             bl_disp["R"] = bl_disp["R"].astype(str).map(lambda r: ROLE_PILL_LABELS.get(r, r))
-            bl_disp = bl_disp.rename(columns={"R": "Ruolo", "Under/Over": "Buy/Sell Δ", "motivazione": "Motivazione"})
+            bl_disp = bl_disp.rename(columns={"Under/Over": "Δ", "motivazione": "Motivo"})
             st.dataframe(
                 bl_disp,
                 hide_index=True,
                 height=310,
                 width="stretch",
                 column_config={
-                    "FM": st.column_config.NumberColumn("FM", format="%.2f"),
-                    "xFM": st.column_config.NumberColumn("xFM", format="%.2f"),
-                    "Buy/Sell Δ": st.column_config.NumberColumn("Buy/Sell Δ", format="%+.2f"),
+                    "R": st.column_config.TextColumn("R", width="small"),
+                    "xFM": st.column_config.NumberColumn("xFM", format="%.2f", width="small"),
+                    "FM": st.column_config.NumberColumn("FM", format="%.2f", width="small"),
+                    "Δ": st.column_config.NumberColumn("Δ", format="%+.2f", width="small"),
+                    "PV": st.column_config.NumberColumn("PV", format="%d", width="small"),
+                    "Motivo": st.column_config.TextColumn("Motivo", width="medium"),
                 },
             )
 
     with col_sh:
-        st.markdown("#### 🔴 Top Sell-High (Al picco da cedere)")
+        st.markdown("#### 🔴 Top Sell-High")
+        st.caption("Sopra gli attesi xG/xA: possibili cessioni al picco.")
         if sell_high_df.empty:
             render_empty_state(
                 "🔴",
@@ -272,18 +283,21 @@ def render_tab_advisor(
                 "Nessun giocatore mostra al momento una sovraperformance estrema rispetto agli attesi.",
             )
         else:
-            sh_disp = sell_high_df[["R", "Nome", "Squadra", "PV", "FM", "xFM", "Under/Over", "motivazione"]].copy()
+            sh_disp = sell_high_df[["R", "Nome", "xFM", "FM", "Under/Over", "PV", "motivazione"]].copy()
             sh_disp["R"] = sh_disp["R"].astype(str).map(lambda r: ROLE_PILL_LABELS.get(r, r))
-            sh_disp = sh_disp.rename(columns={"R": "Ruolo", "Under/Over": "Buy/Sell Δ", "motivazione": "Motivazione"})
+            sh_disp = sh_disp.rename(columns={"Under/Over": "Δ", "motivazione": "Motivo"})
             st.dataframe(
                 sh_disp,
                 hide_index=True,
                 height=310,
                 width="stretch",
                 column_config={
-                    "FM": st.column_config.NumberColumn("FM", format="%.2f"),
-                    "xFM": st.column_config.NumberColumn("xFM", format="%.2f"),
-                    "Buy/Sell Δ": st.column_config.NumberColumn("Buy/Sell Δ", format="%+.2f"),
+                    "R": st.column_config.TextColumn("R", width="small"),
+                    "xFM": st.column_config.NumberColumn("xFM", format="%.2f", width="small"),
+                    "FM": st.column_config.NumberColumn("FM", format="%.2f", width="small"),
+                    "Δ": st.column_config.NumberColumn("Δ", format="%+.2f", width="small"),
+                    "PV": st.column_config.NumberColumn("PV", format="%d", width="small"),
+                    "Motivo": st.column_config.TextColumn("Motivo", width="medium"),
                 },
             )
 

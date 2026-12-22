@@ -35,6 +35,23 @@ from engine.metrics import ROLE_ORDER, compute_listone_bugs, detect_current_matc
 from engine.player_profile import compare_two_players, enrich_classic_stats_columns
 from engine.repair_auction import scale_auction_prices
 
+LISTONE_COMPACT_COLS: list[str] = [
+    "R",
+    "Nome",
+    "Squadra",
+    "Infermeria",
+    "Badge",
+    "Overall",
+    "Prezzo Asta (cr)",
+    "xFM",
+    "FM",
+    "PV/G",
+    "Tit%",
+    "Gol",
+    "Ass",
+    "Under/Over",
+]
+
 LISTONE_DISPLAY_COLS: list[str] = [
     "R",
     "Nome",
@@ -186,8 +203,8 @@ def _render_player_comparison_view(
 
     if not cmp_res["same_role"]:
         st.info(
-            f"Confronto cross-ruolo (**{card_a['ruolo']}** vs **{card_b['ruolo']}**): "
-            "`Overall` e `Forma` sono normalizzati intra-ruolo; `xFM`, `Gol`, `Assist` e `Gs` riflettono ruoli diversi."
+            f"Confronto cross-ruolo ({card_a['ruolo']} vs {card_b['ruolo']}): "
+            "Overall e Forma sono normalizzati intra-ruolo; xFM, Gol, Assist e Gs riflettono ruoli diversi."
         )
 
     # 1. Player Card KPI + Griglie Presenze affiancate
@@ -539,8 +556,8 @@ def render_tab_listone(
             },
             {
                 "label": "Bug & Segnali",
-                "value": f"⚡ {bug_cnt} · 💎 {val_cnt} · 🎯 {pen_cnt}",
-                "delta": f"🏥 {inj_cnt} indisp./dubbio",
+                "value": f"⚡ {bug_cnt} · 💎 {val_cnt}",
+                "delta": f"🎯 {pen_cnt} rig. · 🏥 {inj_cnt} indisp.",
                 "accent": "emerald" if (bug_cnt + val_cnt) > 0 else "slate",
             },
         ]
@@ -561,15 +578,21 @@ def render_tab_listone(
         export_df = filtered[available_cols].copy()
         csv_bytes = export_df.to_csv(index=False).encode("utf-8")
 
-        cap_col, exp_col = st.columns([3.0, 1.1])
+        cap_col, tog_col, exp_col = st.columns([2.25, 1.15, 1.05])
         with cap_col:
             st.caption(
-                "Legenda: ⚡ **Bug di Listone** (D/C con produzione offensiva fuori scala) · "
-                "💎 **Valore** (Buy-Low sano `Ov ≥ 70`) · 🎯 Rigorista · 🟨 Diffidato · 🏥 Infermeria."
+                "⚡ **Bug** (D/C offensivi) · 💎 **Valore** (Buy-Low `OV ≥ 70`) · 🎯 Rig. · 🟨 Diff. · 🏥 Inferm."
+            )
+        with tog_col:
+            show_all_cols = st.toggle(
+                "Tutte le colonne",
+                value=False,
+                key="listone_show_all_cols",
+                help="Attiva per visualizzare anche MV, xMV, xPV, Forma, Trend, FIA, storico e PMA.",
             )
         with exp_col:
             st.download_button(
-                "📥 Esporta CSV (Vista Filtrata)",
+                "📥 Esporta CSV",
                 data=csv_bytes,
                 file_name="listone_filtrato.csv",
                 mime="text/csv",
@@ -577,33 +600,37 @@ def render_tab_listone(
                 width="stretch",
             )
 
-        table_df = export_df.copy()
+        compact_cols = [c for c in LISTONE_COMPACT_COLS if c in filtered.columns]
+        if role_filter == "P":
+            compact_cols = ["Gs" if c == "Gol" else c for c in compact_cols if c != "Ass"]
+            compact_cols = [c for c in compact_cols if c in filtered.columns]
+        table_source_cols = available_cols if show_all_cols else compact_cols
+        table_df = filtered[table_source_cols].copy()
         if "R" in table_df.columns:
             table_df["R"] = table_df["R"].astype(str).map(lambda r: ROLE_PILL_LABELS.get(r, r))
 
-        styled = (
-            table_df.style
-            .map(_style_under_over, subset=["Under/Over"])
-            .map(_style_trend, subset=["Trend"])
-            .format(
-                {
-                    "Prezzo Asta (cr)": "{:.1f}",
-                    "Max Bid (+15%)": "{:.1f}",
-                    "xFM": "{:.2f}",
-                    "FM": "{:.2f}",
-                    "Under/Over": "{:+.2f}",
-                    "xMV": "{:.2f}",
-                    "MV": "{:.2f}",
-                    "xPV": "{:.1f}",
-                    "Trend": "{:+.2f}",
-                    "FIA": "{:+.2f}",
-                    "hMV": "{:.2f}",
-                    "hFM": "{:.2f}",
-                    "PMA Classic": "{:.1f}",
-                },
-                na_rep="-",
-            )
-        )
+        style_format_all = {
+            "Prezzo Asta (cr)": "{:.1f}",
+            "Max Bid (+15%)": "{:.1f}",
+            "xFM": "{:.2f}",
+            "FM": "{:.2f}",
+            "Under/Over": "{:+.2f}",
+            "xMV": "{:.2f}",
+            "MV": "{:.2f}",
+            "xPV": "{:.1f}",
+            "Trend": "{:+.2f}",
+            "FIA": "{:+.2f}",
+            "hMV": "{:.2f}",
+            "hFM": "{:.2f}",
+            "PMA Classic": "{:.1f}",
+        }
+        style_fmt = {k: v for k, v in style_format_all.items() if k in table_df.columns}
+        styled = table_df.style
+        if "Under/Over" in table_df.columns:
+            styled = styled.map(_style_under_over, subset=["Under/Over"])
+        if "Trend" in table_df.columns:
+            styled = styled.map(_style_trend, subset=["Trend"])
+        styled = styled.format(style_fmt, na_rep="-")
 
         st.dataframe(
             styled,
@@ -753,84 +780,84 @@ def render_tab_listone(
             )
 
         # ------------------------------------------------------------------
-        # Grafico Plotly Scatter xFM vs FM con bisettrice FM = xFM
+        # Grafico Plotly Scatter xFM vs FM con bisettrice FM = xFM (in expander)
         # ------------------------------------------------------------------
-        st.markdown("### Analisi Buy-Low / Sell-High (`xFM` vs `FM`)")
-        scatter_df = filtered[filtered["PV"] > 0].copy()
-        if scatter_df.empty:
-            render_empty_state(
-                "📈",
-                "Nessun giocatore con presenze a voto",
-                "Imposta PV minime o filtri differenti per visualizzare lo scatter xFM vs FM.",
-            )
-        else:
-            min_axis = float(min(scatter_df["xFM"].min(), scatter_df["FM"].min())) - 0.3
-            max_axis = float(max(scatter_df["xFM"].max(), scatter_df["FM"].max())) + 0.3
-
-            fig = go.Figure()
-            fig.add_trace(
-                go.Scatter(
-                    x=[min_axis, max_axis],
-                    y=[min_axis, max_axis],
-                    mode="lines",
-                    name="FM = xFM (Equilibrio)",
-                    line={"color": "#64748B", "dash": "dash", "width": 1.6},
-                    hoverinfo="skip",
+        with st.expander("📈 Analisi Grafica Buy-Low / Sell-High (xFM vs FM)", expanded=False):
+            scatter_df = filtered[filtered["PV"] > 0].copy()
+            if scatter_df.empty:
+                render_empty_state(
+                    "📈",
+                    "Nessun giocatore con presenze a voto",
+                    "Imposta PV minime o filtri differenti per visualizzare lo scatter xFM vs FM.",
                 )
-            )
+            else:
+                min_axis = float(min(scatter_df["xFM"].min(), scatter_df["FM"].min())) - 0.3
+                max_axis = float(max(scatter_df["xFM"].max(), scatter_df["FM"].max())) + 0.3
 
-            for role in ROLE_ORDER:
-                sub = scatter_df[scatter_df["R"] == role]
-                if sub.empty:
-                    continue
-                custom = sub[["Nome", "Squadra", "Overall", "Under/Over", "PV", "Prezzo Asta (cr)"]].to_numpy()
+                fig = go.Figure()
                 fig.add_trace(
                     go.Scatter(
-                        x=sub["xFM"],
-                        y=sub["FM"],
-                        mode="markers",
-                        name=f"Ruolo {role}",
-                        marker={
-                            "size": 9,
-                            "color": ROLE_COLORS[role],
-                            "opacity": 0.88,
-                            "line": {"width": 0.8, "color": "#0B0F19"},
-                        },
-                        customdata=custom,
-                        hovertemplate=(
-                            "<b>%{customdata[0]}</b> (%{customdata[1]})<br>"
-                            "xFM: %{x:.2f} | FM: %{y:.2f}<br>"
-                            "Overall: %{customdata[2]:.1f} | Under/Over: %{customdata[3]:+.2f} | PV: %{customdata[4]}<br>"
-                            "Prezzo Asta: %{customdata[5]:.1f} cr"
-                            "<extra></extra>"
-                        ),
+                        x=[min_axis, max_axis],
+                        y=[min_axis, max_axis],
+                        mode="lines",
+                        name="FM = xFM (Equilibrio)",
+                        line={"color": "#64748B", "dash": "dash", "width": 1.6},
+                        hoverinfo="skip",
                     )
                 )
 
-            fig.add_annotation(
-                x=max_axis - 0.15,
-                y=min_axis + 0.25,
-                text="Sotto la bisettrice → BUY-LOW (sfortunati)",
-                showarrow=False,
-                xanchor="right",
-                font={"color": "#34D399", "size": 12},
-            )
-            fig.add_annotation(
-                x=min_axis + 0.15,
-                y=max_axis - 0.25,
-                text="Sopra la bisettrice → SELL-HIGH (overperforming)",
-                showarrow=False,
-                xanchor="left",
-                font={"color": "#FB7185", "size": 12},
-            )
-            fig.update_layout(
-                xaxis_title="xFM (FantaMedia Attesa)",
-                yaxis_title="FM (FantaMedia Reale)",
-                margin={"l": 20, "r": 20, "t": 30, "b": 20},
-                legend={"orientation": "h", "yanchor": "bottom", "y": 1.02, "xanchor": "right", "x": 1},
-            )
-            style_plotly_figure(fig, height=470)
-            st.plotly_chart(fig, width="stretch")
+                for role in ROLE_ORDER:
+                    sub = scatter_df[scatter_df["R"] == role]
+                    if sub.empty:
+                        continue
+                    custom = sub[["Nome", "Squadra", "Overall", "Under/Over", "PV", "Prezzo Asta (cr)"]].to_numpy()
+                    fig.add_trace(
+                        go.Scatter(
+                            x=sub["xFM"],
+                            y=sub["FM"],
+                            mode="markers",
+                            name=f"Ruolo {role}",
+                            marker={
+                                "size": 9,
+                                "color": ROLE_COLORS[role],
+                                "opacity": 0.88,
+                                "line": {"width": 0.8, "color": "#0B0F19"},
+                            },
+                            customdata=custom,
+                            hovertemplate=(
+                                "<b>%{customdata[0]}</b> (%{customdata[1]})<br>"
+                                "xFM: %{x:.2f} | FM: %{y:.2f}<br>"
+                                "Overall: %{customdata[2]:.1f} | Under/Over: %{customdata[3]:+.2f} | PV: %{customdata[4]}<br>"
+                                "Prezzo Asta: %{customdata[5]:.1f} cr"
+                                "<extra></extra>"
+                            ),
+                        )
+                    )
+
+                fig.add_annotation(
+                    x=max_axis - 0.15,
+                    y=min_axis + 0.25,
+                    text="Sotto la bisettrice → BUY-LOW (sfortunati)",
+                    showarrow=False,
+                    xanchor="right",
+                    font={"color": "#34D399", "size": 12},
+                )
+                fig.add_annotation(
+                    x=min_axis + 0.15,
+                    y=max_axis - 0.25,
+                    text="Sopra la bisettrice → SELL-HIGH (overperforming)",
+                    showarrow=False,
+                    xanchor="left",
+                    font={"color": "#FB7185", "size": 12},
+                )
+                fig.update_layout(
+                    xaxis_title="xFM (FantaMedia Attesa)",
+                    yaxis_title="FM (FantaMedia Reale)",
+                    margin={"l": 20, "r": 20, "t": 30, "b": 20},
+                    legend={"orientation": "h", "yanchor": "bottom", "y": 1.02, "xanchor": "right", "x": 1},
+                )
+                style_plotly_figure(fig, height=450)
+                st.plotly_chart(fig, width="stretch")
 
     # ------------------------------------------------------------------
     # Expander Storico Variazioni Listone (Changelog)

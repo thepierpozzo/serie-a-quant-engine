@@ -14,7 +14,13 @@ import plotly.graph_objects as go
 import streamlit as st
 
 from app.player_card import render_player_card
-from app.ui_theme import ROLE_PILL_LABELS, render_kpi_row, style_plotly_figure
+from app.ui_theme import (
+    ROLE_PILL_LABELS,
+    render_btn_spacer,
+    render_kpi_row,
+    render_pill_strip,
+    style_plotly_figure,
+)
 from engine.ingestion import DATA_ROSTERS_DIR, DEFAULT_VOTI_DIR, load_voti_giornate, parse_rose_lega
 from engine.injuries import STATO_DISPONIBILE, format_injury_badge
 from engine.lineup_optimizer import (
@@ -133,7 +139,7 @@ def _render_manual_league_builder(
                 key=f"mb_base_select_{rev}",
             )
         with col_base_btn:
-            st.markdown("<div style='height: 28px;'></div>", unsafe_allow_html=True)
+            render_btn_spacer()
             if st.button("📂 Carica come base", key="mb_load_base_btn", width="stretch"):
                 source = base_options[selected_base_label]
                 try:
@@ -156,7 +162,7 @@ def _render_manual_league_builder(
                 except Exception as exc:
                     st.error(f"Impossibile caricare la lega base: {exc}")
         with col_reset_btn:
-            st.markdown("<div style='height: 28px;'></div>", unsafe_allow_html=True)
+            render_btn_spacer()
             if draft is not None and st.button("🗑️ Nuova Bozza", key="mb_reset_draft_btn", width="stretch"):
                 st.session_state.pop("manual_league_draft", None)
                 st.session_state.pop("mb_quick_edit_mode", None)
@@ -211,7 +217,7 @@ def _render_manual_league_builder(
                 key=f"mb_num_teams_{rev}",
             )
         with c_mod:
-            st.markdown("<div style='height: 28px;'></div>", unsafe_allow_html=True)
+            render_btn_spacer()
             input_mod = st.checkbox(
                 "Mod. Difesa",
                 value=default_mod,
@@ -356,7 +362,7 @@ def _render_manual_league_builder(
             key=selected_team_key,
         )
     with col_tm_user:
-        st.markdown("<div style='height: 28px;'></div>", unsafe_allow_html=True)
+        render_btn_spacer()
         is_user_team = draft.get("squadra_utente") == selected_team
         if is_user_team:
             st.success("⭐ Squadra utente predefinita")
@@ -372,33 +378,18 @@ def _render_manual_league_builder(
     t_credits = int(team_val.get("crediti_residui", 0))
     t_spent = int(team_val.get("spent", 0))
 
-    # Badge compatti slot e crediti residui live
-    badge_html_parts: list[str] = []
-    role_badge_colors = {
-        "P": ("#F59E0B", "rgba(245,158,11,0.16)"),
-        "D": ("#10B981", "rgba(16,185,129,0.16)"),
-        "C": ("#06B6D4", "rgba(6,182,212,0.16)"),
-        "A": ("#F43F5E", "rgba(244,63,94,0.16)"),
-    }
+    # Badge compatti slot e crediti residui live (design system centralizzato)
+    role_tones = {"P": "amber", "D": "emerald", "C": "cyan", "A": "rose"}
+    slot_pills: list[tuple[str, str]] = []
     for r in ROLE_ORDER:
         cur_c = int(t_counts.get(r, 0))
         tgt_c = int(DEFAULT_CLASSIC_SLOTS[r])
-        fg, bg = role_badge_colors[r]
         done_mark = " ✓" if cur_c == tgt_c else (" !" if cur_c > tgt_c else "")
-        badge_html_parts.append(
-            f'<span style="display:inline-block;padding:4px 10px;border-radius:999px;'
-            f'background:{bg};color:{fg};border:1px solid {fg}55;font-weight:700;'
-            f'font-size:0.84rem;margin-right:6px;">{r} {cur_c}/{tgt_c}{done_mark}</span>'
-        )
-    cr_fg = "#10B981" if t_credits >= 0 else "#F43F5E"
-    cr_bg = "rgba(16,185,129,0.14)" if t_credits >= 0 else "rgba(244,63,94,0.16)"
-    badge_html_parts.append(
-        f'<span style="display:inline-block;padding:4px 12px;border-radius:999px;'
-        f'background:{cr_bg};color:{cr_fg};border:1px solid {cr_fg}55;font-weight:700;'
-        f'font-size:0.84rem;">💰 Crediti: {t_credits} cr (spesi {t_spent})</span>'
+        slot_pills.append((f"{r} {cur_c}/{tgt_c}{done_mark}", role_tones[r]))
+    slot_pills.append(
+        (f"💰 Crediti: {t_credits} cr (spesi {t_spent})", "emerald" if t_credits >= 0 else "rose")
     )
-    st.markdown("".join(badge_html_parts), unsafe_allow_html=True)
-    st.markdown("<div style='height: 10px;'></div>", unsafe_allow_html=True)
+    render_pill_strip(slot_pills)
 
     # Calcolo giocatori già assegnati a qualsiasi squadra della bozza
     assigned_lower: set[str] = set()
@@ -492,9 +483,9 @@ def _render_manual_league_builder(
                     key="mb_auction_price",
                 )
             with p_col2:
-                st.markdown("<div style='height: 28px;'></div>", unsafe_allow_html=True)
+                render_btn_spacer()
                 deduct_budget = st.checkbox(
-                    "Scala automaticamente dai crediti residui",
+                    "Scala dai crediti residui",
                     value=True,
                     key="mb_deduct_budget",
                 )
@@ -570,17 +561,17 @@ def _render_manual_league_builder(
                 ),
             )
             with st.container(height=360, border=True):
-                h1, h2, h3, h4 = st.columns([0.8, 2.3, 0.9, 0.65])
+                h1, h2, h3, h4 = st.columns([0.75, 2.35, 0.9, 0.65])
                 h1.markdown("**R**")
                 h2.markdown("**Giocatore**")
                 h3.markdown("**Costo**")
-                h4.markdown("**Rimuovi**")
+                h4.markdown("**Az.**")
                 for idx, entry in enumerate(sorted_entries):
                     p_nm = str(entry.get("nome", "")).strip()
                     p_role = str(entry.get("ruolo", "")).strip().upper()
                     p_club = str(entry.get("squadra_serie_a", "")).strip()
                     p_cost = int(entry.get("costo", 0) or 0)
-                    r1, r2, r3, r4 = st.columns([0.8, 2.3, 0.9, 0.65])
+                    r1, r2, r3, r4 = st.columns([0.75, 2.35, 0.9, 0.65])
                     r1.markdown(ROLE_PILL_LABELS.get(p_role, p_role))
                     club_suffix = f" ({p_club})" if p_club else ""
                     r2.markdown(f"{p_nm}{club_suffix}")
@@ -812,25 +803,33 @@ def _render_roster_overview(
 
     role_counts = {r: int((roster_df["R"] == r).sum()) for r in ROLE_ORDER}
 
-    # KPI riepilogativi squadra attiva
+    # KPI riepilogativi squadra attiva (con segnalazione esplicita sforamento budget)
+    overspent = tot_spesi - budget_asta
+    if overspent > 0:
+        cr_delta = f"Sforamento +{overspent} cr ({tot_spesi}/{budget_asta})"
+        cr_accent = "amber"
+    else:
+        cr_delta = f"Spesi {tot_spesi} / {budget_asta} cr"
+        cr_accent = "cyan"
+
     render_kpi_row(
         [
             {
                 "label": "Valore Rosa (V_reale)",
                 "value": f"{team_info.get('V_reale', 0.0):.2f} pt/g",
-                "delta": f"Modulo {team_info.get('modulo', '-') or '-'} · Mod. +{team_info.get('bonus_modificatore', 0.0):.2f}",
+                "delta": f"{team_info.get('modulo', '-') or '-'} · Mod. +{team_info.get('bonus_modificatore', 0.0):.2f}",
                 "accent": "emerald",
             },
             {
                 "label": "Crediti Residui",
                 "value": f"{crediti_residui} cr",
-                "delta": f"Spesi {tot_spesi} / {budget_asta} cr",
-                "accent": "cyan",
+                "delta": cr_delta,
+                "accent": cr_accent,
             },
             {
                 "label": "Reparti in Rosa",
                 "value": f"{role_counts['P']}P · {role_counts['D']}D · {role_counts['C']}C · {role_counts['A']}A",
-                "delta": f"{len(roster_df)} giocatori · {len(roster_data.get('rose', {}))} squadre",
+                "delta": f"{len(roster_df)} gioc. · {len(roster_data.get('rose', {}))} sq.",
                 "accent": "slate",
             },
             {
@@ -843,24 +842,24 @@ def _render_roster_overview(
     )
 
     # Confronto radar + tabella riepilogo reparti
-    col_radar, col_summary = st.columns([1.15, 1.0])
+    col_radar, col_summary = st.columns([1.05, 1.15])
 
     with col_radar:
-        st.markdown("#### Radar Forza Reparti (vs Media e Migliore di Lega)")
-        categories = [ROLE_NAMES[r] for r in ROLE_ORDER]
+        st.markdown("#### Radar Forza Reparti")
+        short_radar_names = {"P": "Portieri", "D": "Difesa", "C": "Centro.", "A": "Attacco"}
+        categories = [short_radar_names[r] for r in ROLE_ORDER]
         team_vals = [reparti_info.get(r, {}).get("Overall_titolari", 0.0) for r in ROLE_ORDER]
         avg_vals = [league_summary["league_avg"].get(r, 0.0) for r in ROLE_ORDER]
         best_vals = [league_summary["league_best"].get(r, {}).get("valore", 0.0) for r in ROLE_ORDER]
         best_labels = [league_summary["league_best"].get(r, {}).get("squadra", "-") for r in ROLE_ORDER]
 
-        # Chiude il poligono radar ripetendo il primo punto
         cat_closed = categories + [categories[0]]
         fig = go.Figure()
         fig.add_trace(
             go.Scatterpolar(
                 r=best_vals + [best_vals[0]],
                 theta=cat_closed,
-                name="Miglior Reparto Lega",
+                name="Best Lega",
                 line={"color": "#06B6D4", "dash": "dot", "width": 2.2},
                 hovertext=[f"Best: {sq} ({val:.1f})" for sq, val in zip(best_labels, best_vals)]
                 + [f"Best: {best_labels[0]} ({best_vals[0]:.1f})"],
@@ -887,28 +886,26 @@ def _render_roster_overview(
         )
         fig.update_layout(
             polar={"radialaxis": {"visible": True, "range": [45, 98]}},
-            margin={"l": 45, "r": 45, "t": 30, "b": 25},
-            legend={"orientation": "h", "yanchor": "bottom", "y": -0.18, "xanchor": "center", "x": 0.5},
+            margin={"l": 70, "r": 70, "t": 35, "b": 68},
+            legend={"orientation": "h", "yanchor": "top", "y": -0.22, "xanchor": "center", "x": 0.5},
         )
-        style_plotly_figure(fig, height=400)
+        style_plotly_figure(fig, height=390)
         st.plotly_chart(fig, width="stretch")
 
     with col_summary:
-        st.markdown("#### Sintesi Reparti & Classifica V_reale Lega")
+        st.markdown("#### Sintesi Reparti & Classifica V_reale")
         rep_rows = []
         for role in ROLE_ORDER:
             d = reparti_info.get(role, {})
             best_r = league_summary["league_best"].get(role, {})
             rep_rows.append(
                 {
-                    "Reparto": ROLE_PILL_LABELS.get(role, role),
-                    "Gioc.": d.get("count", 0),
-                    "Overall Tit.": float(d.get("Overall_titolari", 0.0)),
-                    "Media Lega": float(league_summary["league_avg"].get(role, 0.0)),
-                    "Best Lega": f"{best_r.get('valore', 0.0):.1f} ({best_r.get('squadra', '-')})",
+                    "Rep.": ROLE_PILL_LABELS.get(role, role),
+                    "OV": float(d.get("Overall_titolari", 0.0)),
+                    "Med.": float(league_summary["league_avg"].get(role, 0.0)),
                     "xFM": float(d.get("xFM", 0.0)),
-                    "FM": float(d.get("FM", 0.0)),
-                    "Under/Over": float(d.get("Under/Over", 0.0)),
+                    "Δ": float(d.get("Under/Over", 0.0)),
+                    "Best": f"{best_r.get('valore', 0.0):.1f} ({str(best_r.get('squadra', '-'))[:6]})",
                 }
             )
         st.dataframe(
@@ -916,11 +913,12 @@ def _render_roster_overview(
             hide_index=True,
             width="stretch",
             column_config={
-                "Overall Tit.": st.column_config.ProgressColumn("Overall Tit.", min_value=40.0, max_value=99.0, format="%.1f"),
-                "Media Lega": st.column_config.NumberColumn("Media Lega", format="%.1f"),
-                "xFM": st.column_config.NumberColumn("xFM", format="%.2f"),
-                "FM": st.column_config.NumberColumn("FM", format="%.2f"),
-                "Under/Over": st.column_config.NumberColumn("Buy/Sell Δ", format="%+.2f"),
+                "Rep.": st.column_config.TextColumn("Rep.", width="small"),
+                "OV": st.column_config.NumberColumn("OV", format="%.1f", width="small"),
+                "Med.": st.column_config.NumberColumn("Med.", format="%.1f", width="small"),
+                "xFM": st.column_config.NumberColumn("xFM", format="%.2f", width="small"),
+                "Δ": st.column_config.NumberColumn("Δ", format="%+.2f", width="small"),
+                "Best": st.column_config.TextColumn("Best", width="small"),
             },
         )
 
@@ -929,7 +927,7 @@ def _render_roster_overview(
                 "Squadra": sq,
                 "V_reale": float(info["V_reale"]),
                 "Modulo": info["modulo"],
-                "Mod. Difesa": float(info["bonus_modificatore"]),
+                "Mod.": float(info["bonus_modificatore"]),
             }
             for sq, info in league_summary["teams"].items()
         ]
@@ -937,25 +935,38 @@ def _render_roster_overview(
         st.dataframe(
             ranking_df,
             hide_index=True,
-            height=230,
+            height=225,
             width="stretch",
             column_config={
                 "V_reale": st.column_config.NumberColumn("V_reale (pt/g)", format="%.2f"),
-                "Mod. Difesa": st.column_config.NumberColumn("Mod. Difesa", format="+%.2f"),
+                "Mod.": st.column_config.NumberColumn("Mod.", format="+%.2f"),
             },
         )
 
-    # Rosa attiva divisa per reparti
-    st.markdown(f"#### Dettaglio Rosa `{active_team}` per Reparto")
+    # Rosa attiva divisa per reparti (vista compatta di default + toggle avanzato)
+    hdr_rep, tog_rep = st.columns([2.6, 1.2])
+    with hdr_rep:
+        st.markdown(f"#### Dettaglio Rosa `{active_team}` per Reparto")
+    with tog_rep:
+        show_rep_adv = st.toggle(
+            "Colonne avanzate",
+            value=False,
+            key="rosters_show_all_cols",
+        )
 
-    outfield_cols = [
-        "Nome", "Squadra", "Infermeria", "Costo", "Overall", "xFM", "FM",
-        "PV/G", "Tit%", "Gol", "Ass", "Amm", "Esp", "Under/Over", "xPV", "Forma", "PCA Classic",
-    ]
-    gk_cols = [
-        "Nome", "Squadra", "Infermeria", "Costo", "Overall", "xFM", "FM",
-        "PV/G", "Tit%", "Gs", "Amm", "Esp", "Under/Over", "xPV", "Forma", "PCA Classic",
-    ]
+    if show_rep_adv:
+        outfield_cols = [
+            "Nome", "Squadra", "Infermeria", "Costo", "Overall", "xFM", "FM",
+            "PV/G", "Tit%", "Gol", "Ass", "Amm", "Esp", "Under/Over", "xPV", "Forma", "PCA Classic",
+        ]
+        gk_cols = [
+            "Nome", "Squadra", "Infermeria", "Costo", "Overall", "xFM", "FM",
+            "PV/G", "Tit%", "Gs", "Amm", "Esp", "Under/Over", "xPV", "Forma", "PCA Classic",
+        ]
+    else:
+        outfield_cols = ["Nome", "Infermeria", "Costo", "Overall", "xFM", "FM", "PV/G", "Gol", "Ass"]
+        gk_cols = ["Nome", "Infermeria", "Costo", "Overall", "xFM", "FM", "PV/G", "Gs"]
+
     c_left, c_right = st.columns(2)
     for idx, role in enumerate(ROLE_ORDER):
         target_col = c_left if idx % 2 == 0 else c_right
@@ -969,8 +980,9 @@ def _render_roster_overview(
                 hide_index=True,
                 width="stretch",
                 column_config={
-                    "Costo": st.column_config.NumberColumn("Costo", format="%d cr"),
-                    "Overall": st.column_config.ProgressColumn("Overall", min_value=40.0, max_value=99.0, format="%.1f"),
+                    "Infermeria": st.column_config.TextColumn("Inf."),
+                    "Costo": st.column_config.NumberColumn("Cr", format="%d"),
+                    "Overall": st.column_config.ProgressColumn("OV", min_value=40.0, max_value=99.0, format="%.1f"),
                     "xFM": st.column_config.NumberColumn("xFM", format="%.2f"),
                     "FM": st.column_config.NumberColumn("FM", format="%.2f"),
                     "PV/G": st.column_config.TextColumn("PV", help="Partite a voto / giornate giocate"),
@@ -980,8 +992,8 @@ def _render_roster_overview(
                     "Amm": st.column_config.NumberColumn("Amm", format="%d"),
                     "Esp": st.column_config.NumberColumn("Esp", format="%d"),
                     "Gs": st.column_config.NumberColumn("Gs", format="%d"),
-                    "Under/Over": st.column_config.NumberColumn("Buy/Sell Δ", format="%+.2f"),
-                    "xPV": st.column_config.NumberColumn("Pres. Att.", format="%.1f"),
+                    "Under/Over": st.column_config.NumberColumn("Δ", format="%+.2f"),
+                    "xPV": st.column_config.NumberColumn("xPV", format="%.1f"),
                     "Forma": st.column_config.ProgressColumn("Forma", min_value=0.0, max_value=100.0, format="%.1f"),
                     "PCA Classic": st.column_config.NumberColumn("PCA", format="%.1f"),
                 },
@@ -1006,84 +1018,84 @@ def _render_roster_overview(
         render_player_card(sel_card_row, voti_giornate_df=voti_df, current_g=current_g)
 
     st.divider()
-    st.markdown("### Gestione Multi-Rosa")
-    col_excel, col_manual = st.columns(2)
+    with st.expander("⚙️ Gestione File Lega (Import Excel & Impostazioni Avanzate)", expanded=False):
+        col_excel, col_manual = st.columns(2)
 
-    # 1. Aggiungi nuova lega da Excel
-    with col_excel:
-        st.markdown("#### Aggiungi nuova lega da Excel")
-        with st.form("upload_excel_league_form"):
-            new_league_name = st.text_input("Nome nuova lega", placeholder="Es. Lega Amici 2026")
-            new_budget = st.number_input("Budget asta", min_value=100, max_value=2000, value=500, step=50)
-            new_mod = st.checkbox("Modificatore Difesa attivo", value=True)
-            uploaded_xlsx = st.file_uploader(
-                "Carica file Excel rose (stile Leghe Fantacalcio)",
-                type=["xlsx"],
-            )
-            submit_xlsx = st.form_submit_button("Importa lega da Excel")
+        # 1. Aggiungi nuova lega da Excel
+        with col_excel:
+            st.markdown("#### Aggiungi nuova lega da Excel")
+            with st.form("upload_excel_league_form"):
+                new_league_name = st.text_input("Nome nuova lega", placeholder="Es. Lega Amici 2026")
+                new_budget = st.number_input("Budget asta", min_value=100, max_value=2000, value=500, step=50)
+                new_mod = st.checkbox("Modificatore Difesa attivo", value=True)
+                uploaded_xlsx = st.file_uploader(
+                    "Carica file Excel rose (stile Leghe Fantacalcio)",
+                    type=["xlsx"],
+                )
+                submit_xlsx = st.form_submit_button("Importa lega da Excel")
 
-        if submit_xlsx:
-            if uploaded_xlsx is None:
-                st.error("Carica prima un file `.xlsx`.")
-            elif not new_league_name.strip():
-                st.error("Inserisci un nome per la nuova lega.")
-            else:
-                try:
-                    with tempfile.NamedTemporaryFile(suffix=".xlsx", delete=False) as tmp:
-                        tmp.write(uploaded_xlsx.getvalue())
-                        tmp_path = Path(tmp.name)
-                    out_path = DATA_ROSTERS_DIR / f"{slugify_league_name(new_league_name)}.json"
-                    payload = parse_rose_lega(
-                        path=tmp_path,
-                        output_path=out_path,
-                        nome_lega=new_league_name.strip(),
-                        budget_asta=int(new_budget),
-                        modificatore_difesa=bool(new_mod),
-                        listone_df=master_df,
-                    )
-                    tmp_path.unlink(missing_ok=True)
-                    on_rosters_changed()
-                    st.success(
-                        f"Lega **{payload['nome_lega']}** importata ({len(payload['rose'])} squadre) "
-                        f"in `{out_path.name}`!"
-                    )
-                except Exception as exc:
-                    st.error(f"Errore importazione Excel: {exc}")
+            if submit_xlsx:
+                if uploaded_xlsx is None:
+                    st.error("Carica prima un file `.xlsx`.")
+                elif not new_league_name.strip():
+                    st.error("Inserisci un nome per la nuova lega.")
+                else:
+                    try:
+                        with tempfile.NamedTemporaryFile(suffix=".xlsx", delete=False) as tmp:
+                            tmp.write(uploaded_xlsx.getvalue())
+                            tmp_path = Path(tmp.name)
+                        out_path = DATA_ROSTERS_DIR / f"{slugify_league_name(new_league_name)}.json"
+                        payload = parse_rose_lega(
+                            path=tmp_path,
+                            output_path=out_path,
+                            nome_lega=new_league_name.strip(),
+                            budget_asta=int(new_budget),
+                            modificatore_difesa=bool(new_mod),
+                            listone_df=master_df,
+                        )
+                        tmp_path.unlink(missing_ok=True)
+                        on_rosters_changed()
+                        st.success(
+                            f"Lega **{payload['nome_lega']}** importata ({len(payload['rose'])} squadre) "
+                            f"in `{out_path.name}`!"
+                        )
+                    except Exception as exc:
+                        st.error(f"Errore importazione Excel: {exc}")
 
-    # 2. Crea / Modifica rosa manuale e impostazioni lega
-    with col_manual:
-        st.markdown("#### Impostazioni Lega Corrente / Rosa Manuale")
-        with st.form("edit_current_league_settings"):
-            teams_in_league = list(roster_data.get("rose", {}).keys())
-            cur_user = roster_data.get("squadra_utente")
-            cur_idx = teams_in_league.index(cur_user) if cur_user in teams_in_league else 0
-            selected_default_team = st.selectbox("Squadra utente predefinita", teams_in_league, index=cur_idx)
-            edit_budget = st.number_input(
-                "Budget asta lega",
-                min_value=100,
-                max_value=2000,
-                value=int(roster_data.get("budget_asta", 500)),
-                step=50,
-            )
-            edit_mod = st.checkbox(
-                "Modificatore Difesa (salva su JSON)",
-                value=bool(roster_data.get("modificatore_difesa", True)),
-            )
-            save_settings = st.form_submit_button("Aggiorna impostazioni lega corrente")
+        # 2. Crea / Modifica rosa manuale e impostazioni lega
+        with col_manual:
+            st.markdown("#### Impostazioni Lega Corrente")
+            with st.form("edit_current_league_settings"):
+                teams_in_league = list(roster_data.get("rose", {}).keys())
+                cur_user = roster_data.get("squadra_utente")
+                cur_idx = teams_in_league.index(cur_user) if cur_user in teams_in_league else 0
+                selected_default_team = st.selectbox("Squadra utente predefinita", teams_in_league, index=cur_idx)
+                edit_budget = st.number_input(
+                    "Budget asta lega",
+                    min_value=100,
+                    max_value=2000,
+                    value=int(roster_data.get("budget_asta", 500)),
+                    step=50,
+                )
+                edit_mod = st.checkbox(
+                    "Modificatore Difesa (salva su JSON)",
+                    value=bool(roster_data.get("modificatore_difesa", True)),
+                )
+                save_settings = st.form_submit_button("Aggiorna impostazioni lega corrente")
 
-        if save_settings:
-            updated = dict(roster_data)
-            updated["squadra_utente"] = selected_default_team
-            updated["budget_asta"] = int(edit_budget)
-            updated["modificatore_difesa"] = bool(edit_mod)
-            updated["source_updated_at"] = round(time.time(), 3)
-            save_roster_file(updated, roster_path)
-            on_rosters_changed()
-            st.success(f"Impostazioni salvate in `{roster_path.name}`.")
+            if save_settings:
+                updated = dict(roster_data)
+                updated["squadra_utente"] = selected_default_team
+                updated["budget_asta"] = int(edit_budget)
+                updated["modificatore_difesa"] = bool(edit_mod)
+                updated["source_updated_at"] = round(time.time(), 3)
+                save_roster_file(updated, roster_path)
+                on_rosters_changed()
+                st.success(f"Impostazioni salvate in `{roster_path.name}`.")
 
-        with st.expander("Crea o modifica una rosa manuale nel file lega corrente"):
+            st.markdown("#### Modifica Rapida Rosa (Legacy)")
             manual_team_name = st.text_input(
-                "Nome squadra (esistente per sovrascrivere, nuovo per aggiungere)",
+                "Nome squadra (esistente o nuovo)",
                 value=active_team,
                 key="manual_roster_team_name",
             )

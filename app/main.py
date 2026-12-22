@@ -27,7 +27,7 @@ from app.tab_listone import render_tab_listone
 from app.tab_repair import render_tab_repair
 from app.tab_rosters import render_tab_rosters
 from app.tab_trades import render_tab_trades
-from app.ui_theme import inject_custom_css, render_hero_header
+from app.ui_theme import inject_custom_css, render_hero_header, render_pill_strip
 from engine.ingestion import (
     DATA_PROCESSED_DIR,
     DATA_ROSTERS_DIR,
@@ -225,7 +225,7 @@ def main() -> None:
 
         refresh_btn = st.button(
             "🔄 Aggiorna Dataset Settimanale",
-            type="primary",
+            type="secondary" if is_demo_mode else "primary",
             key="sidebar_refresh_btn",
             disabled=is_demo_mode,
             width="stretch",
@@ -300,17 +300,10 @@ def main() -> None:
 
     adv_source = _detect_advanced_source(master_df)
     listone_source = _detect_listone_source(master_df)
-    listone_badge_label = "🟣 Listone: FantaMaster" if listone_source == "fantamaster" else "🟢 Listone: Fantacalcio.it"
-    listone_badge_color = "#A855F7" if listone_source == "fantamaster" else "#10B981"
-    listone_badge_bg = "rgba(168, 85, 247, 0.14)" if listone_source == "fantamaster" else "rgba(16, 185, 129, 0.14)"
+    listone_badge_label = "Listone: FantaMaster" if listone_source == "fantamaster" else "Listone: Fantacalcio.it"
+    listone_badge_tone = "purple" if listone_source == "fantamaster" else "emerald"
     with listone_source_slot:
-        st.markdown(
-            f'<div style="display:inline-block;padding:3px 10px;border-radius:999px;'
-            f'background:{listone_badge_bg};color:{listone_badge_color};'
-            f'border:1px solid {listone_badge_color}55;font-size:0.78rem;font-weight:700;'
-            f'margin-bottom:6px;">{listone_badge_label}</div>',
-            unsafe_allow_html=True,
-        )
+        render_pill_strip([(listone_badge_label, listone_badge_tone)])
     last_updated_str = dt.datetime.fromtimestamp(parquet_mtime).strftime("%d/%m/%Y %H:%M")
 
     if not roster_files:
@@ -477,12 +470,26 @@ def main() -> None:
             )
 
         st.markdown(
-            f"- **Giornata corrente**: `G = {current_g} / 38`\n"
-            f"- **Infermeria Serie A**: 🏥 `{inj_unav_total}` indisp./dubbio (`{my_unav_cnt}` in rosa)\n"
-            f"- **Listone**: `{len(master_df)}` giocatori"
+            f"""
+<div class="q-sidebar-stats">
+  <div class="q-sidebar-stat-row">
+    <span>Giornata corrente</span>
+    <span class="q-sidebar-stat-val">G = {current_g} / 38</span>
+  </div>
+  <div class="q-sidebar-stat-row">
+    <span>Infermeria Serie A</span>
+    <span class="q-sidebar-stat-val">{inj_unav_total} ({my_unav_cnt} in rosa)</span>
+  </div>
+  <div class="q-sidebar-stat-row">
+    <span>Listone attivo</span>
+    <span class="q-sidebar-stat-val">{len(master_df)} gioc.</span>
+  </div>
+</div>
+            """,
+            unsafe_allow_html=True,
         )
 
-        with st.expander("⚙️ Dettagli Pipeline & Cache", expanded=False):
+        with st.expander("Dettagli Pipeline & Cache", expanded=False):
             st.markdown(
                 f"- **Formato Listone**: {listone_badge_label}\n"
                 f"- **Sorgente xG/xA**: {us_badge}{match_line}\n"
@@ -491,7 +498,7 @@ def main() -> None:
                 f"- **Ultimo aggiornamento**: `{last_updated_str}`"
             )
 
-        st.markdown('<div class="q-sidebar-section">ℹ️ Guida Rapida</div>', unsafe_allow_html=True)
+        st.markdown('<div class="q-sidebar-section">Guida Rapida</div>', unsafe_allow_html=True)
         with st.expander("Legenda Badge & Indicatori", expanded=False):
             st.markdown(
                 "- 🎯 **Rigorista**: 1° rigorista designato (impatto `xFM`)\n"
@@ -524,9 +531,9 @@ def main() -> None:
         matchday_label=f"G{current_g} → G{next_g}",
         is_demo=is_demo_mode,
         extra_badges=[
-            f"🏟️ {active_team}",
-            f"🛡️ Mod. {'ON' if modificatore_difesa else 'OFF'}",
-            f"🏥 {inj_unav_cnt_label}" if (inj_unav_cnt_label := f"{my_unav_cnt} indisp. in rosa") else "",
+            active_team,
+            f"Mod. {'ON' if modificatore_difesa else 'OFF'}",
+            f"Infermeria: {my_unav_cnt}",
         ],
     )
 

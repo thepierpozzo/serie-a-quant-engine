@@ -239,26 +239,25 @@ def render_tab_lineup(
     editor_dict: dict[str, Any] = {
         "R": roster_view["R"].astype(str).values,
         "Nome": roster_view["Nome"].astype(str).values,
-        "Squadra": roster_view["Squadra"].astype(str).values,
-        "Titolarità": tit_col,
-        "Infermeria": roster_view["infermeria_badge"].astype(str).values,
-        "Rig.": rig_col,
-        "Diff.": diff_col,
+        "Inf.": roster_view["infermeria_badge"].astype(str).values,
         "Partita": roster_view["avversario"].astype(str).values,
         "xFM": roster_view["xFM"].round(2).values,
-        "xMV": roster_view["xMV"].round(2).values,
-        "Mult. Auto": roster_view["moltiplicatore_auto"].round(3).values,
+        "Mult.": roster_view["moltiplicatore_auto"].round(3).values,
         "p_voto": roster_view["p_voto"].round(2).values,
     }
     if use_switch:
         editor_dict["p_start"] = roster_view["p_start"].round(2).values
-    editor_dict["Difficoltà matchup"] = initial_presets
+    editor_dict["Matchup"] = initial_presets
     editor_df = pd.DataFrame(editor_dict)
 
     col_cfg: dict[str, Any] = {
-        "Mult. Auto": st.column_config.NumberColumn(
-            "Mult. Auto",
+        "R": st.column_config.TextColumn("R", width="small"),
+        "Inf.": st.column_config.TextColumn("Inf.", width="small"),
+        "xFM": st.column_config.NumberColumn("xFM", format="%.2f", width="small"),
+        "Mult.": st.column_config.NumberColumn(
+            "Mult.",
             format="%.3f",
+            width="small",
             help="Moltiplicatore ruolo-specifico calcolato automaticamente da FotMob / quote.",
         ),
         "p_voto": st.column_config.NumberColumn(
@@ -269,8 +268,8 @@ def render_tab_lineup(
             format="%.2f",
             help="Probabilità di andare a voto (0.00 = indisponibile, 1.00 = titolare certo)",
         ),
-        "Difficoltà matchup": st.column_config.SelectboxColumn(
-            "Difficoltà matchup",
+        "Matchup": st.column_config.SelectboxColumn(
+            "Matchup",
             options=list(MATCHUP_DIFFICULTY_PRESETS.keys()),
             required=True,
             help="Auto usa Mult. Auto; seleziona un preset per forzare un override manuale.",
@@ -288,11 +287,12 @@ def render_tab_lineup(
 
     with editor_container:
         st.divider()
-        st.markdown("#### ⚙️ Impostazioni Weekend & Ballottaggi (modifica `p_voto` o sovrascrivi il matchup)")
+        st.markdown("#### Impostazioni Weekend & Ballottaggi")
+        st.caption("Modifica `p_voto` o sovrascrivi `Matchup` per aggiornare formazione e simulazione in tempo reale.")
         edited_df = st.data_editor(
             editor_df,
             hide_index=True,
-            disabled=["R", "Nome", "Squadra", "Titolarità", "Infermeria", "Rig.", "Diff.", "Partita", "xFM", "xMV", "Mult. Auto"],
+            disabled=["R", "Nome", "Inf.", "Partita", "xFM", "Mult."],
             column_config=col_cfg,
             height=380,
             width="stretch",
@@ -309,7 +309,7 @@ def render_tab_lineup(
         probabili_override[nm] = pv_val
         if use_switch and p_start_override is not None and "p_start" in row:
             p_start_override[nm] = min(max(0.0, float(row["p_start"])), pv_val)
-        preset_label = str(row["Difficoltà matchup"]).strip()
+        preset_label = str(row["Matchup"]).strip()
         preset_overrides[nm] = preset_label
         multiplier_override[nm] = MATCHUP_DIFFICULTY_PRESETS.get(preset_label, None)
 
@@ -523,9 +523,9 @@ def render_tab_lineup(
                 )
 
         # Campo Tattico 2D + Tabella 11 Titolari
-        col_pitch, col_starters = st.columns([1.05, 1.45])
+        col_pitch, col_starters = st.columns([1.15, 1.35])
         with col_pitch:
-            st.markdown(f"#### 🏟️ Campo Tattico ({result['modulo']})")
+            st.markdown(f"#### Campo Tattico ({result['modulo']})")
             render_tactical_pitch(
                 formation_str=str(result["modulo"]),
                 starters_df=pd.DataFrame(result["titolari"]),
@@ -536,7 +536,16 @@ def render_tab_lineup(
             )
 
         with col_starters:
-            st.markdown(f"#### 11 Titolari ({result['modulo']})")
+            st_hdr, st_tog = st.columns([1.5, 1.35])
+            with st_hdr:
+                st.markdown(f"#### 11 Titolari ({result['modulo']})")
+            with st_tog:
+                show_lineup_extra = st.toggle(
+                    "Dettagli matchup",
+                    value=False,
+                    key=f"lineup_extra_cols_{active_team}",
+                    help="Mostra anche Mult., xMV e 1° Panchinaro.",
+                )
             tit_raw = pd.DataFrame(result["titolari"]).copy()
             if use_captain and (chosen_captain or chosen_vice):
                 def _badge_cap(nm: str) -> str:
@@ -552,43 +561,38 @@ def render_tab_lineup(
                     lambda n: f"{n} 🔄" if n.replace("© ", "").replace("VC ", "") == sw_st_nm else n
                 )
             tit_raw["ruolo"] = tit_raw["ruolo"].astype(str).map(lambda r: ROLE_PILL_LABELS.get(r, r))
-            tit_df = tit_raw[
+            tit_cols = (
                 [
-                    "ruolo",
-                    "nome",
-                    "squadra",
-                    "avversario",
-                    "moltiplicatore_matchup",
-                    "xFM_match",
-                    "xMV",
-                    "p_voto",
-                    "contributo_atteso",
-                    "primo_panchinaro",
+                    "ruolo", "nome", "avversario", "moltiplicatore_matchup",
+                    "xFM_match", "xMV", "p_voto", "contributo_atteso", "primo_panchinaro",
                 ]
-            ].rename(
+                if show_lineup_extra
+                else ["ruolo", "nome", "avversario", "xFM_match", "p_voto", "contributo_atteso"]
+            )
+            tit_df = tit_raw[tit_cols].rename(
                 columns={
-                    "ruolo": "Ruolo",
+                    "ruolo": "R",
                     "nome": "Giocatore",
-                    "squadra": "Squadra",
                     "avversario": "Partita",
                     "moltiplicatore_matchup": "Mult.",
-                    "xFM_match": "xFM Match",
+                    "xFM_match": "xFM",
                     "p_voto": "p_voto",
-                    "contributo_atteso": "Contributo",
-                    "primo_panchinaro": "1° Panchinaro",
+                    "contributo_atteso": "Contr.",
+                    "primo_panchinaro": "1° Panch.",
                 }
             )
             st.dataframe(
                 tit_df,
                 hide_index=True,
-                height=445,
+                height=430,
                 width="stretch",
                 column_config={
-                    "Mult.": st.column_config.NumberColumn("Mult.", format="%.3f"),
-                    "xFM Match": st.column_config.NumberColumn("xFM Match", format="%.2f"),
+                    "R": st.column_config.TextColumn("R", width="small"),
+                    "Mult.": st.column_config.NumberColumn("Mult.", format="%.2f"),
+                    "xFM": st.column_config.NumberColumn("xFM", format="%.2f"),
                     "xMV": st.column_config.NumberColumn("xMV", format="%.2f"),
                     "p_voto": st.column_config.NumberColumn("p_voto", format="%.2f"),
-                    "Contributo": st.column_config.NumberColumn("Contributo", format="%.2f"),
+                    "Contr.": st.column_config.NumberColumn("Contr.", format="%.2f"),
                 },
             )
 
@@ -627,11 +631,9 @@ def render_tab_lineup(
 
             render_kpi_row(
                 [
-                    {"label": "Gol Attesi", "value": f"{mc['expected_goals']:.2f}", "delta": f"Media {mc['mean']:.2f} pt", "accent": "emerald"},
-                    {"label": "P(≥ 66 · 1+ gol)", "value": f"{mc['prob_66'] * 100:.1f}%", "delta": "Soglia 1 gol", "accent": "emerald"},
-                    {"label": "P(≥ 72 · 2+ gol)", "value": f"{mc['prob_72'] * 100:.1f}%", "delta": "Soglia 2 gol", "accent": "cyan"},
-                    {"label": "P(≥ 78 · 3+ gol)", "value": f"{mc['prob_78'] * 100:.1f}%", "delta": "Soglia 3 gol", "accent": "amber"},
-                    {"label": "Range P10–P90", "value": f"{mc['p10']:.1f} – {mc['p90']:.1f}", "delta": f"σ = {mc['std']:.2f} pt", "accent": "slate"},
+                    {"label": "Media MC (± σ)", "value": f"{mc['mean']:.2f}", "delta": f"Dev. std σ = {mc['std']:.2f} pt", "accent": "cyan"},
+                    {"label": "P(≥ 78 · 3+ gol)", "value": f"{mc['prob_78'] * 100:.1f}%", "delta": "Soglia fascia alta", "accent": "amber"},
+                    {"label": "Range P10–P90", "value": f"{mc['p10']:.1f} – {mc['p90']:.1f}", "delta": "Intervallo 80% scenari", "accent": "slate"},
                     {
                         "label": "Rischio in 10",
                         "value": f"{mc['prob_in_10'] * 100:.1f}%",
@@ -713,26 +715,27 @@ def render_tab_lineup(
             )
             st.dataframe(comp_df, hide_index=True, width="stretch")
 
-        # Grafico a barre Plotly: confronto punteggio base + modificatore
-        fig = px.bar(
-            mod_df,
-            x="modulo",
-            y=["punteggio_base", "bonus_modificatore"],
-            labels={"value": "Punteggio Atteso", "modulo": "Modulo", "variable": "Componente"},
-            color_discrete_map={
-                "punteggio_base": "#06B6D4",
-                "bonus_modificatore": "#10B981",
-            },
-            text_auto=".2f",
-        )
-        fig.update_layout(
-            barmode="stack",
-            margin={"l": 20, "r": 20, "t": 20, "b": 20},
-            yaxis_range=[max(0.0, float(mod_df["punteggio_base"].min()) - 4.0), float(mod_df["punteggio_atteso"].max()) + 2.5],
-            legend={"orientation": "h", "yanchor": "bottom", "y": 1.02, "xanchor": "right", "x": 1},
-        )
-        style_plotly_figure(fig, height=330)
-        st.plotly_chart(fig, width="stretch")
+        # Grafico a barre Plotly in expander per ridurre rumore verticale
+        with st.expander("📊 Grafico Confronto 7 Moduli Classic", expanded=False):
+            fig = px.bar(
+                mod_df,
+                x="modulo",
+                y=["punteggio_base", "bonus_modificatore"],
+                labels={"value": "Punteggio Atteso", "modulo": "Modulo", "variable": "Componente"},
+                color_discrete_map={
+                    "punteggio_base": "#06B6D4",
+                    "bonus_modificatore": "#10B981",
+                },
+                text_auto=".2f",
+            )
+            fig.update_layout(
+                barmode="stack",
+                margin={"l": 20, "r": 20, "t": 20, "b": 20},
+                yaxis_range=[max(0.0, float(mod_df["punteggio_base"].min()) - 4.0), float(mod_df["punteggio_atteso"].max()) + 2.5],
+                legend={"orientation": "h", "yanchor": "bottom", "y": 1.02, "xanchor": "right", "x": 1},
+            )
+            style_plotly_figure(fig, height=320)
+            st.plotly_chart(fig, width="stretch")
 
     with editor_container:
         col_btn, col_info = st.columns([1.4, 3.0])

@@ -143,11 +143,11 @@ def render_tab_injuries(
 
     # Sezione A — Tabella indisponibili filtrabile
     st.markdown("### Sezione A — Giocatori Indisponibili & In Dubbio")
-    f1, f2, f3 = st.columns([1.8, 1.4, 1.3])
+    f1, f2, f3 = st.columns([2.2, 1.3, 1.2])
     with f1:
         scope = st.radio(
             "Ambito",
-            options=["Solo la mia rosa", "Solo giocatori nelle 8 rose", "Tutta la Serie A"],
+            options=["Mia rosa", "Tutte le rose", "Tutta la Serie A"],
             index=2,
             horizontal=True,
             key="injuries_scope_radio",
@@ -172,9 +172,9 @@ def render_tab_injuries(
         table_mask = active_unav_mask
 
     view = work.loc[table_mask].copy()
-    if scope == "Solo la mia rosa":
+    if scope == "Mia rosa":
         view = view[view["_name_lower"].isin(my_roster_lower)]
-    elif scope == "Solo giocatori nelle 8 rose":
+    elif scope == "Tutte le rose":
         view = view[view["_name_lower"].isin(all_rostered_lower)]
 
     if search_q.strip():
@@ -233,7 +233,7 @@ def render_tab_injuries(
     if is_demo_mode:
         st.info(
             "🧪 **Demo Mode**: le modifiche manuali aggiornano la sessione corrente in tempo reale "
-            "senza alterare i file tracciati in `data/demo/`."
+            "senza alterare i file locali Demo."
         )
     else:
         st.caption(

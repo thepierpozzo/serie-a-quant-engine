@@ -9,7 +9,7 @@ from typing import Any, Callable, Literal
 import pandas as pd
 import streamlit as st
 
-from app.ui_theme import ROLE_PILL_LABELS, render_empty_state, render_kpi_row
+from app.ui_theme import ROLE_PILL_LABELS, render_btn_spacer, render_empty_state, render_kpi_row
 from engine.injuries import STATO_DISPONIBILE, format_injury_badge
 from engine.lineup_optimizer import extract_team_player_names
 from engine.matchup import DEFAULT_CALENDARIO_PATH
@@ -83,14 +83,16 @@ def _render_trade_comparison_box(
                 else ""
             )
             lines.append(
-                f'<div class="q-trade-player">{html.escape(role_pill)} {nm}{badge} '
-                f'<span class="q-mono" style="color:#94A3B8; font-size:0.75rem;">'
-                f'(xFM {xfm:.2f} · FM {fm:.2f} · PV {pv_g} · Tit {tit_pct:.0f}% · {bonus_txt} · OV {ov:.1f} · SoS {sos:.2f})</span></div>'
+                f'<div class="q-trade-player-row">'
+                f'<div class="q-trade-player">{html.escape(role_pill)} {nm}{badge}</div>'
+                f'<div class="q-trade-player-meta">'
+                f'xFM {xfm:.2f} · FM {fm:.2f} · PV {pv_g} · Tit {tit_pct:.0f}% · {bonus_txt} · OV {ov:.1f}'
+                f'</div>'
+                f'</div>'
             )
         if cash_amt > 0:
             lines.append(
-                f'<div class="q-trade-player" style="color:#FCD34D; margin-top:0.2rem;">'
-                f'💰 +{cash_amt} crediti conguaglio</div>'
+                f'<div class="q-trade-cash">💰 +{cash_amt} cr conguaglio</div>'
             )
         return "".join(lines)
 
@@ -227,15 +229,16 @@ def _render_trade_card_body(
     if tr.get("rationale"):
         st.caption(f"💡 {tr['rationale']}")
 
-    col_u, col_o = st.columns(2)
-    with col_u:
-        _format_trade_lineup_compare(
-            active_team, tr["titolari_utente_prima"], tr["titolari_utente_dopo"]
-        )
-    with col_o:
-        _format_trade_lineup_compare(
-            tr["avversario"], tr["titolari_avversario_prima"], tr["titolari_avversario_dopo"]
-        )
+    with st.expander("📋 Confronto 11 Titolari Prima / Dopo", expanded=False):
+        col_u, col_o = st.columns(2)
+        with col_u:
+            _format_trade_lineup_compare(
+                active_team, tr["titolari_utente_prima"], tr["titolari_utente_dopo"]
+            )
+        with col_o:
+            _format_trade_lineup_compare(
+                tr["avversario"], tr["titolari_avversario_prima"], tr["titolari_avversario_dopo"]
+            )
 
 
 def _render_apply_trade_flow(
@@ -510,7 +513,7 @@ def render_tab_trades(
     if is_demo_mode:
         st.session_state[demo_untouch_key] = list(selected_untouchables)
     with u_col_btn:
-        st.markdown("<div style='height: 28px;'></div>", unsafe_allow_html=True)
+        render_btn_spacer()
         if not is_demo_mode and roster_path is not None:
             if st.button(
                 "💾 Salva Intoccabili",
@@ -572,10 +575,10 @@ def render_tab_trades(
                 key="trade_min_delta_user",
             )
 
-        c5, c6, c7, c8, c9 = st.columns([1.0, 1.2, 1.0, 1.0, 0.9])
+        c5, c6, c7, c8, c9 = st.columns([0.95, 1.15, 1.15, 1.05, 0.95])
         with c5:
             min_delta_opp = st.slider(
-                "ΔV_reale Avversario min",
+                "ΔV Avv. minimo",
                 min_value=-1.0,
                 max_value=0.5,
                 value=-0.35,
@@ -584,7 +587,7 @@ def render_tab_trades(
             )
         with c6:
             eq_range = st.slider(
-                "Range Equità Percepita %",
+                "Equità Percepita %",
                 min_value=-25,
                 max_value=40,
                 value=(-5, 20),
@@ -592,21 +595,23 @@ def render_tab_trades(
                 key="trade_equity_range",
             )
         with c7:
-            st.write("")
+            render_btn_spacer()
             exclude_long_term = st.checkbox(
-                "Escludi lungodegenti (≥4g)",
+                "No stop ≥4g",
                 value=True,
+                help="Escludi giocatori lungodegenti con almeno 4 giornate di stop.",
                 key="trade_exclude_long_term",
             )
         with c8:
-            st.write("")
+            render_btn_spacer()
             allow_credits_auto = st.toggle(
-                "Includi conguaglio crediti",
+                "Con crediti",
                 value=False,
+                help="Includi conguaglio crediti nelle proposte di scambio.",
                 key="trade_allow_credits_auto",
             )
         with c9:
-            st.write("")
+            render_btn_spacer()
             run_clicked = st.button("Analizza Scambi", type="primary", key="run_trades_btn", width="stretch")
 
         max_credit_auto = 30
@@ -672,11 +677,11 @@ def render_tab_trades(
                 ric_str = " + ".join(_player_label_with_badge(p) for p in tr["ricevuti"])
                 cr_tag = _format_credit_tag(int(tr.get("credit_delta", 0) or 0))
                 header = (
-                    f"#{idx} [{tr['tipo']}] vs {tr['avversario']} | "
-                    f"Cedi: {ced_str}{cr_tag} → Ricevi: {ric_str} | "
-                    f"Δ Best-11 {tr.get('delta_xi_user', tr['Delta_V_reale_utente']):+.2f} | "
-                    f"Avv {tr.get('delta_xi_opp', tr['Delta_V_reale_avversario']):+.2f} | "
-                    f"Accettabilità {tr['Indice_Accettabilita']:.1f}/100"
+                    f"#{idx} [{tr['tipo']}] vs {tr['avversario']} · "
+                    f"Δ XI {tr.get('delta_xi_user', tr['Delta_V_reale_utente']):+.2f} · "
+                    f"Avv {tr.get('delta_xi_opp', tr['Delta_V_reale_avversario']):+.2f} · "
+                    f"Accett. {tr['Indice_Accettabilita']:.0f}/100"
+                    + (f" · {cr_tag.strip()}" if cr_tag.strip() else "")
                 )
                 with st.expander(header, expanded=(idx == 1)):
                     _render_trade_card_body(tr, active_team=active_team)
@@ -803,11 +808,11 @@ def render_tab_trades(
                     ric_str = " + ".join(_player_label_with_badge(p) for p in tr["ricevuti"])
                     cr_tag = _format_credit_tag(int(tr.get("credit_delta", 0) or 0))
                     header = (
-                        f"#{idx} [{tr['tipo']}] vs {tr['avversario']} | "
-                        f"Cedi: {ced_str}{cr_tag} → Ricevi: {ric_str} | "
-                        f"Δ Best-11 {tr['delta_xi_user']:+.2f} | "
-                        f"Avv {tr['delta_xi_opp']:+.2f} | "
-                        f"Accettabilità {tr['Indice_Accettabilita']:.1f}/100"
+                        f"#{idx} [{tr['tipo']}] vs {tr['avversario']} · "
+                        f"Δ XI {tr['delta_xi_user']:+.2f} · "
+                        f"Avv {tr['delta_xi_opp']:+.2f} · "
+                        f"Accett. {tr['Indice_Accettabilita']:.0f}/100"
+                        + (f" · {cr_tag.strip()}" if cr_tag.strip() else "")
                     )
                     with st.expander(header, expanded=(idx == 1)):
                         _render_trade_card_body(tr, active_team=active_team)
@@ -899,7 +904,7 @@ def render_tab_trades(
         int(manual_credit_delta),
     )
 
-    if st.button("Valuta Scambio Manuale", key="eval_manual_trade_btn"):
+    if st.button("Valuta Scambio Manuale", type="primary", key="eval_manual_trade_btn"):
         sim = evaluate_trade(
             listone_df=master_df,
             roster_data=roster_data,

@@ -8,7 +8,13 @@ from typing import Any
 import pandas as pd
 import streamlit as st
 
-from app.ui_theme import ROLE_PILL_LABELS, render_alert_card, render_empty_state, render_kpi_row
+from app.ui_theme import (
+    ROLE_PILL_LABELS,
+    render_alert_card,
+    render_empty_state,
+    render_kpi_row,
+    style_highlight_emerald,
+)
 from engine.matchup import DEFAULT_CALENDARIO_PATH, load_calendario_quote
 from engine.metrics import ROLE_ORDER
 from engine.repair_auction import (
@@ -30,10 +36,6 @@ from engine.repair_auction import (
 )
 
 
-def _style_max_bid(_val: Any) -> str:
-    return "background-color: rgba(16, 185, 129, 0.18); color: #6EE7B7; font-weight: 700;"
-
-
 def _render_pre_auction_planner(
     master_df: pd.DataFrame,
     roster_data: dict[str, Any],
@@ -44,7 +46,7 @@ def _render_pre_auction_planner(
     default_idx = teams_available.index(active_team) if active_team in teams_available else 0
     n_teams = max(len(teams_available), 1)
 
-    c1, c2, c3, c4 = st.columns([1.3, 1.0, 1.1, 1.6])
+    c1, c2, c3, c4 = st.columns([1.15, 0.95, 1.0, 1.9])
     with c1:
         selected_team = st.selectbox(
             "Squadra",
@@ -54,7 +56,7 @@ def _render_pre_auction_planner(
         )
     with c2:
         crediti_residui = st.number_input(
-            "Crediti residui attuali",
+            "Crediti residui",
             min_value=0,
             max_value=2000,
             value=30,
@@ -63,7 +65,7 @@ def _render_pre_auction_planner(
         )
     with c3:
         avg_league_budget = st.number_input(
-            "Budget medio stimato avversari",
+            "Budget medio riv.",
             min_value=10,
             max_value=1000,
             value=60,
@@ -74,7 +76,7 @@ def _render_pre_auction_planner(
     with c4:
         refund_labels = {label: code for code, label in REFUND_RULES.items()}
         selected_refund_label = st.selectbox(
-            "Regola recupero svincoli",
+            "Recupero svincoli",
             options=list(refund_labels.keys()),
             index=0,
             key="repair_refund_rule",
@@ -100,18 +102,14 @@ def _render_pre_auction_planner(
     editor_cuts = pd.DataFrame(
         {
             "Svincola?": (cuts_df["verdetto"] == VERDICT_CUT).values,
-            "Ruolo": cuts_df["R"].astype(str).values,
+            "R": cuts_df["R"].astype(str).values,
             "Nome": cuts_df["Nome"].astype(str).values,
-            "Squadra": cuts_df["Squadra"].astype(str).values,
-            "Infermeria": cuts_df["infermeria_badge"].astype(str).values,
-            "PV": cuts_df["PV"].astype(int).values,
-            "Overall": cuts_df["Overall"].round(1).values,
+            "Inf.": cuts_df["infermeria_badge"].astype(str).values,
+            "OV": cuts_df["Overall"].round(1).values,
             "xFM": cuts_df["xFM"].round(2).values,
-            "Qt.A": cuts_df["Qt.A"].astype(int).values,
-            "Crediti Recupero": cuts_df["crediti_recupero"].astype(int).values,
+            "Recupero": cuts_df["crediti_recupero"].astype(int).values,
             "Cut Score": cuts_df["cut_score"].round(1).values,
             "Verdetto": cuts_df["verdetto"].astype(str).values,
-            "Miglior Svincolato": cuts_df["miglior_svincolato_ruolo"].astype(str).values,
             "Motivazione": cuts_df["motivazione"].astype(str).values,
         }
     )
@@ -120,18 +118,14 @@ def _render_pre_auction_planner(
         editor_cuts,
         hide_index=True,
         disabled=[
-            "Ruolo",
+            "R",
             "Nome",
-            "Squadra",
-            "Infermeria",
-            "PV",
-            "Overall",
+            "Inf.",
+            "OV",
             "xFM",
-            "Qt.A",
-            "Crediti Recupero",
+            "Recupero",
             "Cut Score",
             "Verdetto",
-            "Miglior Svincolato",
             "Motivazione",
         ],
         column_config={
@@ -139,8 +133,9 @@ def _render_pre_auction_planner(
                 "Svincola?",
                 help="Spunta i giocatori che intendi tagliare per aggiornare budget e ruoli target.",
             ),
-            "Overall": st.column_config.ProgressColumn(
-                "Overall",
+            "R": st.column_config.TextColumn("R", width="small"),
+            "OV": st.column_config.ProgressColumn(
+                "OV",
                 min_value=40.0,
                 max_value=99.0,
                 format="%.1f",
@@ -152,18 +147,18 @@ def _render_pre_auction_planner(
                 format="%.1f",
                 help="Indice 0–100: più alto = più consigliato da svincolare.",
             ),
-            "Crediti Recupero": st.column_config.NumberColumn("Recupero", format="+%d cr"),
+            "Recupero": st.column_config.NumberColumn("Rec.", format="+%d cr"),
         },
-        height=420,
+        height=400,
         width="stretch",
         key=f"repair_cuts_editor_{selected_team}_{refund_rule}",
     )
 
     selected_cuts = edited_cuts[edited_cuts["Svincola?"].astype(bool)]
     n_cuts_total = int(len(selected_cuts))
-    cuts_by_role = {r: int((selected_cuts["Ruolo"] == r).sum()) for r in ROLE_ORDER}
+    cuts_by_role = {r: int((selected_cuts["R"] == r).sum()) for r in ROLE_ORDER}
     role_breakdown_str = " / ".join(f"{cuts_by_role[r]}{r}" for r in ROLE_ORDER)
-    crediti_recuperati = int(selected_cuts["Crediti Recupero"].sum()) if n_cuts_total > 0 else 0
+    crediti_recuperati = int(selected_cuts["Recupero"].sum()) if n_cuts_total > 0 else 0
     budget_totale = int(crediti_residui) + crediti_recuperati
 
     render_kpi_row(
@@ -271,44 +266,43 @@ def _render_pre_auction_planner(
 
     disp_df = pd.DataFrame(
         {
-            "Ruolo": fa_view["R"].astype(str).map(lambda r: ROLE_PILL_LABELS.get(r, r)),
+            "R": fa_view["R"].astype(str).map(lambda r: ROLE_PILL_LABELS.get(r, r)),
             "Nome": fa_view["Nome"].astype(str),
             "Squadra": fa_view["Squadra"].astype(str),
-            "Infermeria": fa_view["infermeria_badge"].astype(str),
-            "PV": fa_view["PV"].astype(int),
-            "Overall": fa_view["Overall"].round(1),
+            "Inf.": fa_view["infermeria_badge"].astype(str),
+            "OV": fa_view["Overall"].round(1),
             "xFM": fa_view["xFM"].round(2),
-            "Under/Over": fa_view["Under/Over"].round(2),
+            "Prezzo Equo": fa_view["prezzo_equo_riparazione"].astype(int),
+            "Max Bid": fa_view["max_bid_riparazione"].astype(int),
+            "% Budg.": fa_view["budget_share_pct"].round(1),
+            "PV": fa_view["PV"].astype(int),
+            "Δ": fa_view["Under/Over"].round(2),
             "Qt.A": fa_view["Qt.A"].astype(int),
-            "Prezzo Asta Base (500 cr)": fa_view["PCA Classic"].round(1),
-            "Prezzo Equo Riparazione (cr)": fa_view["prezzo_equo_riparazione"].astype(int),
-            "Max Bid Riparazione (cr)": fa_view["max_bid_riparazione"].astype(int),
-            "% Tuo Budget": fa_view["budget_share_pct"].round(1),
         }
     )
 
-    styled_disp = disp_df.style.map(_style_max_bid, subset=["Max Bid Riparazione (cr)"])
+    styled_disp = disp_df.style.map(style_highlight_emerald, subset=["Max Bid"])
     st.dataframe(
         styled_disp,
         hide_index=True,
-        height=440,
+        height=430,
         width="stretch",
         column_config={
-            "Overall": st.column_config.ProgressColumn("Overall", min_value=40.0, max_value=99.0, format="%.1f"),
+            "R": st.column_config.TextColumn("R", width="small"),
+            "OV": st.column_config.ProgressColumn("OV", min_value=40.0, max_value=99.0, format="%.1f"),
             "xFM": st.column_config.NumberColumn("xFM", format="%.2f"),
-            "Under/Over": st.column_config.NumberColumn("Buy/Sell Δ", format="%+.2f"),
-            "Prezzo Asta Base (500 cr)": st.column_config.NumberColumn("Base Asta (500 cr)", format="%.1f"),
-            "Prezzo Equo Riparazione (cr)": st.column_config.NumberColumn(
-                "Prezzo Equo (cr)",
+            "Prezzo Equo": st.column_config.NumberColumn(
+                "Prezzo Equo",
                 format="%d cr",
                 help="Prezzo target ricalibrato sugli svincolati e sul pool riparazione della lega.",
             ),
-            "Max Bid Riparazione (cr)": st.column_config.NumberColumn(
-                "Max Bid Riparazione (cr)",
+            "Max Bid": st.column_config.NumberColumn(
+                "Max Bid",
                 format="%d cr",
                 help="Tetto massimo consigliato (~ +20% sopra il prezzo equo, calibrato sul tuo budget).",
             ),
-            "% Tuo Budget": st.column_config.NumberColumn("% Tuo Budget", format="%.1f%%"),
+            "% Budg.": st.column_config.NumberColumn("% Budg.", format="%.1f%%"),
+            "Δ": st.column_config.NumberColumn("Buy/Sell Δ", format="%+.2f"),
         },
     )
 
@@ -414,13 +408,13 @@ def _render_live_war_room(
     liq_idx = float(live_data["liquidity_ratio"])
     n_picks = int(live_data["n_picks"])
     if inf_idx >= 1.05:
-        inf_tag = f"{inf_idx:.2f}x 🔥 Rialzo"
+        inf_status_word = "Rialzo"
         inf_accent = "rose"
     elif inf_idx <= 0.95:
-        inf_tag = f"{inf_idx:.2f}x 🧊 Sconto"
+        inf_status_word = "Sconto"
         inf_accent = "emerald"
     else:
-        inf_tag = f"{inf_idx:.2f}x ⚖️ In linea"
+        inf_status_word = "In linea"
         inf_accent = "cyan"
 
     u_rows = radar_df[radar_df["Squadra"] == active_team] if not radar_df.empty else pd.DataFrame()
@@ -438,8 +432,8 @@ def _render_live_war_room(
         [
             {
                 "label": "Inflazione Asta",
-                "value": inf_tag,
-                "delta": f"Liquidità {liq_idx:.2f}x · {n_picks} chiamate",
+                "value": f"{inf_idx:.2f}x",
+                "delta": f"{inf_status_word} · Liq. {liq_idx:.2f}x · {n_picks} pick",
                 "accent": inf_accent,
             },
             {
@@ -485,7 +479,7 @@ def _render_live_war_room(
             fa_name_to_pca[nm] = max(1, int(round(pca_l)))
 
         fa_labels = list(fa_label_to_name.keys())
-        b1, b2, b3, b4, b5, b6 = st.columns([2.2, 0.75, 1.25, 1.05, 0.85, 0.85])
+        b1, b2, b3 = st.columns([2.4, 0.9, 1.3])
         with b1:
             sel_fa_lbl = st.selectbox(
                 "Giocatore svincolato",
@@ -496,7 +490,7 @@ def _render_live_war_room(
             sel_fa_name = fa_label_to_name[str(sel_fa_lbl)]
         with b2:
             quick_price = st.number_input(
-                "Prezzo",
+                "Prezzo (cr)",
                 min_value=1,
                 max_value=2000,
                 value=fa_name_to_pca.get(sel_fa_name, 1),
@@ -511,8 +505,9 @@ def _render_live_war_room(
                 index=buyer_default_idx,
                 key="live_quick_buyer_select",
             )
-        with b4:
-            st.write("")
+
+        a1, a2, a3 = st.columns([1.6, 1.0, 1.0])
+        with a1:
             if st.button("✅ Registra Acquisto", type="primary", key="live_register_pick_btn", width="stretch"):
                 try:
                     updated_state = register_live_pick(
@@ -527,10 +522,9 @@ def _render_live_war_room(
                     st.rerun()
                 except ValueError as exc:
                     st.error(str(exc))
-        with b5:
-            st.write("")
+        with a2:
             if st.button(
-                "↩️ Annulla",
+                "↩️ Annulla Ultima",
                 key="live_undo_pick_btn",
                 disabled=(n_picks == 0),
                 width="stretch",
@@ -540,10 +534,9 @@ def _render_live_war_room(
                 if removed:
                     st.toast(f"Annullato: {removed['player']} ({removed['team']} · {removed['price']} cr)")
                 st.rerun()
-        with b6:
-            st.write("")
+        with a3:
             in_wl = sel_fa_name.lower() in wl_lower
-            wl_btn_lbl = "★ In Lista" if in_wl else "⭐ Watchlist"
+            wl_btn_lbl = "★ In Watchlist" if in_wl else "⭐ Watchlist"
             if st.button(wl_btn_lbl, key="live_toggle_watchlist_btn", width="stretch"):
                 updated_state = toggle_watchlist_player(live_state, sel_fa_name, path=persist_path)
                 st.session_state[state_ss_key] = updated_state
@@ -627,25 +620,25 @@ def _render_live_war_room(
             rad_disp = pd.DataFrame(
                 {
                     "Squadra": radar_df["Squadra"],
-                    "Crediti": radar_df["crediti_residui"].astype(int),
-                    "Slot (P/D/C/A)": [
+                    "Cred.": radar_df["crediti_residui"].astype(int),
+                    "Slot P/D/C/A": [
                         f"{int(r['miss_P'])}/{int(r['miss_D'])}/{int(r['miss_C'])}/{int(r['miss_A'])}"
                         for r in radar_df.to_dict(orient="records")
                     ],
-                    "Mancanti": radar_df["slot_totali_mancanti"].astype(int),
+                    "Manc.": radar_df["slot_totali_mancanti"].astype(int),
                     "Max Bid": radar_df["max_bid_assoluto"].astype(int),
-                    "cr/slot": radar_df["cr_per_slot"].round(1),
+                    "cr/sl": radar_df["cr_per_slot"].round(1),
                 }
             )
             st.dataframe(
-                rad_disp.style.map(_style_max_bid, subset=["Max Bid"]),
+                rad_disp.style.map(style_highlight_emerald, subset=["Max Bid"]),
                 hide_index=True,
                 height=310,
                 width="stretch",
                 column_config={
-                    "Crediti": st.column_config.NumberColumn("Crediti", format="%d cr"),
+                    "Cred.": st.column_config.NumberColumn("Cred.", format="%d"),
                     "Max Bid": st.column_config.NumberColumn("Max Bid", format="%d cr"),
-                    "cr/slot": st.column_config.NumberColumn("cr/slot", format="%.1f"),
+                    "cr/sl": st.column_config.NumberColumn("cr/sl", format="%.1f"),
                 },
             )
 
@@ -746,28 +739,26 @@ def _render_live_war_room(
         )
         fa_disp = pd.DataFrame(
             {
-                "Ruolo": view_live["R"].astype(str).map(lambda r: ROLE_PILL_LABELS.get(r, r)),
+                "R": view_live["R"].astype(str).map(lambda r: ROLE_PILL_LABELS.get(r, r)),
                 "Nome": view_live["Nome"].astype(str),
                 "Squadra": view_live["Squadra"].astype(str),
                 "Titolarità": tit_vals,
-                "Rig.": rig_vals,
-                "Overall": pd.to_numeric(view_live["Overall"], errors="coerce").fillna(50.0).round(1),
+                "OV": pd.to_numeric(view_live["Overall"], errors="coerce").fillna(50.0).round(1),
                 "xFM": pd.to_numeric(view_live["xFM"], errors="coerce").fillna(5.5).round(2),
-                "PCA Pre-Asta": view_live["pca_pre_asta"].round(1),
                 "PCA Live": view_live["pca_live"].round(1),
                 "Max Bid": view_live["max_bid_recommended"].astype(int),
-                "Incastro Rosa": [synergies_map.get(str(nm), "") for nm in view_live["Nome"].astype(str)],
+                "Incastro": [synergies_map.get(str(nm), "") for nm in view_live["Nome"].astype(str)],
             }
         )
         st.dataframe(
-            fa_disp.style.map(_style_max_bid, subset=["PCA Live"]),
+            fa_disp.style.map(style_highlight_emerald, subset=["PCA Live"]),
             hide_index=True,
             height=380,
             width="stretch",
             column_config={
-                "Overall": st.column_config.ProgressColumn("Overall", min_value=40.0, max_value=99.0, format="%.1f"),
+                "R": st.column_config.TextColumn("R", width="small"),
+                "OV": st.column_config.ProgressColumn("OV", min_value=40.0, max_value=99.0, format="%.1f"),
                 "xFM": st.column_config.NumberColumn("xFM", format="%.2f"),
-                "PCA Pre-Asta": st.column_config.NumberColumn("PCA Pre-Asta", format="%.1f"),
                 "PCA Live": st.column_config.NumberColumn("PCA Live", format="%.1f"),
                 "Max Bid": st.column_config.NumberColumn("Max Bid", format="%d cr"),
             },
