@@ -20,9 +20,11 @@ from engine.roster_importer import (
     add_player_to_roster,
     create_empty_league,
     diff_rosters,
+    get_team_untouchables,
     parse_rosters_excel,
     remove_player_from_roster,
     save_rosters_with_backup,
+    set_team_untouchables,
     slugify_league_name,
     sync_newer_roster_excels,
     validate_league_rosters,
@@ -502,3 +504,21 @@ class TestRosterImporter:
         assert reloaded["source_filename"] == "manual_builder"
         assert len(reloaded["rose"]["Alpha FC"]) == 25
         assert len(reloaded["rose"]["Beta FC"]) == 1
+
+    def test_untouchables_helpers_and_excel_preservation(self) -> None:
+        base = create_empty_league("Lega Demo", ["Alpha FC", "Beta FC"], initial_budget=500)
+        assert get_team_untouchables(base, "Alpha FC") == []
+
+        updated = set_team_untouchables(base, "Alpha FC", ["Moretti", "Conti", "moretti", " "])
+        assert get_team_untouchables(updated, "Alpha FC") == ["Moretti", "Conti"]
+        assert get_team_untouchables(updated, "Beta FC") == []
+        # Nessuna mutazione sul dizionario originale
+        assert get_team_untouchables(base, "Alpha FC") == []
+
+        # Re-import Excel deve preservare gli intoccabili delle squadre ancora presenti
+        parsed = parse_rosters_excel(
+            _build_horizontal_excel_bytes(),
+            master_df=_synthetic_master_df(),
+            existing_rosters=updated,
+        )
+        assert get_team_untouchables(parsed, "Alpha FC") == ["Moretti", "Conti"]

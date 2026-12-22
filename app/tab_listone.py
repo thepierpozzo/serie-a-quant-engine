@@ -9,6 +9,7 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
+from app.player_card import render_player_card
 from app.ui_theme import (
     ROLE_COLORS,
     ROLE_PILL_LABELS,
@@ -30,6 +31,7 @@ from engine.listone_changelog import (
     load_listone_changelog,
 )
 from engine.metrics import ROLE_ORDER, compute_listone_bugs, detect_current_matchday
+from engine.player_profile import enrich_classic_stats_columns
 from engine.repair_auction import scale_auction_prices
 
 LISTONE_DISPLAY_COLS: list[str] = [
@@ -46,10 +48,16 @@ LISTONE_DISPLAY_COLS: list[str] = [
     "Max Bid (+15%)",
     "xFM",
     "FM",
+    "PV/G",
+    "Tit%",
+    "Gol",
+    "Ass",
+    "Amm",
+    "Esp",
+    "Gs",
     "Under/Over",
     "xMV",
     "MV",
-    "PV",
     "xPV",
     "Forma",
     "Trend",
@@ -116,6 +124,8 @@ def render_tab_listone(
     st.subheader("📊 Listone Dinamico Classic")
 
     work_df = master_df.copy()
+    current_g = detect_current_matchday(work_df)
+    work_df = enrich_classic_stats_columns(work_df, current_g=current_g)
     if "bug_badge" not in work_df.columns:
         work_df["bug_badge"] = compute_listone_bugs(work_df)
     else:
@@ -328,7 +338,11 @@ def render_tab_listone(
             "Prova ad allargare i filtri su ruolo, stato lega, tag rapidi o fascia prezzo.",
         )
     else:
-        available_cols = [c for c in LISTONE_DISPLAY_COLS if c in filtered.columns]
+        available_cols = [
+            c
+            for c in LISTONE_DISPLAY_COLS
+            if c in filtered.columns and (c != "Gs" or role_filter in ("Tutti", "P"))
+        ]
         export_df = filtered[available_cols].copy()
         csv_bytes = export_df.to_csv(index=False).encode("utf-8")
 
@@ -400,7 +414,13 @@ def render_tab_listone(
                     help="Tetto massimo consigliato (+15% sopra Prezzo Asta)",
                 ),
                 "Under/Over": st.column_config.NumberColumn("Buy/Sell Δ", help="FM - xFM (negativo = Buy-Low)"),
-                "PV": st.column_config.NumberColumn("Presenze", format="%d"),
+                "PV/G": st.column_config.TextColumn("PV", help="Partite a voto / giornate giocate"),
+                "Tit%": st.column_config.NumberColumn("Tit%", format="%.0f%%", help="Percentuale titolarità stimata"),
+                "Gol": st.column_config.NumberColumn("Gol", format="%d", help="Gol segnati (Gf)"),
+                "Ass": st.column_config.NumberColumn("Ass", format="%d", help="Assist"),
+                "Amm": st.column_config.NumberColumn("Amm", format="%d", help="Ammonizioni"),
+                "Esp": st.column_config.NumberColumn("Esp", format="%d", help="Espulsioni"),
+                "Gs": st.column_config.NumberColumn("Gs", format="%d", help="Gol subiti (portieri)"),
                 "xPV": st.column_config.NumberColumn("Pres. Attese", help="Presenze attese su 38 giornate"),
                 "Forma": st.column_config.ProgressColumn(
                     "Forma",
@@ -462,7 +482,7 @@ def render_tab_listone(
             if is_demo_mode
             else _load_voti_giornate_cached(str(DEFAULT_VOTI_DIR))
         )
-        current_g = detect_current_matchday(work_df)
+        render_player_card(sel_row, voti_giornate_df=voti_df, current_g=current_g)
         trend_df, is_real_trend = get_player_matchday_trend(
             sel_row,
             voti_giornate_df=voti_df,

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from typing import Any, Sequence
 
 import numpy as np
@@ -10,6 +11,7 @@ import pandas as pd
 from engine.injuries import STATO_DISPONIBILE, STATO_IN_DUBBIO, STATO_SQUALIFICATO
 from engine.lineup_optimizer import extract_team_player_names
 from engine.matchup import enrich_with_matchup
+from engine.metrics import detect_current_matchday
 from engine.probabili import TREND_DOWN, TREND_UP
 
 
@@ -488,8 +490,14 @@ def get_buy_low_sell_high(
         }
     )
 
-    # Sell-High: forte overperformance (Under/Over > 0)
-    sh_pool = active[active["Under/Over"] > 0.0].sort_values(
+    # Sell-High: forte overperformance (Under/Over > 0) su campione affidabile (>= max(min_pv, 45% G))
+    if "giornate_giocate" in df.columns:
+        raw_g = pd.to_numeric(df["giornate_giocate"], errors="coerce").dropna()
+        g_now = int(raw_g.max()) if not raw_g.empty else detect_current_matchday(df)
+    else:
+        g_now = detect_current_matchday(df)
+    sh_min_pv = max(int(min_pv), int(math.ceil(0.45 * max(g_now, 1))))
+    sh_pool = df[(df["PV"] >= sh_min_pv) & (df["Under/Over"] > 0.0)].sort_values(
         by=["Under/Over", "FM"], ascending=[False, False]
     ).head(int(top_n)).copy()
 

@@ -680,3 +680,152 @@ class TestTradeEngine:
         sos_front = compute_remaining_sos(df, calendario_df=cal_front_easy, current_g=13)
         sos_back = compute_remaining_sos(df, calendario_df=cal_back_easy, current_g=13)
         assert sos_front.iloc[0] > sos_back.iloc[0]
+
+    def test_low_pv_high_fm_outlier_penalized_vs_regular_starter(self) -> None:
+        """Un outlier 6/16 PV (bassa titolarità, FM=8.2) non deve superare un titolare 15/16 PV (FM=6.9)."""
+        df = pd.DataFrame(
+            [
+                {
+                    **_make_player(1, "C", "Outlier6PV", pv=6, fm=8.2, hfm=6.2, xfm=6.9, xpv=14.0, forma=88.0, pca=28.0),
+                    "giornate_giocate": 16,
+                    "pv_ratio": 6.0 / 16.0,
+                    "titolarita_pct": 12.5,
+                    "p_voto_auto": 0.40,
+                    "Overall": 68.0,
+                },
+                {
+                    **_make_player(2, "C", "Starter15PV", pv=15, fm=6.9, hfm=6.7, xfm=7.0, xpv=35.0, forma=68.0, pca=32.0),
+                    "giornate_giocate": 16,
+                    "pv_ratio": 15.0 / 16.0,
+                    "titolarita_pct": 90.0,
+                    "p_voto_auto": 0.94,
+                    "Overall": 82.0,
+                },
+                {
+                    **_make_player(3, "C", "MidBase", pv=14, fm=6.3, hfm=6.2, xfm=6.3, xpv=32.0, forma=52.0, pca=14.0),
+                    "giornate_giocate": 16,
+                    "pv_ratio": 14.0 / 16.0,
+                    "titolarita_pct": 85.0,
+                    "p_voto_auto": 0.88,
+                    "Overall": 70.0,
+                },
+                {
+                    **_make_player(4, "C", "MidLow", pv=12, fm=5.8, hfm=5.8, xfm=5.8, xpv=27.0, forma=45.0, pca=6.0),
+                    "giornate_giocate": 16,
+                    "pv_ratio": 12.0 / 16.0,
+                    "titolarita_pct": 70.0,
+                    "p_voto_auto": 0.75,
+                    "Overall": 62.0,
+                },
+            ]
+        )
+        vp = compute_perceived_value(df)
+        assert vp.iloc[1] > vp.iloc[0], f"Atteso Starter15PV ({vp.iloc[1]}) > Outlier6PV ({vp.iloc[0]})"
+
+        slot_outlier = compute_slot_value(df.iloc[0], max_pca=100.0, current_g=16)
+        slot_starter = compute_slot_value(df.iloc[1], max_pca=100.0, current_g=16)
+        assert slot_starter > slot_outlier
+
+        # Verifica che uno stesso giocatore con PV=6/16 (< 0.45*16=7.2) subisca sconto liquidità rispetto a PV=15/16
+        same_stats_low = df.iloc[[0]].copy()
+        same_stats_high = df.iloc[[0]].copy()
+        same_stats_high["PV"] = 15
+        same_stats_high["pv_ratio"] = 15.0 / 16.0
+        same_stats_high["titolarita_pct"] = 90.0
+        same_df = pd.concat([same_stats_low, same_stats_high, df.iloc[2:]], ignore_index=True)
+        vp_same = compute_perceived_value(same_df)
+        assert vp_same.iloc[0] < vp_same.iloc[1] * 0.72
+
+    def test_trade_finder_respects_untouchables(self) -> None:
+        """Passando excluded_out_players, nessun giocatore intoccabile compare tra i ceduti."""
+        rows: list[dict[str, object]] = []
+        pid = 1
+        for tag in ("U", "O"):
+            for i in range(3):
+                rows.append(_make_player(pid, "P", f"{tag}_P{i}", xfm=5.2, xmv=6.1, fm=5.2, hfm=5.2, xpv=34.0, pca=10.0))
+                pid += 1
+            for i in range(8):
+                rows.append(_make_player(pid, "D", f"{tag}_D{i}", xfm=6.2, xmv=6.1, fm=6.2, hfm=6.2, xpv=34.0, pca=12.0))
+                pid += 1
+        for i in range(5):
+            r = _make_player(pid, "C", f"U_C{i}", xfm=7.8 - 0.04 * i, xmv=6.5, fm=8.0, hfm=7.5, forma=85.0, xpv=35.0, pca=70.0)
+            r["Overall"] = 84.0 - i
+            rows.append(r)
+            pid += 1
+        for i in range(5, 8):
+            r = _make_player(pid, "C", f"U_C{i}", xfm=5.8, xmv=5.9, fm=5.8, hfm=5.8, forma=40.0, xpv=28.0, pca=3.0)
+            r["Overall"] = 60.0
+            rows.append(r)
+            pid += 1
+        for i in range(6):
+            r = _make_player(pid, "A", f"U_A{i}", xfm=5.9, xmv=5.9, fm=5.9, hfm=5.9, forma=40.0, xpv=32.0, pca=5.0)
+            r["Overall"] = 62.0
+            rows.append(r)
+            pid += 1
+        for i in range(8):
+            r = _make_player(pid, "C", f"O_C{i}", xfm=5.8, xmv=5.9, fm=5.8, hfm=5.8, forma=40.0, xpv=32.0, pca=4.0)
+            r["Overall"] = 61.0
+            rows.append(r)
+            pid += 1
+        for i in range(4):
+            r = _make_player(pid, "A", f"O_A{i}", xfm=7.9 - 0.04 * i, xmv=6.5, fm=7.8, hfm=7.4, forma=82.0, xpv=35.0, pca=72.0)
+            r["Overall"] = 84.0 - i
+            rows.append(r)
+            pid += 1
+        for i in range(4, 6):
+            r = _make_player(pid, "A", f"O_A{i}", xfm=5.8, xmv=5.9, fm=5.8, hfm=5.8, forma=40.0, xpv=28.0, pca=3.0)
+            r["Overall"] = 60.0
+            rows.append(r)
+            pid += 1
+
+        df = pd.DataFrame(rows)
+        roster_data = {
+            "nome_lega": "Untouchable Test",
+            "budget_asta": 500,
+            "modificatore_difesa": True,
+            "squadra_utente": "TeamU",
+            "crediti_residui": {"TeamU": 30, "TeamO": 30},
+            "rose": {
+                "TeamU": [str(r["Nome"]) for r in rows if str(r["Nome"]).startswith("U_")],
+                "TeamO": [str(r["Nome"]) for r in rows if str(r["Nome"]).startswith("O_")],
+            },
+        }
+
+        base_trades = find_acceptable_trades(df, roster_data=roster_data, trade_types=("1x1", "2x2"), top_n=15)
+        assert len(base_trades) > 0
+        locked_player = base_trades[0]["ceduti"][0]["nome"]
+
+        filtered_trades = find_acceptable_trades(
+            df,
+            roster_data=roster_data,
+            trade_types=("1x1", "2x2"),
+            top_n=25,
+            excluded_out_players=[locked_player],
+        )
+        for tr in filtered_trades:
+            out_names = {p["nome"] for p in tr["ceduti"]}
+            assert locked_player not in out_names
+            # Il giocatore bloccato resta nella rosa (e nel Best-11 se titolare)
+            assert any(p["nome"] == locked_player for p in tr["titolari_utente_dopo"]["titolari"]) or locked_player in roster_data["rose"]["TeamU"]
+
+        # Verifica anche suggest_counter_offers: acquisto esclude locked_player dalle uscite; cessione diretta torna []
+        offers_acq = suggest_counter_offers(
+            user_team="TeamU",
+            target_player_name="O_A0",
+            master_df=df,
+            rosters_dict=roster_data,
+            excluded_out_players=[locked_player],
+            top_n=10,
+        )
+        for tr in offers_acq:
+            assert locked_player not in {p["nome"] for p in tr["ceduti"]}
+
+        offers_sell_locked = suggest_counter_offers(
+            user_team="TeamU",
+            target_player_name=locked_player,
+            master_df=df,
+            rosters_dict=roster_data,
+            excluded_out_players=[locked_player],
+            top_n=5,
+        )
+        assert offers_sell_locked == []

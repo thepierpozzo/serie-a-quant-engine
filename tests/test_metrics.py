@@ -69,6 +69,9 @@ class TestRealDatasetMetrics:
             "xFM",
             "Under/Over",
             "xPV",
+            "giornate_giocate",
+            "pv_ratio",
+            "titolarita_pct",
             "PCA Classic",
             "Overall",
         ]
@@ -89,6 +92,9 @@ class TestRealDatasetMetrics:
         assert (df["Overall"] >= 40.0).all() and (df["Overall"] <= 99.0).all()
         assert (df["Forma"] >= 0.0).all() and (df["Forma"] <= 100.0).all()
         assert (df["xPV"] >= 0.0).all() and (df["xPV"] <= 38.0).all()
+        assert (df["pv_ratio"] >= 0.0).all() and (df["pv_ratio"] <= 1.0).all()
+        assert (df["titolarita_pct"] >= 0.0).all() and (df["titolarita_pct"] <= 100.0).all()
+        assert (df["giornate_giocate"] >= 1).all() and (df["giornate_giocate"] <= 38).all()
 
         # Verifica ordinamento per ruolo (P, D, C, A) e Overall decrescente intra-ruolo
         role_indices = [ROLE_ORDER.index(r) for r in df["R"]]
@@ -780,6 +786,69 @@ class TestCoachNormalizationFiaAndSampleReliability:
         assert ov.iloc[0] == pytest.approx(ov.iloc[1])
         # PV = 4 / 13 ha rel = sqrt(4 / 8.45) < 1 -> Overall strettamente inferiore al titolare
         assert ov.iloc[2] < ov.iloc[0] - 2.0
+
+    def test_low_pv_high_fm_outlier_penalized_vs_regular_starter(self) -> None:
+        from engine.trade_engine import compute_perceived_value
+
+        rows = [
+            # Outlier stile Mbangula: 6/16 PV, bassa titolarità (2 partenze), FM esplosiva 8.2
+            {
+                "Id": 1,
+                "R": "C",
+                "Nome": "OutlierLowPV",
+                "Squadra": "Bologna",
+                "Pv": 6,
+                "Mv": 6.7,
+                "Fm": 8.2,
+                "Gf": 4,
+                "Ass": 1,
+                "Amm": 0,
+                "Esp": 0,
+                "time": 260.0,
+                "starts": 2,
+            },
+            # Titolare affidabile: 15/16 PV, 14 da titolare, FM solida 6.9
+            {
+                "Id": 2,
+                "R": "C",
+                "Nome": "RegularStarter",
+                "Squadra": "Milan",
+                "Pv": 15,
+                "Mv": 6.3,
+                "Fm": 6.9,
+                "Gf": 3,
+                "Ass": 3,
+                "Amm": 2,
+                "Esp": 0,
+                "time": 1240.0,
+                "starts": 14,
+            },
+            # Base centrocampisti per stabilizzare medie intra-ruolo
+            {"Id": 3, "R": "C", "Nome": "MidA", "Squadra": "Roma", "Pv": 14, "Mv": 6.1, "Fm": 6.4, "Gf": 1, "Ass": 2, "Amm": 2, "Esp": 0, "time": 1100.0, "starts": 13},
+            {"Id": 4, "R": "C", "Nome": "MidB", "Squadra": "Lazio", "Pv": 13, "Mv": 6.0, "Fm": 6.1, "Gf": 1, "Ass": 1, "Amm": 3, "Esp": 0, "time": 1000.0, "starts": 12},
+            {"Id": 5, "R": "C", "Nome": "MidC", "Squadra": "Torino", "Pv": 12, "Mv": 5.9, "Fm": 5.9, "Gf": 0, "Ass": 1, "Amm": 4, "Esp": 0, "time": 900.0, "starts": 10},
+            {"Id": 6, "R": "C", "Nome": "MidD", "Squadra": "Genoa", "Pv": 10, "Mv": 5.8, "Fm": 5.8, "Gf": 0, "Ass": 0, "Amm": 2, "Esp": 0, "time": 750.0, "starts": 8},
+        ]
+        df_in = pd.DataFrame(rows)
+        out, _ = compute_all_metrics(
+            df_in,
+            storico_df=None,
+            voti_giornate_df=None,
+            current_g=16,
+            infortuni_path=None,
+            rigoristi_path=None,
+            lineup_signals_path=None,
+        )
+        out["V_percepito"] = compute_perceived_value(out)
+        by_name = out.set_index("Nome")
+
+        assert int(by_name.loc["OutlierLowPV", "giornate_giocate"]) == 16
+        assert by_name.loc["OutlierLowPV", "pv_ratio"] == pytest.approx(6.0 / 16.0, abs=1e-3)
+        assert by_name.loc["OutlierLowPV", "titolarita_pct"] == pytest.approx(12.5, abs=0.2)
+        assert by_name.loc["RegularStarter", "titolarita_pct"] == pytest.approx(87.5, abs=0.2)
+
+        assert by_name.loc["RegularStarter", "Overall"] > by_name.loc["OutlierLowPV", "Overall"]
+        assert by_name.loc["RegularStarter", "V_percepito"] > by_name.loc["OutlierLowPV", "V_percepito"]
 
     def test_forma_shrinkage_prevents_short_sample_outlier(self) -> None:
         listone = pd.DataFrame(

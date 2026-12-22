@@ -158,6 +158,95 @@ def detect_current_matchday(
     return int(np.clip(g, 1, N_TOT))
 
 
+def compute_availability_columns(
+    df: pd.DataFrame,
+    current_g: int,
+) -> pd.DataFrame:
+    """Calcola `giornate_giocate`, `pv_ratio` ([0, 1]) e `titolarita_pct` (0..100).
+
+    Usa colonne esplicite di partenze da titolare (`starts` / `titolare_count`) se presenti;
+    altrimenti combina `p_start_auto_base` / `p_start_auto` (ancorata a `pv_ratio`) e,
+    se disponibile, la quota minuti giocati (`time / (G * 75)`).
+    """
+    n = len(df)
+    g = int(np.clip(current_g, 1, N_TOT))
+    if n == 0:
+        return pd.DataFrame(
+            {
+                "giornate_giocate": pd.Series(dtype=int, index=df.index),
+                "pv_ratio": pd.Series(dtype=float, index=df.index),
+                "titolarita_pct": pd.Series(dtype=float, index=df.index),
+            },
+            index=df.index,
+        )
+
+    pv_col = "PV" if "PV" in df.columns else ("Pv" if "Pv" in df.columns else None)
+    if pv_col is not None:
+        pv_arr = pd.to_numeric(df[pv_col], errors="coerce").fillna(0.0).to_numpy(dtype=float)
+    else:
+        pv_arr = np.zeros(n, dtype=float)
+
+    g_float = float(g)
+    pv_ratio = np.clip(pv_arr / g_float, 0.0, 1.0)
+
+    explicit_starts: np.ndarray | None = None
+    for cand in ("starts", "titolare_count"):
+        if cand in df.columns:
+            explicit_starts = pd.to_numeric(df[cand], errors="coerce").to_numpy(dtype=float)
+            break
+
+    def _opt_array(col_name: str) -> np.ndarray:
+        if col_name in df.columns:
+            return pd.to_numeric(df[col_name], errors="coerce").to_numpy(dtype=float)
+        return np.full(n, np.nan, dtype=float)
+
+    ps_base = _opt_array("p_start_auto_base")
+    ps_curr = _opt_array("p_start_auto")
+    pv_auto_base = _opt_array("p_voto_auto_base")
+    pv_auto_curr = _opt_array("p_voto_auto")
+    time_arr = _opt_array("time")
+
+    tit_frac = np.zeros(n, dtype=float)
+    for i in range(n):
+        if explicit_starts is not None and np.isfinite(explicit_starts[i]) and explicit_starts[i] >= 0.0:
+            tit_frac[i] = float(np.clip(explicit_starts[i] / g_float, 0.0, 1.0))
+            continue
+
+        if pv_arr[i] <= 0.0:
+            tit_frac[i] = 0.0
+            continue
+
+        ratio_i = float(pv_ratio[i])
+        if np.isfinite(ps_base[i]) and ps_base[i] >= 0.0:
+            p_start_src = float(np.clip(ps_base[i], 0.0, 1.0))
+        elif np.isfinite(ps_curr[i]) and ps_curr[i] >= 0.0:
+            p_start_src = float(np.clip(ps_curr[i], 0.0, 1.0))
+        elif np.isfinite(pv_auto_base[i]) and pv_auto_base[i] >= 0.0:
+            pvb = float(np.clip(pv_auto_base[i], 0.0, 1.0))
+            p_start_src = pvb * (0.85 if pvb >= 0.75 else 0.65)
+        elif np.isfinite(pv_auto_curr[i]) and pv_auto_curr[i] >= 0.0:
+            pvc = float(np.clip(pv_auto_curr[i], 0.0, 1.0))
+            p_start_src = pvc * (0.85 if pvc >= 0.75 else 0.65)
+        else:
+            p_start_src = ratio_i * (0.85 if ratio_i >= 0.75 else 0.65)
+
+        p_start_capped = min(p_start_src, ratio_i)
+        if np.isfinite(time_arr[i]) and time_arr[i] >= 0.0:
+            min_share = float(np.clip(time_arr[i] / (g_float * 75.0), 0.0, 1.0))
+            tit_frac[i] = float(np.clip(0.60 * min(min_share, ratio_i) + 0.40 * p_start_capped, 0.0, 1.0))
+        else:
+            tit_frac[i] = float(np.clip(p_start_capped, 0.0, 1.0))
+
+    return pd.DataFrame(
+        {
+            "giornate_giocate": np.full(n, g, dtype=int),
+            "pv_ratio": np.round(pv_ratio, 4),
+            "titolarita_pct": np.round(tit_frac * 100.0, 1),
+        },
+        index=df.index,
+    )
+
+
 def _compute_role_priors(df: pd.DataFrame) -> tuple[dict[str, float], dict[str, float], dict[str, float]]:
     """Calcola media MV, media FM e bonus medio (FM - MV) per ruolo sui giocatori attivi."""
     role_mv: dict[str, float] = {}
@@ -856,11 +945,15 @@ def compute_bayesian_projections(
     has_history = hmv_hfm_df["has_history"].to_numpy(dtype=bool)
     fia_arr = fia.to_numpy(dtype=float)
 
-    # Peso stagionale dinamico w_s = PV / (PV + 10)
+    # Peso stagionale dinamico w_s = PV / (PV + 10) con shrinkage rafforzato per pv_ratio < 0.65
+    g_safe_ws = float(max(current_g, 1))
+    pv_ratio_ws = np.clip(pv / g_safe_ws, 0.0, 1.0)
+    sample_scale = np.minimum(1.0, np.power(pv_ratio_ws / OVERALL_REL_MIN_SHARE, 1.25))
     w_s = pv / (pv + 10.0)
+    w_s_eff = w_s * sample_scale
 
-    # xMV = w_s * MV + (1 - w_s) * hMV + 0.25 * FIA
-    xmv = w_s * mv + (1.0 - w_s) * hmv + 0.25 * fia_arr
+    # xMV = w_s_eff * MV + (1 - w_s_eff) * hMV + 0.25 * FIA
+    xmv = w_s_eff * mv + (1.0 - w_s_eff) * hmv + 0.25 * fia_arr
 
     # Controlla disponibilità colonne avanzate (Understat / FotMob / FBref)
     xg_arr = (
@@ -986,8 +1079,8 @@ def compute_bayesian_projections(
                 exp_bonus = w_b * obs_bonus + (1.0 - w_b) * prior_bonus
                 fm_expected_current[i] = mv[i] + exp_bonus
 
-    # xFM = w_s * FM_expected_current + (1 - w_s) * (hFM + 0.5 * FIA)
-    xfm = w_s * fm_expected_current + (1.0 - w_s) * (hfm + 0.5 * fia_arr)
+    # xFM = w_s_eff * FM_expected_current + (1 - w_s_eff) * (hFM + 0.5 * FIA)
+    xfm = w_s_eff * fm_expected_current + (1.0 - w_s_eff) * (hfm + 0.5 * fia_arr)
 
     # Under/Over = FM - xFM (0.0 per giocatori con PV == 0)
     under_over = np.where(pv > 0, fm - xfm, 0.0)
@@ -1037,20 +1130,30 @@ def compute_overall(
     Media e deviazione standard degli z-score sono calcolate solo sui giocatori
     attivi (`PV >= 2`) intra-ruolo, mappati su `[40, 99]` tramite sigmoide morbida
     `40 + 59 / (1 + exp(-0.85 * z))` per preservare la graduatoria tra i top di reparto.
-    Per i Portieri (`P`), il peso di `xPV` sale da `0.15` a `0.25` scalando
+    Per i Portieri (`P`), il peso di `xPV` sale da `0.20` a `0.30` scalando
     proporzionalmente gli altri pesi.
     """
     t = float(np.clip(current_g, 0, N_TOT)) / float(N_TOT)
-    base_weights: dict[str, float] = {
+    raw_non_xpv_weights: dict[str, float] = {
         "xFM": 0.35 + 0.10 * t,
         "FM": 0.10 + 0.15 * t,
         "hFM": 0.25 * (1.0 - t),
-        "xPV": 0.15,
         "Forma": 0.05 + 0.10 * t,
         "FIA": 0.10 * (1.0 - t),
     }
+    base_xpv_weight = 0.20
+    non_xpv_sum = float(sum(raw_non_xpv_weights.values()))
+    base_scale = (1.0 - base_xpv_weight) / max(non_xpv_sum, 1e-9)
+    base_weights: dict[str, float] = {
+        "xFM": raw_non_xpv_weights["xFM"] * base_scale,
+        "FM": raw_non_xpv_weights["FM"] * base_scale,
+        "hFM": raw_non_xpv_weights["hFM"] * base_scale,
+        "xPV": base_xpv_weight,
+        "Forma": raw_non_xpv_weights["Forma"] * base_scale,
+        "FIA": raw_non_xpv_weights["FIA"] * base_scale,
+    }
 
-    gk_xpv_weight = 0.25
+    gk_xpv_weight = 0.30
     gk_other_scale = (1.0 - gk_xpv_weight) / (1.0 - base_weights["xPV"])
     gk_weights: dict[str, float] = {
         col: (gk_xpv_weight if col == "xPV" else w * gk_other_scale)
@@ -1061,9 +1164,32 @@ def compute_overall(
     pv_arr = df["PV"].to_numpy(dtype=int)
     roles_arr = df["R"].to_numpy(dtype=str)
 
-    # Fattore di affidabilità campionario: 1.0 per titolari (PV >= 65% di G), decrescente per campioni corti
-    min_reliable_pv = max(OVERALL_REL_MIN_SHARE * float(current_g), 1.0)
-    rel_arr = np.minimum(1.0, np.sqrt(np.maximum(pv_arr.astype(float), 0.0) / min_reliable_pv))
+    # Fattore di affidabilità campionario e titolarità:
+    # 1.0 esatto per titolari (pv_ratio >= 0.65), decadimento più severo per bassi PV / bassa titolarità.
+    g_safe = max(float(current_g), 1.0)
+    pv_ratio = np.clip(pv_arr.astype(float) / g_safe, 0.0, 1.0)
+    pv_rel = np.minimum(1.0, np.power(pv_ratio / OVERALL_REL_MIN_SHARE, 1.35))
+
+    tit_frac: np.ndarray | None = None
+    if "titolarita_pct" in df.columns:
+        raw_tit = pd.to_numeric(df["titolarita_pct"], errors="coerce").to_numpy(dtype=float)
+        if np.isfinite(raw_tit).any():
+            tit_frac = np.where(np.isfinite(raw_tit), np.clip(raw_tit / 100.0, 0.0, 1.0), pv_ratio)
+    elif "p_start_auto_base" in df.columns:
+        raw_ps = pd.to_numeric(df["p_start_auto_base"], errors="coerce").to_numpy(dtype=float)
+        if np.isfinite(raw_ps).any():
+            tit_frac = np.where(np.isfinite(raw_ps), np.clip(raw_ps, 0.0, 1.0), pv_ratio)
+    elif "p_start_auto" in df.columns:
+        raw_ps = pd.to_numeric(df["p_start_auto"], errors="coerce").to_numpy(dtype=float)
+        if np.isfinite(raw_ps).any():
+            tit_frac = np.where(np.isfinite(raw_ps), np.clip(raw_ps, 0.0, 1.0), pv_ratio)
+
+    if tit_frac is not None:
+        tit_rel = np.minimum(1.0, np.power(tit_frac / 0.55, 1.15))
+    else:
+        tit_rel = pv_rel
+
+    rel_arr = np.clip(0.55 * pv_rel + 0.45 * np.minimum(pv_rel, tit_rel), 0.0, 1.0)
 
     for role in ROLE_ORDER:
         role_mask = roles_arr == role
@@ -1096,6 +1222,9 @@ def compute_overall(
             if col != "xPV":
                 z = np.where(z > 0.0, z * rel_role, z)
             composite += w * z
+
+        # Penalità diretta di affidabilità / titolarità (0.0 per titolari regolari con rel_role == 1.0)
+        composite -= 0.85 * (1.0 - rel_role)
 
         ref_comp = composite[ref_in_role]
         mu_s = float(np.mean(ref_comp))
@@ -1635,6 +1764,10 @@ def recompute_metrics_after_injury_update(
         current_g=g,
         manual_lineup_overrides=lineup_signals_json_path,
     )
+    avail_df = compute_availability_columns(updated, current_g=g)
+    updated["giornate_giocate"] = avail_df["giornate_giocate"]
+    updated["pv_ratio"] = avail_df["pv_ratio"]
+    updated["titolarita_pct"] = avail_df["titolarita_pct"]
     updated["Overall"] = compute_overall(updated, current_g=g)
     updated["PCA Classic"] = compute_pca_classic(
         updated, budget_asta=budget_asta, num_squadre=num_squadre
@@ -1665,6 +1798,10 @@ def recompute_metrics_after_penalty_update(
         return master_df.copy()
     g = detect_current_matchday(master_df) if current_g is None else int(np.clip(current_g, 1, N_TOT))
     updated = apply_penalty_takers_adjustment(master_df, rigoristi_df)
+    avail_df = compute_availability_columns(updated, current_g=g)
+    updated["giornate_giocate"] = avail_df["giornate_giocate"]
+    updated["pv_ratio"] = avail_df["pv_ratio"]
+    updated["titolarita_pct"] = avail_df["titolarita_pct"]
     updated["Overall"] = compute_overall(updated, current_g=g)
     updated["PCA Classic"] = compute_pca_classic(
         updated, budget_asta=budget_asta, num_squadre=num_squadre
@@ -1808,6 +1945,11 @@ def compute_all_metrics(
     df["trend_titolarita"] = prob_df["trend_titolarita"]
     df["fotmob_xi_status"] = prob_df["fotmob_xi_status"]
     df["titolarita_tag"] = prob_df["titolarita_tag"]
+
+    avail_df = compute_availability_columns(df, current_g=g)
+    df["giornate_giocate"] = avail_df["giornate_giocate"]
+    df["pv_ratio"] = avail_df["pv_ratio"]
+    df["titolarita_pct"] = avail_df["titolarita_pct"]
 
     # Rigoristi automatici + override manuali + calibrazione anti-doppio conteggio su xFM
     # Calcola un Overall preliminare per supportare il fallback offensivo su squadre a 0 rigori

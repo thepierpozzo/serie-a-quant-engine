@@ -138,7 +138,8 @@ class TestStreamlitAppSmoke:
         at.run()
         assert not at.exception
 
-        # Verifica interazione Tab 4 (clic su "Analizza Scambi")
+        # Verifica interazione Tab 4 (clic su "Analizza Scambi") e presenza intoccabili
+        assert any("Intoccabili" in ms.label for ms in at.multiselect)
         at.button(key="run_trades_btn").click()
         at.run()
         assert not at.exception
@@ -187,6 +188,9 @@ class TestStreamlitAppSmoke:
         assert any("Aggiorna Rose da Excel" in exp.label for exp in at.sidebar.expander)
         assert any("Trend Stagionale Giocatore" in md.value for md in at.markdown)
         assert any("Storico Variazioni Listone" in exp.label for exp in at.expander)
+        assert any("Scheda Giocatore" in md.value for md in at.markdown)
+        assert any("q-kpi-grid-6" in md.value for md in at.markdown)
+        assert any("Intoccabili" in ms.label for ms in at.multiselect)
 
         # Verifica interazione Tab 1 v3.1 (Stato Lega + Tag Rapidi + Changelog filter in Demo Mode)
         at.selectbox(key="listone_league_status").select("🟢 Solo Svincolati")

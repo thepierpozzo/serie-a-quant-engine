@@ -143,3 +143,77 @@ class TestListoneBugsAndTrend:
         # PV == 0 -> DataFrame vuoto
         tr_zero, _ = get_player_matchday_trend(master.iloc[2], voti_giornate_df=None, current_g=13)
         assert tr_zero.empty
+
+    def test_player_card_and_matchday_grid_offline(self) -> None:
+        from app.player_card import build_player_card_html
+        from engine.player_profile import (
+            build_player_card_data,
+            build_player_matchday_grid,
+            enrich_classic_stats_columns,
+        )
+
+        player = {
+            "Id": 77,
+            "R": "C",
+            "Nome": "TestPlayer",
+            "Squadra": "Roma",
+            "PV": 2,
+            "giornate_giocate": 4,
+            "titolarita_pct": 50.0,
+            "MV": 6.5,
+            "FM": 7.5,
+            "xFM": 7.1,
+            "Overall": 78.4,
+            "Gf": 1,
+            "Ass": 1,
+            "Amm": 1,
+            "Esp": 0,
+            "Gs": 0,
+        }
+
+        enriched = enrich_classic_stats_columns(pd.DataFrame([player]))
+        assert enriched.loc[0, "PV/G"] == "2/4"
+        assert enriched.loc[0, "Tit%"] == pytest.approx(50.0)
+        assert int(enriched.loc[0, "Gol"]) == 1
+        assert int(enriched.loc[0, "Ass"]) == 1
+        assert int(enriched.loc[0, "Amm"]) == 1
+        assert int(enriched.loc[0, "Esp"]) == 0
+
+        # 1. Modalità con colonne titolare/subentrato esplicite -> 3 colori Titolare / Subentrato / Non ha giocato
+        voti_split = pd.DataFrame(
+            [
+                {"G": 1, "Id": 77, "Nome": "TestPlayer", "Voto": 6.5, "Fantavoto": 9.5, "ha_voto": True, "is_sv": False, "titolare": True, "Gf": 1, "Ass": 0, "Amm": 0, "Esp": 0},
+                {"G": 2, "Id": 77, "Nome": "TestPlayer", "Voto": 6.0, "Fantavoto": 6.5, "ha_voto": True, "is_sv": False, "titolare": False, "Gf": 0, "Ass": 1, "Amm": 1, "Esp": 0},
+            ]
+        )
+        grid_split = build_player_matchday_grid(player, voti_giornate_df=voti_split, current_g=4)
+        assert grid_split["has_data"] is True
+        assert grid_split["has_starter_split"] is True
+        assert [c["color_key"] for c in grid_split["cells"]] == ["green", "blue", "gray", "gray"]
+        assert grid_split["counts"] == {"green": 1, "blue": 1, "gray": 2}
+        assert "Voto 6.5" in grid_split["cells"][0]["tooltip"]
+
+        # 2. Fallback Excel voti Fantacalcio standard (solo ha_voto / is_sv)
+        voti_std = pd.DataFrame(
+            [
+                {"G": 1, "Id": 77, "Nome": "TestPlayer", "Voto": 6.5, "Fantavoto": 9.5, "ha_voto": True, "is_sv": False, "Gf": 1, "Ass": 0, "Amm": 0, "Esp": 0},
+                {"G": 2, "Id": 77, "Nome": "TestPlayer", "Voto": None, "Fantavoto": None, "ha_voto": False, "is_sv": True, "Gf": 0, "Ass": 0, "Amm": 0, "Esp": 0},
+            ]
+        )
+        card_std = build_player_card_data(player, voti_giornate_df=voti_std, current_g=4)
+        assert card_std["matchday_grid"]["has_starter_split"] is False
+        assert card_std["matchday_grid"]["legend"]["green"] == "A voto"
+        assert card_std["matchday_grid"]["legend"]["blue"] == "S.V. / Subentrato"
+        html_std = build_player_card_html(card_std)
+        assert "TestPlayer" in html_std
+        assert "2/4" in html_std
+        assert "50%" in html_std
+        assert "1a" in html_std and "4a" in html_std
+        assert "Voto 6.5" in html_std
+
+        # 3. Demo Mode (nessun voti_giornate) -> nessuna giornata finta
+        card_demo = build_player_card_data(player, voti_giornate_df=pd.DataFrame(), current_g=4)
+        assert card_demo["matchday_grid"]["has_data"] is False
+        assert card_demo["matchday_grid"]["cells"] == []
+        html_demo = build_player_card_html(card_demo)
+        assert "non disponibile" in html_demo.lower()

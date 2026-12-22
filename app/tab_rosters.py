@@ -13,15 +13,17 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
+from app.player_card import render_player_card
 from app.ui_theme import ROLE_PILL_LABELS, render_kpi_row, style_plotly_figure
-from engine.ingestion import DATA_ROSTERS_DIR, parse_rose_lega
+from engine.ingestion import DATA_ROSTERS_DIR, DEFAULT_VOTI_DIR, load_voti_giornate, parse_rose_lega
 from engine.injuries import STATO_DISPONIBILE, format_injury_badge
 from engine.lineup_optimizer import (
     extract_team_player_names,
     load_roster_file,
     save_roster_file,
 )
-from engine.metrics import ROLE_ORDER
+from engine.metrics import ROLE_ORDER, detect_current_matchday
+from engine.player_profile import enrich_classic_stats_columns
 from engine.roster_importer import (
     DEFAULT_CLASSIC_SLOTS,
     add_player_to_roster,
@@ -43,6 +45,17 @@ ROLE_NAMES: dict[str, str] = {
 
 def _bump_builder_rev() -> None:
     st.session_state["manual_builder_rev"] = int(st.session_state.get("manual_builder_rev", 0)) + 1
+
+
+@st.cache_data(show_spinner=False)
+def _load_voti_giornate_cached_rosters(voti_dir_str: str) -> pd.DataFrame:
+    vdir = Path(voti_dir_str)
+    if not vdir.exists() or not any(vdir.glob("*.xlsx")):
+        return pd.DataFrame()
+    try:
+        return load_voti_giornate(vdir)
+    except Exception:
+        return pd.DataFrame()
 
 
 def _normalize_loaded_draft(raw_data: dict[str, Any]) -> dict[str, Any]:
@@ -663,6 +676,7 @@ def render_tab_rosters(
             active_team=active_team,
             league_summary=league_summary,
             on_rosters_changed=on_rosters_changed,
+            is_demo_mode=is_demo_mode,
         )
     else:
         _render_manual_league_builder(
@@ -681,6 +695,7 @@ def _render_roster_overview(
     active_team: str,
     league_summary: dict[str, Any],
     on_rosters_changed: Any,
+    is_demo_mode: bool = False,
 ) -> None:
     """Renderizza la vista esistente: reparti rosa attiva, radar lega e gestione multi-rosa."""
     st.subheader(f"Analisi Rosa — {active_team}")
@@ -689,11 +704,13 @@ def _render_roster_overview(
     reparti_info = team_info.get("reparti", {})
 
     # Preparazione dati rosa attiva (conteggi e costi d'asta dal JSON)
+    current_g = detect_current_matchday(master_df)
     active_names = extract_team_player_names(roster_data, active_team)
     active_set_lower = {n.strip().lower() for n in active_names}
     roster_df = master_df[
         master_df["Nome"].astype(str).str.strip().str.lower().isin(active_set_lower)
     ].copy()
+    roster_df = enrich_classic_stats_columns(roster_df, current_g=current_g)
 
     cost_map: dict[str, int] = {}
     tot_spesi = 0
@@ -854,13 +871,21 @@ def _render_roster_overview(
     # Rosa attiva divisa per reparti
     st.markdown(f"#### Dettaglio Rosa `{active_team}` per Reparto")
 
-    detail_cols = ["Nome", "Squadra", "Infermeria", "Costo", "Overall", "xFM", "FM", "Under/Over", "PV", "xPV", "Forma", "PCA Classic"]
+    outfield_cols = [
+        "Nome", "Squadra", "Infermeria", "Costo", "Overall", "xFM", "FM",
+        "PV/G", "Tit%", "Gol", "Ass", "Amm", "Esp", "Under/Over", "xPV", "Forma", "PCA Classic",
+    ]
+    gk_cols = [
+        "Nome", "Squadra", "Infermeria", "Costo", "Overall", "xFM", "FM",
+        "PV/G", "Tit%", "Gs", "Amm", "Esp", "Under/Over", "xPV", "Forma", "PCA Classic",
+    ]
     c_left, c_right = st.columns(2)
     for idx, role in enumerate(ROLE_ORDER):
         target_col = c_left if idx % 2 == 0 else c_right
         with target_col:
             sub = roster_df[roster_df["R"] == role].sort_values("Overall", ascending=False)
             st.markdown(f"**{ROLE_PILL_LABELS.get(role, role)} — {ROLE_NAMES[role]}** ({len(sub)})")
+            detail_cols = gk_cols if role == "P" else outfield_cols
             cols_present = [c for c in detail_cols if c in sub.columns]
             st.dataframe(
                 sub[cols_present],
@@ -871,12 +896,37 @@ def _render_roster_overview(
                     "Overall": st.column_config.ProgressColumn("Overall", min_value=40.0, max_value=99.0, format="%.1f"),
                     "xFM": st.column_config.NumberColumn("xFM", format="%.2f"),
                     "FM": st.column_config.NumberColumn("FM", format="%.2f"),
+                    "PV/G": st.column_config.TextColumn("PV", help="Partite a voto / giornate giocate"),
+                    "Tit%": st.column_config.NumberColumn("Tit%", format="%.0f%%"),
+                    "Gol": st.column_config.NumberColumn("Gol", format="%d"),
+                    "Ass": st.column_config.NumberColumn("Ass", format="%d"),
+                    "Amm": st.column_config.NumberColumn("Amm", format="%d"),
+                    "Esp": st.column_config.NumberColumn("Esp", format="%d"),
+                    "Gs": st.column_config.NumberColumn("Gs", format="%d"),
                     "Under/Over": st.column_config.NumberColumn("Buy/Sell Δ", format="%+.2f"),
                     "xPV": st.column_config.NumberColumn("Pres. Att.", format="%.1f"),
                     "Forma": st.column_config.ProgressColumn("Forma", min_value=0.0, max_value=100.0, format="%.1f"),
                     "PCA Classic": st.column_config.NumberColumn("PCA", format="%.1f"),
                 },
             )
+
+    if not roster_df.empty:
+        st.markdown("#### 🪪 Scheda Giocatore")
+        ordered_roster = roster_df.sort_values(by=["Overall", "xFM"], ascending=[False, False]).reset_index(drop=True)
+        card_opts = ordered_roster["Nome"].astype(str).tolist()
+        sel_card_player = st.selectbox(
+            "Seleziona un giocatore della tua rosa",
+            options=card_opts,
+            index=0,
+            key=f"roster_card_player_{active_team}",
+        )
+        sel_card_row = ordered_roster[ordered_roster["Nome"].astype(str) == sel_card_player].iloc[0]
+        voti_df = (
+            pd.DataFrame()
+            if is_demo_mode
+            else _load_voti_giornate_cached_rosters(str(DEFAULT_VOTI_DIR))
+        )
+        render_player_card(sel_card_row, voti_giornate_df=voti_df, current_g=current_g)
 
     st.divider()
     st.markdown("### Gestione Multi-Rosa")

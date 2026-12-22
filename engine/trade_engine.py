@@ -46,7 +46,12 @@ from engine.matchup import (
     compute_role_matchup_multiplier,
     load_calendario_quote,
 )
-from engine.metrics import N_TOT, ROLE_ORDER, detect_current_matchday
+from engine.metrics import (
+    N_TOT,
+    ROLE_ORDER,
+    compute_availability_columns,
+    detect_current_matchday,
+)
 from engine.probabili import classify_titolarita_tag
 
 ROLE_TO_IDX: dict[str, int] = {"P": 0, "D": 1, "C": 2, "A": 3}
@@ -283,7 +288,33 @@ def compute_slot_value(
     ov_convex = (ov_pow_norm ** 2.2) * 100.0
 
     continuity = 0.35 + 0.65 * p_voto
-    slot_val = (0.45 * pca_norm + 0.55 * ov_convex) * continuity * sos
+    has_sample_info = any(
+        k in row_map and row_map[k] is not None and pd.notna(row_map[k])
+        for k in ("titolarita_pct", "pv_ratio", "PV", "Pv")
+    )
+    if has_sample_info:
+        g_eff = max(
+            1.0,
+            _safe_float(row_map.get("giornate_giocate"), float(max(1, int(current_g)))),
+        )
+        if "pv_ratio" in row_map and row_map["pv_ratio"] is not None and pd.notna(row_map["pv_ratio"]):
+            pv_r = float(np.clip(_safe_float(row_map["pv_ratio"], p_voto), 0.0, 1.0))
+        elif "PV" in row_map or "Pv" in row_map:
+            pv_r = float(np.clip(_safe_float(row_map.get("PV", row_map.get("Pv", 0.0)), 0.0) / g_eff, 0.0, 1.0))
+        else:
+            pv_r = p_voto
+
+        if "titolarita_pct" in row_map and row_map["titolarita_pct"] is not None and pd.notna(row_map["titolarita_pct"]):
+            tit_f = float(np.clip(_safe_float(row_map["titolarita_pct"], 0.0) / 100.0, 0.0, 1.0))
+        else:
+            tit_f = min(p_voto, pv_r)
+
+        rel_slot = float(np.clip(0.55 * min(1.0, pv_r / 0.70) + 0.45 * min(1.0, tit_f / 0.55), 0.0, 1.0))
+        sample_mult = 0.45 + 0.55 * rel_slot
+        continuity = min(continuity, 0.35 + 0.65 * min(1.0, 0.50 * p_voto + 0.50 * rel_slot))
+        slot_val = (0.45 * pca_norm + 0.55 * ov_convex) * continuity * sample_mult * sos
+    else:
+        slot_val = (0.45 * pca_norm + 0.55 * ov_convex) * continuity * sos
     return round(float(slot_val), 2)
 
 
@@ -291,14 +322,24 @@ def compute_perceived_value(listone_df: pd.DataFrame) -> pd.Series:
     """Calcola il Valore Percepito dal mercato (`V_percepito`, scala 0–100).
 
     Normalizza globalmente le 4 componenti su scala `0–100` (usando `PCA Classic`
-    come fallback quando `PMA Classic` è `NaN`) e applica i pesi da specifica:
-      `0.45 * FM + 0.25 * PMA_o_PCA + 0.20 * Forma + 0.10 * hFM`.
+    come fallback quando `PMA Classic` è `NaN`), applica shrinkage su `FM` a bassi `PV`,
+    pesa:
+      `0.45 * FM + 0.25 * PMA_o_PCA + 0.20 * Forma + 0.10 * hFM`
+    e sconta il risultato con un fattore di liquidità/affidabilità basato su `pv_ratio`,
+    `titolarita_pct` e campione minimo (`PV < max(5, 0.45 * giornate_giocate)`).
     """
     if listone_df.empty:
         return pd.Series(dtype=float, name="V_percepito")
 
+    n = len(listone_df)
     pv_col = "PV" if "PV" in listone_df.columns else "Pv"
     fm_col = "FM" if "FM" in listone_df.columns else "Fm"
+
+    if "giornate_giocate" in listone_df.columns:
+        raw_g = pd.to_numeric(listone_df["giornate_giocate"], errors="coerce").dropna()
+        g_now = int(np.clip(int(raw_g.max()), 1, N_TOT)) if not raw_g.empty else detect_current_matchday(listone_df)
+    else:
+        g_now = detect_current_matchday(listone_df)
 
     pv = pd.to_numeric(listone_df[pv_col], errors="coerce").fillna(0.0).to_numpy(dtype=float)
     fm = pd.to_numeric(listone_df[fm_col], errors="coerce").fillna(0.0).to_numpy(dtype=float)
@@ -310,34 +351,68 @@ def compute_perceived_value(listone_df: pd.DataFrame) -> pd.Series:
     forma = (
         pd.to_numeric(listone_df["Forma"], errors="coerce").fillna(50.0).to_numpy(dtype=float)
         if "Forma" in listone_df.columns
-        else np.full(len(listone_df), 50.0)
+        else np.full(n, 50.0)
     )
 
     pma = (
         pd.to_numeric(listone_df["PMA Classic"], errors="coerce").to_numpy(dtype=float)
         if "PMA Classic" in listone_df.columns
-        else np.full(len(listone_df), np.nan)
+        else np.full(n, np.nan)
     )
     pca = (
         pd.to_numeric(listone_df["PCA Classic"], errors="coerce").fillna(0.0).to_numpy(dtype=float)
         if "PCA Classic" in listone_df.columns
-        else np.zeros(len(listone_df), dtype=float)
+        else np.zeros(n, dtype=float)
     )
     pma_or_pca = np.where(np.isfinite(pma), pma, pca)
 
-    active_fm = fm[pv > 0]
-    if len(active_fm) >= 2:
-        fm_low = float(np.percentile(active_fm, 5))
-        fm_high = float(np.max(active_fm))
-    elif len(active_fm) == 1:
-        fm_low, fm_high = 4.0, max(float(active_fm[0]), 6.0)
+    g_safe = float(max(g_now, 1))
+    if "pv_ratio" in listone_df.columns:
+        pv_ratio = np.clip(
+            pd.to_numeric(listone_df["pv_ratio"], errors="coerce")
+            .fillna(pd.Series(pv / g_safe, index=listone_df.index))
+            .to_numpy(dtype=float),
+            0.0,
+            1.0,
+        )
     else:
-        fm_low, fm_high = 4.0, 9.0
+        pv_ratio = np.clip(pv / g_safe, 0.0, 1.0)
+
+    if "titolarita_pct" in listone_df.columns:
+        raw_tit = pd.to_numeric(listone_df["titolarita_pct"], errors="coerce")
+        fallback_tit = compute_availability_columns(listone_df, current_g=g_now)["titolarita_pct"]
+        tit_frac = np.clip(raw_tit.fillna(fallback_tit).to_numpy(dtype=float) / 100.0, 0.0, 1.0)
+    else:
+        tit_frac = np.clip(
+            compute_availability_columns(listone_df, current_g=g_now)["titolarita_pct"].to_numpy(dtype=float) / 100.0,
+            0.0,
+            1.0,
+        )
+
+    # Calcola percentili FM preferibilmente sui giocatori con campione sufficiente
+    min_ref_pv = max(3.0, 0.25 * g_safe)
+    ref_fm = fm[pv >= min_ref_pv]
+    if len(ref_fm) < 2:
+        ref_fm = fm[pv > 0]
+
+    if len(ref_fm) >= 2:
+        fm_low = float(np.percentile(ref_fm, 5))
+        fm_high = float(np.max(ref_fm))
+        fm_med = float(np.median(ref_fm))
+    elif len(ref_fm) == 1:
+        fm_low, fm_high, fm_med = 4.0, max(float(ref_fm[0]), 6.0), float(ref_fm[0])
+    else:
+        fm_low, fm_high, fm_med = 4.0, 9.0, 6.0
+
+    # Shrinkage leggero su FM a bassi PV verso hFM (se > 0) o mediana attiva
+    fm_prior = np.where(hfm > 0.0, hfm, fm_med)
+    w_fm = pv / (pv + 4.0)
+    fm_shrunk = w_fm * fm + (1.0 - w_fm) * fm_prior
 
     fm_span = max(fm_high - fm_low, 1e-6)
     fm_norm = np.where(
         pv > 0,
-        np.clip((fm - fm_low) / fm_span * 100.0, 0.0, 100.0),
+        np.clip((fm_shrunk - fm_low) / fm_span * 100.0, 0.0, 100.0),
         0.0,
     )
 
@@ -345,7 +420,7 @@ def compute_perceived_value(listone_df: pd.DataFrame) -> pd.Series:
     if max_price > 0.0:
         price_norm = np.clip((pma_or_pca / max_price) * 100.0, 0.0, 100.0)
     else:
-        price_norm = np.zeros(len(listone_df), dtype=float)
+        price_norm = np.zeros(n, dtype=float)
 
     forma_norm = np.clip(forma, 0.0, 100.0)
 
@@ -354,7 +429,19 @@ def compute_perceived_value(listone_df: pd.DataFrame) -> pd.Series:
     hfm_span = max(hfm_high - hfm_low, 1e-6)
     hfm_norm = np.clip((hfm - hfm_low) / hfm_span * 100.0, 0.0, 100.0)
 
-    v_perc = 0.45 * fm_norm + 0.25 * price_norm + 0.20 * forma_norm + 0.10 * hfm_norm
+    base_v_perc = 0.45 * fm_norm + 0.25 * price_norm + 0.20 * forma_norm + 0.10 * hfm_norm
+
+    # Fattore di liquidità / affidabilità: preserva titolari regolari, sconta bassi PV e bassa titolarità
+    pv_factor = np.minimum(1.0, np.power(pv_ratio / 0.70, 1.15))
+    tit_factor = np.minimum(1.0, tit_frac / 0.55)
+    avail_score = 0.60 * pv_factor + 0.40 * tit_factor
+    liquidity_mult = 0.35 + 0.65 * avail_score
+
+    # Sconto aggiuntivo campione ridotto per PV < max(5, 0.45 * giornate_giocate)
+    min_sample_pv = max(5.0, 0.45 * g_safe)
+    sample_pen = np.where(pv < min_sample_pv, 0.70 + 0.30 * (pv / min_sample_pv), 1.0)
+
+    v_perc = base_v_perc * liquidity_mult * sample_pen
     return pd.Series(np.round(np.clip(v_perc, 0.0, 100.0), 2), index=listone_df.index, name="V_percepito")
 
 
@@ -404,7 +491,17 @@ def _build_player_index(
 ]:
     """Costruisce strutture indicizzate ad alte prestazioni dal master listone con SoS e Slot Value."""
     df = listone_df.copy().reset_index(drop=True)
-    g_now = detect_current_matchday(df) if current_g is None else max(int(current_g), 1)
+    if "giornate_giocate" in df.columns and current_g is None:
+        raw_g = pd.to_numeric(df["giornate_giocate"], errors="coerce").dropna()
+        g_now = int(np.clip(int(raw_g.max()), 1, N_TOT)) if not raw_g.empty else detect_current_matchday(df)
+    else:
+        g_now = detect_current_matchday(df) if current_g is None else max(int(current_g), 1)
+
+    if not {"giornate_giocate", "pv_ratio", "titolarita_pct"}.issubset(df.columns):
+        avail_df = compute_availability_columns(df, current_g=g_now)
+        for col in ("giornate_giocate", "pv_ratio", "titolarita_pct"):
+            if col not in df.columns:
+                df[col] = avail_df[col]
 
     v_perc_series = (
         pd.to_numeric(df["V_percepito"], errors="coerce").fillna(0.0)
@@ -455,12 +552,24 @@ def _build_player_index(
         pca_val = max(0.0, _safe_float(row.get(pca_col, 0.0) if pca_col else 0.0, 0.0))
         v_perc = _safe_float(row.get("V_percepito", 0.0), 0.0)
         p_voto_auto = _resolve_player_p_voto(row, current_g=g_now)
+        g_giocate = int(max(1, round(_safe_float(row.get("giornate_giocate", g_now), float(g_now)))))
+        pv_ratio = float(np.clip(_safe_float(row.get("pv_ratio", pv / float(g_giocate)), pv / float(g_giocate)), 0.0, 1.0))
+        tit_pct = float(np.clip(_safe_float(row.get("titolarita_pct", 0.0), 0.0), 0.0, 100.0))
+        gf_val = int(round(_safe_float(row.get("Gf", row.get("Gol", 0)), 0.0)))
+        ass_val = int(round(_safe_float(row.get("Ass", row.get("Assist", 0)), 0.0)))
+        amm_val = int(round(_safe_float(row.get("Amm", row.get("ammonizioni", 0)), 0.0)))
+        esp_val = int(round(_safe_float(row.get("Esp", 0), 0.0)))
+        gs_val = int(round(_safe_float(row.get("Gs", 0), 0.0)))
         slot_val = compute_slot_value(
             {
                 "PCA Classic": pca_val,
                 "Overall": overall,
                 "sos_mult_6g": sos,
                 "p_voto_auto": p_voto_auto,
+                "PV": pv,
+                "giornate_giocate": g_giocate,
+                "pv_ratio": pv_ratio,
+                "titolarita_pct": tit_pct,
             },
             max_pca=max_pca,
             current_g=g_now,
@@ -481,6 +590,15 @@ def _build_player_index(
                 "ruolo": role,
                 "squadra": str(row.get("Squadra", "")).strip(),
                 "PV": pv,
+                "giornate_giocate": g_giocate,
+                "pv_ratio": round(pv_ratio, 4),
+                "titolarita_pct": round(tit_pct, 1),
+                "PV/G": f"{pv}/{g_giocate}",
+                "Gf": gf_val,
+                "Ass": ass_val,
+                "Amm": amm_val,
+                "Esp": esp_val,
+                "Gs": gs_val,
                 "xFM": round(xfm, 3),
                 "xfm_sos": round(xfm_sos, 3),
                 "sos_mult_6g": round(sos, 4),
@@ -609,6 +727,16 @@ def _format_lineup_snapshot(
                 "ruolo": player_meta[i]["ruolo"],
                 "squadra": player_meta[i]["squadra"],
                 "xFM": player_meta[i]["xFM"],
+                "FM": player_meta[i]["FM"],
+                "PV": player_meta[i]["PV"],
+                "giornate_giocate": player_meta[i]["giornate_giocate"],
+                "PV/G": player_meta[i]["PV/G"],
+                "Tit%": player_meta[i]["titolarita_pct"],
+                "Gol": player_meta[i]["Gf"],
+                "Ass": player_meta[i]["Ass"],
+                "Amm": player_meta[i]["Amm"],
+                "Esp": player_meta[i]["Esp"],
+                "Gs": player_meta[i]["Gs"],
                 "sos_mult_6g": player_meta[i]["sos_mult_6g"],
                 "Overall": player_meta[i]["Overall"],
                 "titolarita_tag": player_meta[i]["titolarita_tag"],
@@ -757,6 +885,14 @@ def get_structural_best_xi(
             "Ruolo": player_meta[i]["ruolo"],
             "Squadra": player_meta[i]["squadra"],
             "xFM Stagionale": player_meta[i]["xFM"],
+            "FM": player_meta[i]["FM"],
+            "PV/G": player_meta[i]["PV/G"],
+            "Tit%": player_meta[i]["titolarita_pct"],
+            "Gol": player_meta[i]["Gf"],
+            "Ass": player_meta[i]["Ass"],
+            "Amm": player_meta[i]["Amm"],
+            "Esp": player_meta[i]["Esp"],
+            "Gs": player_meta[i]["Gs"],
             "SoS 6G": player_meta[i]["sos_mult_6g"],
             "Overall": player_meta[i]["Overall"],
             "Titolarità": player_meta[i]["titolarita_tag"],
@@ -1083,6 +1219,7 @@ def find_acceptable_trades(
     target_roles: Sequence[str] | None = None,
     calendario_df: pd.DataFrame | None = None,
     calendario_path: Path | str | None = None,
+    excluded_out_players: set[str] | list[str] | Sequence[str] | None = None,
 ) -> list[dict[str, Any]]:
     """Trova gli scambi `1x1` e `2x2` accettabili a impatto strutturale per `squadra_utente`.
 
@@ -1127,7 +1264,20 @@ def find_acceptable_trades(
         else None
     )
 
+    excluded_out_ids: set[int] = set()
+    if excluded_out_players:
+        for nm in excluded_out_players:
+            key = str(nm).strip()
+            if not key:
+                continue
+            idx = exact_lookup.get(key)
+            if idx is None:
+                idx = lower_lookup.get(key.lower())
+            if idx is not None:
+                excluded_out_ids.add(idx)
+
     user_ids = _resolve_team_ids(user_team)
+    user_tradeable_ids = [uid for uid in user_ids if uid not in excluded_out_ids]
     user_rem_credits = compute_team_remaining_credits(league, user_team)
     user_buckets = _roster_indices_to_buckets(user_ids, fast_tuples)
     user_base_v, user_base_mod, user_base_bonus, user_base_starters = evaluate_roster_strength_fast(
@@ -1142,14 +1292,14 @@ def find_acceptable_trades(
     weak_depts_map = _compute_league_weak_departments(rose, _resolve_team_ids, player_meta, fast_tuples)
 
     user_by_role: dict[int, list[int]] = {r: [] for r in range(4)}
-    for uid in user_ids:
+    for uid in user_tradeable_ids:
         r_idx = fast_tuples[uid][0]
         if 0 <= r_idx <= 3:
             user_by_role[r_idx].append(uid)
 
     user_pairs_by_sig: dict[tuple[int, int], list[tuple[int, int, float, float]]] = {}
     if "2x2" in trade_types:
-        for u1, u2 in itertools.combinations(user_ids, 2):
+        for u1, u2 in itertools.combinations(user_tradeable_ids, 2):
             r1, r2 = fast_tuples[u1][0], fast_tuples[u2][0]
             if r1 < 0 or r2 < 0:
                 continue
@@ -1533,6 +1683,7 @@ def suggest_counter_offers(
     min_p_voto: float = DEFAULT_MIN_P_VOTO,
     exclude_long_term_injured: bool = True,
     top_n: int = 5,
+    excluded_out_players: set[str] | list[str] | Sequence[str] | None = None,
 ) -> list[dict[str, Any]]:
     """Suggerisce le migliori controproposte equilibrate `1x1` e `2x2` (con crediti opzionali).
 
@@ -1575,7 +1726,20 @@ def suggest_counter_offers(
                 seen.add(idx)
         return ids
 
+    excluded_out_ids: set[int] = set()
+    if excluded_out_players:
+        for nm in excluded_out_players:
+            key = str(nm).strip()
+            if not key:
+                continue
+            idx = exact_lookup.get(key)
+            if idx is None:
+                idx = lower_lookup.get(key.lower())
+            if idx is not None:
+                excluded_out_ids.add(idx)
+
     user_ids = _resolve_team_ids(user_team)
+    user_tradeable_ids = [uid for uid in user_ids if uid not in excluded_out_ids]
     owner_team: str | None = None
     team_ids_cache: dict[str, list[int]] = {user_team: user_ids}
     if target_id in user_ids:
@@ -1594,6 +1758,8 @@ def suggest_counter_offers(
         return []
 
     mode_acquire = owner_team != user_team
+    if not mode_acquire and target_id in excluded_out_ids:
+        return []
     opp_teams_to_scan = [owner_team] if mode_acquire else [sq for sq in rose.keys() if sq != user_team]
     for sq in opp_teams_to_scan:
         if sq not in team_ids_cache:
@@ -1650,7 +1816,7 @@ def suggest_counter_offers(
 
         if mode_acquire:
             # 1x1: cedi un tuo giocatore stesso ruolo per target_id
-            for uid in user_ids:
+            for uid in user_tradeable_ids:
                 if fast_tuples[uid][0] == target_role and uid != target_id:
                     candidate_swaps.append(((uid,), (target_id,)))
             # 2x2: (target_id + opp_second) <-> (u1 + u2) stesso multiset ruoli
@@ -1661,7 +1827,7 @@ def suggest_counter_offers(
                 if 0 <= r_o <= 3:
                     opp_sec_by_role[r_o].append(oid)
 
-            for u1, u2 in itertools.combinations(user_ids, 2):
+            for u1, u2 in itertools.combinations(user_tradeable_ids, 2):
                 r1, r2 = fast_tuples[u1][0], fast_tuples[u2][0]
                 if r1 == target_role:
                     other_role = r2
@@ -1684,7 +1850,7 @@ def suggest_counter_offers(
                 if 0 <= r_o <= 3:
                     opp_by_role[r_o].append(oid)
 
-            for u2 in user_ids:
+            for u2 in user_tradeable_ids:
                 if u2 == target_id:
                     continue
                 r2 = fast_tuples[u2][0]

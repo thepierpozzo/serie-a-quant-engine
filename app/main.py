@@ -580,6 +580,9 @@ def main() -> None:
             active_team=active_team,
             modificatore_difesa=modificatore_difesa,
             calendario_path=active_cal_path,
+            roster_path=selected_roster_path,
+            is_demo_mode=is_demo_mode,
+            on_rosters_changed=_clear_all_caches,
         )
 
     with tab5:

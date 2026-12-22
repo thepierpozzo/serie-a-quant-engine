@@ -11,7 +11,7 @@ import time
 import unicodedata
 from html.parser import HTMLParser
 from pathlib import Path
-from typing import Any
+from typing import Any, Sequence
 
 import openpyxl
 import pandas as pd
@@ -499,7 +499,7 @@ def parse_rosters_excel(
             spent = sum(max(0, int(p.get("costo", 0) or 0)) for p in plist)
             crediti_residui[team_name] = max(0, resolved_budget - spent)
 
-    return {
+    result_payload: dict[str, Any] = {
         "nome_lega": resolved_league_name,
         "budget_asta": resolved_budget,
         "modificatore_difesa": resolved_mod,
@@ -507,6 +507,17 @@ def parse_rosters_excel(
         "crediti_residui": crediti_residui,
         "rose": rose,
     }
+    raw_untouch = base.get("intoccabili")
+    if isinstance(raw_untouch, dict):
+        preserved_untouch: dict[str, list[str]] = {}
+        for tm_key, plist in raw_untouch.items():
+            if tm_key in rose and isinstance(plist, list):
+                cleaned_u = [str(p).strip() for p in plist if str(p).strip()]
+                if cleaned_u:
+                    preserved_untouch[tm_key] = cleaned_u
+        if preserved_untouch:
+            result_payload["intoccabili"] = preserved_untouch
+    return result_payload
 
 
 def _extract_credits_map(rosters: dict[str, Any]) -> dict[str, int]:
@@ -1107,3 +1118,56 @@ def validate_league_rosters(
         "warnings": warnings,
         "errors": errors,
     }
+
+
+def get_team_untouchables(
+    rosters_data: dict[str, Any] | None,
+    team_name: str,
+) -> list[str]:
+    """Restituisce la lista deduplicata di giocatori intoccabili per una squadra (vuota se assente)."""
+    if not isinstance(rosters_data, dict) or not team_name:
+        return []
+    raw_map = rosters_data.get("intoccabili")
+    if not isinstance(raw_map, dict):
+        return []
+    raw_list = raw_map.get(team_name)
+    if not isinstance(raw_list, list):
+        return []
+    out: list[str] = []
+    seen_low: set[str] = set()
+    for item in raw_list:
+        nm = str(item).strip()
+        if not nm:
+            continue
+        low = nm.lower()
+        if low not in seen_low:
+            out.append(nm)
+            seen_low.add(low)
+    return out
+
+
+def set_team_untouchables(
+    rosters_data: dict[str, Any],
+    team_name: str,
+    untouchables: Sequence[str],
+) -> dict[str, Any]:
+    """Restituisce una copia di `rosters_data` con la lista `intoccabili[team_name]` aggiornata."""
+    updated = copy.deepcopy(rosters_data)
+    raw_map = updated.get("intoccabili")
+    untouch_map: dict[str, list[str]] = dict(raw_map) if isinstance(raw_map, dict) else {}
+
+    cleaned: list[str] = []
+    seen_low: set[str] = set()
+    for item in untouchables:
+        nm = str(item).strip()
+        if not nm:
+            continue
+        low = nm.lower()
+        if low not in seen_low:
+            cleaned.append(nm)
+            seen_low.add(low)
+
+    untouch_map[team_name] = cleaned
+    updated["intoccabili"] = untouch_map
+    updated["source_updated_at"] = round(time.time(), 3)
+    return updated

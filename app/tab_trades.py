@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import html
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Callable, Literal
 
 import pandas as pd
 import streamlit as st
@@ -14,6 +14,12 @@ from engine.injuries import STATO_DISPONIBILE, format_injury_badge
 from engine.lineup_optimizer import extract_team_player_names
 from engine.matchup import DEFAULT_CALENDARIO_PATH
 from engine.metrics import ROLE_ORDER
+from engine.roster_importer import (
+    get_team_untouchables,
+    save_rosters_with_backup,
+    set_team_untouchables,
+    slugify_league_name,
+)
 from engine.trade_engine import (
     DEFAULT_MAX_ANCHOR_GAP,
     compute_team_remaining_credits,
@@ -54,8 +60,21 @@ def _render_trade_comparison_box(
             role_pill = ROLE_PILL_LABELS.get(str(p.get("ruolo", "")), str(p.get("ruolo", "")))
             nm = html.escape(str(p.get("nome", "")))
             xfm = float(p.get("xFM", 0.0) or 0.0)
+            fm = float(p.get("FM", 0.0) or 0.0)
             ov = float(p.get("Overall", 0.0) or 0.0)
+            pv_g = html.escape(str(p.get("PV/G") or f"{int(p.get('PV', 0) or 0)}/{int(p.get('giornate_giocate', 1) or 1)}"))
+            tit_pct = float(p.get("titolarita_pct", 0.0) or 0.0)
+            gf = int(p.get("Gf", 0) or 0)
+            ass = int(p.get("Ass", 0) or 0)
+            amm = int(p.get("Amm", 0) or 0)
+            esp = int(p.get("Esp", 0) or 0)
+            gs = int(p.get("Gs", 0) or 0)
             sos = float(p.get("sos_mult_6g", 1.0) or 1.0)
+            bonus_txt = (
+                f"GS {gs} · 🟨{amm} 🟥{esp}"
+                if str(p.get("ruolo", "")).upper() == "P"
+                else f"⚽{gf} 👟{ass} 🟨{amm} 🟥{esp}"
+            )
             stato = str(p.get("stato_infermeria", STATO_DISPONIBILE))
             badge = (
                 f" {html.escape(str(p.get('infermeria_badge') or format_injury_badge(stato, p.get('giornate_stop', 0))))}"
@@ -64,8 +83,8 @@ def _render_trade_comparison_box(
             )
             lines.append(
                 f'<div class="q-trade-player">{html.escape(role_pill)} {nm}{badge} '
-                f'<span class="q-mono" style="color:#94A3B8; font-size:0.78rem;">'
-                f'(xFM {xfm:.2f} · OV {ov:.1f} · SoS {sos:.2f})</span></div>'
+                f'<span class="q-mono" style="color:#94A3B8; font-size:0.75rem;">'
+                f'(xFM {xfm:.2f} · FM {fm:.2f} · PV {pv_g} · Tit {tit_pct:.0f}% · {bonus_txt} · OV {ov:.1f} · SoS {sos:.2f})</span></div>'
             )
         if cash_amt > 0:
             lines.append(
@@ -113,12 +132,24 @@ def _format_trade_lineup_compare(
             return df
         if "ruolo" in df.columns:
             df["ruolo"] = df["ruolo"].astype(str).map(lambda r: ROLE_PILL_LABELS.get(r, r))
-        cols = [c for c in ("ruolo", "nome", "xFM", "sos_mult_6g", "Overall") if c in df.columns]
+        cols = [
+            c
+            for c in ("ruolo", "nome", "xFM", "FM", "PV/G", "Tit%", "Gol", "Ass", "Amm", "Esp", "Gs", "sos_mult_6g", "Overall")
+            if c in df.columns
+        ]
         return df[cols].rename(
             columns={
                 "ruolo": "Ruolo",
                 "nome": "Giocatore",
                 "xFM": "xFM",
+                "FM": "FM",
+                "PV/G": "PV/G",
+                "Tit%": "Tit%",
+                "Gol": "Gol",
+                "Ass": "Ass",
+                "Amm": "Amm",
+                "Esp": "Esp",
+                "Gs": "Gs",
                 "sos_mult_6g": "SoS 6G",
                 "Overall": "Overall",
             }
@@ -212,8 +243,11 @@ def render_tab_trades(
     active_team: str,
     modificatore_difesa: bool,
     calendario_path: Path | str = DEFAULT_CALENDARIO_PATH,
+    roster_path: Path | str | None = None,
+    is_demo_mode: bool = False,
+    on_rosters_changed: Callable[[], None] | None = None,
 ) -> None:
-    """Renderizza la Tab 4: Baseline XI strutturale, Scambi Automatici, Controproposte e Simulatore."""
+    """Renderizza la Tab 4: Baseline XI strutturale, Intoccabili, Scambi Automatici, Controproposte e Simulatore."""
     st.subheader(f"🔄 Analizzatore Scambi a Lungo Termine — {active_team}")
 
     opponents = [sq for sq in roster_data.get("rose", {}).keys() if sq != active_team]
@@ -275,19 +309,92 @@ def render_tab_trades(
     base_df = baseline["titolari_df"].copy()
     if not base_df.empty:
         base_df["Ruolo"] = base_df["Ruolo"].astype(str).map(lambda r: ROLE_PILL_LABELS.get(r, r))
+        base_cols = [
+            c
+            for c in (
+                "Giocatore", "Ruolo", "Squadra", "xFM Stagionale", "FM",
+                "PV/G", "Tit%", "Gol", "Ass", "Amm", "Esp", "Gs",
+                "SoS 6G", "Overall", "Titolarità", "Infermeria",
+            )
+            if c in base_df.columns
+        ]
         st.dataframe(
-            base_df[["Giocatore", "Ruolo", "Squadra", "xFM Stagionale", "SoS 6G", "Overall", "Titolarità", "Infermeria"]],
+            base_df[base_cols],
             hide_index=True,
             height=330,
             width="stretch",
             column_config={
                 "xFM Stagionale": st.column_config.NumberColumn("xFM Stagionale", format="%.2f"),
+                "FM": st.column_config.NumberColumn("FM", format="%.2f"),
+                "PV/G": st.column_config.TextColumn("PV"),
+                "Tit%": st.column_config.NumberColumn("Tit%", format="%.0f%%"),
+                "Gol": st.column_config.NumberColumn("Gol", format="%d"),
+                "Ass": st.column_config.NumberColumn("Ass", format="%d"),
+                "Amm": st.column_config.NumberColumn("Amm", format="%d"),
+                "Esp": st.column_config.NumberColumn("Esp", format="%d"),
+                "Gs": st.column_config.NumberColumn("Gs", format="%d"),
                 "SoS 6G": st.column_config.NumberColumn("SoS 6G", format="%.3f"),
                 "Overall": st.column_config.ProgressColumn("Overall", min_value=40.0, max_value=99.0, format="%.1f"),
             },
         )
 
     st.divider()
+
+    # ------------------------------------------------------------------
+    # Sezione 1B — Giocatori Intoccabili (esclusi dalle uscite)
+    # ------------------------------------------------------------------
+    role_lookup_global = dict(zip(master_df["Nome"].astype(str), master_df["R"].astype(str)))
+    ov_lookup_global = dict(
+        zip(
+            master_df["Nome"].astype(str),
+            pd.to_numeric(master_df["Overall"], errors="coerce").fillna(60.0),
+        )
+    )
+    user_roster_sorted = sorted(
+        extract_team_player_names(roster_data, active_team),
+        key=lambda nm: (-float(ov_lookup_global.get(nm, 0.0)), nm.lower()),
+    )
+    league_slug = slugify_league_name(
+        str(roster_data.get("nome_lega") or roster_data.get("league_name") or (Path(roster_path).stem if roster_path else "lega"))
+    )
+    team_slug = slugify_league_name(active_team)
+    demo_untouch_key = f"demo_intoccabili_{league_slug}_{team_slug}"
+    widget_untouch_key = f"trade_untouchables_{league_slug}_{team_slug}"
+
+    if is_demo_mode:
+        saved_untouch = list(st.session_state.get(demo_untouch_key, []))
+    else:
+        saved_untouch = get_team_untouchables(roster_data, active_team)
+    saved_untouch = [nm for nm in saved_untouch if nm in user_roster_sorted]
+
+    u_col_sel, u_col_btn = st.columns([3.2, 1.1])
+    with u_col_sel:
+        selected_untouchables = st.multiselect(
+            "🔒 Giocatori Intoccabili (non proporre in uscita)",
+            options=user_roster_sorted,
+            default=saved_untouch,
+            format_func=lambda nm: f"[{role_lookup_global.get(nm, '?')}] {nm} (OV {float(ov_lookup_global.get(nm, 60.0)):.1f})",
+            placeholder="Seleziona i tuoi intoccabili da escludere dagli scambi proposti...",
+            key=widget_untouch_key,
+        )
+    if is_demo_mode:
+        st.session_state[demo_untouch_key] = list(selected_untouchables)
+    with u_col_btn:
+        st.markdown("<div style='height: 28px;'></div>", unsafe_allow_html=True)
+        if not is_demo_mode and roster_path is not None:
+            if st.button(
+                "💾 Salva Intoccabili",
+                key=f"save_untouchables_btn_{league_slug}_{team_slug}",
+                width="stretch",
+            ):
+                updated_rosters = set_team_untouchables(roster_data, active_team, selected_untouchables)
+                save_rosters_with_backup(updated_rosters, target_path=roster_path)
+                if on_rosters_changed is not None:
+                    on_rosters_changed()
+                st.toast(f"Salvati {len(selected_untouchables)} intoccabili per {active_team}.")
+                st.rerun()
+        elif is_demo_mode:
+            st.caption("🧪 Salvati in sessione (Demo)")
 
     # ------------------------------------------------------------------
     # Sezione 2 — Modalità: Scambi Automatici vs Suggeritore Controproposte
@@ -411,6 +518,7 @@ def render_tab_trades(
                     max_credit_offer=int(max_credit_auto),
                     target_roles=target_roles_sel or None,
                     calendario_path=calendario_path,
+                    excluded_out_players=selected_untouchables or None,
                 )
             st.session_state[state_key] = results
 
@@ -525,6 +633,7 @@ def render_tab_trades(
                     modificatore_difesa=modificatore_difesa,
                     calendario_path=calendario_path,
                     top_n=5,
+                    excluded_out_players=selected_untouchables or None,
                 )
             st.session_state[counter_state_key] = (target_player_name, offers)
 
