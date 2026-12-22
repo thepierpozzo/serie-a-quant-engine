@@ -205,6 +205,7 @@ class TestStreamlitAppSmoke:
         assert not at.exception, f"Eccezione in vista Squadre (Demo Mode): {at.exception}"
         squadre_prossima_md = "\n".join(m.value for m in at.markdown)
         assert "q-dark-pitch" in squadre_prossima_md
+        assert "All." in squadre_prossima_md
 
         at.radio(key="team_detail_subview").set_value("Rosa")
         at.run()
@@ -216,8 +217,32 @@ class TestStreamlitAppSmoke:
         assert not at.exception, f"Eccezione in Squadre -> Stagione: {at.exception}"
         assert any("q-oled-kpi-grid" in md.value for md in at.markdown)
 
-        # Torna a Calciatori per test filtri v3.1
+        # Verifica vista Allenatori (Stagione <-> Impatto & Statistiche)
+        at.radio(key="listone_view_mode").set_value("Allenatori")
+        at.run()
+        assert not at.exception, f"Eccezione in vista Allenatori (Demo Mode): {at.exception}"
+        coaches_season_md = "\n".join(m.value for m in at.markdown)
+        assert "q-coach-row" in coaches_season_md
+        assert "Formazione tipo" in coaches_season_md
+        assert "q-dark-pitch" in coaches_season_md
+
+        at.radio(key="coach_detail_subview").set_value("Impatto & Statistiche")
+        at.run()
+        assert not at.exception, f"Eccezione in Allenatori -> Impatto & Statistiche: {at.exception}"
+        coaches_stats_md = "\n".join(m.value for m in at.markdown)
+        assert "Modulo più utilizzato" in coaches_stats_md
+        assert "q-fia-grid" in coaches_stats_md
+
+        # Torna a Calciatori per test ordinamento/slot FIA e filtri v3.1
         at.radio(key="listone_view_mode").set_value("Calciatori")
+        at.run()
+        assert not at.exception
+        at.selectbox(key="listone_sort_by").select("FIA")
+        at.selectbox(key="scout_stat_1").select("FIA")
+        at.run()
+        assert not at.exception, f"Eccezione in ordinamento FIA (Demo Mode): {at.exception}"
+        at.selectbox(key="listone_sort_by").select("Overall")
+        at.selectbox(key="scout_stat_1").select("FM")
         at.run()
         assert not at.exception
 

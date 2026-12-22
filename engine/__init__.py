@@ -6,6 +6,14 @@ from engine.advisor import (
     get_matchday_sits,
     get_matchday_starts,
 )
+from engine.coaches import (
+    DEFAULT_COACHES_REGISTRY,
+    attach_fia_column,
+    build_coach_profile,
+    compute_coach_impact_by_role,
+    get_coach_metadata,
+    load_coaches_registry,
+)
 from engine.ingestion import (
     CLASSIC_ROLES,
     canonical_team_name,
@@ -330,6 +338,12 @@ __all__ = [
     "build_player_card_data",
     "build_serie_a_team_profile",
     "compare_two_players",
+    "DEFAULT_COACHES_REGISTRY",
+    "load_coaches_registry",
+    "get_coach_metadata",
+    "compute_coach_impact_by_role",
+    "attach_fia_column",
+    "build_coach_profile",
     "parse_rosters_excel",
     "diff_rosters",
     "save_rosters_with_backup",

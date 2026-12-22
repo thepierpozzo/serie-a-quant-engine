@@ -883,6 +883,168 @@ hr {
     color: #8B92A0;
 }
 
+/* Coach Explorer & FIA Components (OLED Dark Scout) */
+.q-coach-scroll-list {
+    max-height: 235px;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 0.40rem;
+    padding-right: 0.25rem;
+    margin: 0.35rem 0 0.85rem 0;
+}
+.q-coach-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1.8fr) auto auto;
+    align-items: center;
+    gap: 0.65rem;
+    flex-shrink: 0;
+    background: #111318;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 12px;
+    padding: 0.56rem 0.76rem;
+    min-width: 0;
+    overflow: hidden;
+    transition: background 0.14s ease, border-color 0.14s ease;
+}
+.q-coach-row:hover {
+    background: #171A21;
+    border-color: rgba(255, 255, 255, 0.15);
+}
+.q-coach-row-active {
+    background: #171A21;
+    border-color: rgba(255, 255, 255, 0.30);
+}
+.q-coach-mod-pill {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.72rem;
+    font-weight: 700;
+    color: #D1D5DB;
+    background: #171A21;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 999px;
+    padding: 0.20rem 0.58rem;
+    white-space: nowrap;
+}
+.q-coach-header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.8rem;
+    background: #111318;
+    border: 1px solid rgba(255, 255, 255, 0.10);
+    border-radius: 14px;
+    padding: 0.92rem 1.08rem;
+    margin: 0.45rem 0 0.78rem 0;
+}
+.q-coach-header-left {
+    display: flex;
+    align-items: center;
+    gap: 0.78rem;
+    min-width: 0;
+}
+.q-coach-header-avatar {
+    width: 44px;
+    height: 44px;
+    border-radius: 999px;
+    background: #171A21;
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    color: #FFFFFF;
+    font-size: 0.90rem;
+    font-weight: 700;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    letter-spacing: 0.04em;
+}
+.q-coach-header-name {
+    font-size: 1.24rem;
+    font-weight: 800;
+    color: #FFFFFF;
+    line-height: 1.18;
+    letter-spacing: -0.02em;
+}
+.q-coach-header-sub {
+    font-size: 0.80rem;
+    color: #8B92A0;
+    margin-top: 0.16rem;
+}
+.q-coach-header-right {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.45rem;
+}
+.q-module-hero-card {
+    background: #0F1115;
+    border: 1px solid #1E222A;
+    border-radius: 14px;
+    padding: 1.05rem 1rem;
+    text-align: center;
+    margin: 0.25rem 0 0.75rem 0;
+}
+.q-module-hero-val {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 1.92rem;
+    font-weight: 700;
+    color: #FFFFFF;
+    line-height: 1.12;
+    letter-spacing: -0.02em;
+}
+.q-module-hero-lbl {
+    margin-top: 0.28rem;
+    font-size: 0.74rem;
+    font-weight: 600;
+    color: #8B92A0;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+}
+.q-fia-grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 0.60rem;
+    margin: 0.35rem 0 0.65rem 0;
+}
+.q-fia-card {
+    background: #0F1115;
+    border: 1px solid #1E222A;
+    border-top-width: 3px;
+    border-top-style: solid;
+    border-radius: 14px;
+    padding: 0.88rem 0.62rem;
+    text-align: center;
+    min-width: 0;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 0.24rem;
+}
+.q-fia-role {
+    font-size: 0.74rem;
+    font-weight: 700;
+    color: #D1D5DB;
+    letter-spacing: 0.02em;
+    white-space: nowrap;
+}
+.q-fia-val {
+    font-family: 'JetBrains Mono', monospace;
+    font-variant-numeric: tabular-nums;
+    font-size: clamp(1.18rem, 1.65vw, 1.62rem);
+    font-weight: 700;
+    line-height: 1.14;
+    white-space: nowrap;
+}
+.q-fia-rank {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.68rem;
+    color: #8B92A0;
+    white-space: nowrap;
+}
+
 /* Player Card OLED & Griglia Presenze */
 .q-player-card {
     background: #111318;
@@ -1483,6 +1645,134 @@ def render_role_group_header(role_code: str, count: int) -> None:
         "</div>",
         unsafe_allow_html=True,
     )
+
+
+def _fia_value_color(val: float) -> str:
+    if val >= 0.05:
+        return "#22C55E"
+    if val <= -0.05:
+        return "#EF4444"
+    return "#FFFFFF"
+
+
+def build_coach_row_html(
+    coach_name: str,
+    team_name: str,
+    module_str: str,
+    fia_totale: float,
+    is_selected: bool = False,
+) -> str:
+    """Genera HTML OLED per una riga allenatore nella lista alfabetica."""
+    initials = html.escape(_player_initials(coach_name))
+    coach_esc = html.escape(str(coach_name or "—"))
+    team_esc = html.escape(str(team_name or "—"))
+    mod_esc = html.escape(str(module_str or "—"))
+    fia_val = float(fia_totale or 0.0)
+    fia_color = _fia_value_color(fia_val)
+    active_cls = " q-coach-row-active" if is_selected else ""
+    return (
+        f'<div class="q-coach-row{active_cls}">'
+        '<div class="q-scout-identity">'
+        f'<div class="q-scout-avatar">{initials}</div>'
+        '<div class="q-scout-meta">'
+        '<div class="q-scout-name-line">'
+        f'<span class="q-scout-name" title="{coach_esc}">{coach_esc}</span>'
+        "</div>"
+        f'<div class="q-scout-sub">{team_esc}</div>'
+        "</div>"
+        "</div>"
+        f'<span class="q-coach-mod-pill">{mod_esc}</span>'
+        '<div class="q-scout-main-box">'
+        f'<div class="q-scout-main-val" style="color:{fia_color};">{fia_val:+.2f}</div>'
+        '<div class="q-scout-main-lbl">FIA</div>'
+        "</div>"
+        "</div>"
+    )
+
+
+def render_coach_list(rows_html: Sequence[str]) -> None:
+    """Renderizza la lista scorrevole di card allenatore OLED in un unico blocco."""
+    if not rows_html:
+        return
+    st.markdown(f'<div class="q-coach-scroll-list">{"".join(rows_html)}</div>', unsafe_allow_html=True)
+
+
+def render_coach_header(
+    coach_name: str,
+    team_name: str,
+    module_str: str,
+    fia_totale: float,
+    fia_rank: int,
+    total_coaches: int,
+    nationality: str | None = None,
+    age: int | None = None,
+) -> None:
+    """Renderizza l'intestazione OLED della scheda allenatore."""
+    initials = html.escape(_player_initials(coach_name))
+    fia_val = float(fia_totale or 0.0)
+    fia_color = _fia_value_color(fia_val)
+    pills: list[str] = []
+    if nationality:
+        pills.append(f'<span class="q-pill q-pill-slate">{html.escape(str(nationality))}</span>')
+    if age is not None:
+        pills.append(f'<span class="q-pill q-pill-slate">{int(age)} anni</span>')
+    pills.append(
+        f'<span class="q-pill q-pill-white q-mono">Rank #{int(fia_rank)}/{int(max(1, total_coaches))}</span>'
+    )
+    pills.append(
+        f'<span class="q-pill q-mono" style="border-color:{fia_color}66; color:{fia_color};">'
+        f"FIA {fia_val:+.2f}</span>"
+    )
+    st.markdown(
+        '<div class="q-coach-header">'
+        '<div class="q-coach-header-left">'
+        f'<div class="q-coach-header-avatar">{initials}</div>'
+        "<div>"
+        f'<div class="q-coach-header-name">{html.escape(str(coach_name or "—"))}</div>'
+        f'<div class="q-coach-header-sub">{html.escape(str(team_name or "—"))} &middot; {html.escape(str(module_str or "—"))}</div>'
+        "</div>"
+        "</div>"
+        f'<div class="q-coach-header-right">{"".join(pills)}</div>'
+        "</div>",
+        unsafe_allow_html=True,
+    )
+
+
+def render_module_hero_card(module_str: str, label: str = "Modulo più utilizzato") -> None:
+    """Renderizza la card OLED centrata per il modulo principale dell'allenatore."""
+    st.markdown(
+        '<div class="q-module-hero-card">'
+        f'<div class="q-module-hero-val">{html.escape(str(module_str or "—"))}</div>'
+        f'<div class="q-module-hero-lbl">{html.escape(str(label))}</div>'
+        "</div>",
+        unsafe_allow_html=True,
+    )
+
+
+def render_fia_role_grid(
+    fia_by_role: dict[str, float],
+    rank_by_role: dict[str, int] | None = None,
+    total_coaches: int = 20,
+) -> None:
+    """Renderizza le 4 card OLED affiancate per il Fattore Impatto Allenatore (`P`, `D`, `C`, `A`)."""
+    cards: list[str] = []
+    tot_safe = max(1, int(total_coaches or 1))
+    for role in ("P", "D", "C", "A"):
+        r_color = ROLE_COLORS.get(role, "#8B92A0")
+        r_title = f"{ROLE_NAMES_PLURAL.get(role, role)} ({role})"
+        val = float((fia_by_role or {}).get(role, 0.0) or 0.0)
+        v_color = _fia_value_color(val)
+        rank_html = ""
+        if rank_by_role and role in rank_by_role:
+            rank_html = f'<div class="q-fia-rank">#{int(rank_by_role[role])} / {tot_safe}</div>'
+        cards.append(
+            f'<div class="q-fia-card" style="border-top-color:{r_color};">'
+            f'<div class="q-fia-role">{html.escape(r_title)}</div>'
+            f'<div class="q-fia-val" style="color:{v_color};">{val:+.2f}</div>'
+            f"{rank_html}"
+            "</div>"
+        )
+    st.markdown(f'<div class="q-fia-grid">{"".join(cards)}</div>', unsafe_allow_html=True)
 
 
 def render_empty_state(icon: str, title: str, message: str) -> None:

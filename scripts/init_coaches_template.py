@@ -38,7 +38,7 @@ WIKIPEDIA_API_URL: str = "https://it.wikipedia.org/w/api.php"
 WIKIPEDIA_HEADERS: dict[str, str] = {
     "User-Agent": (
         "SerieAQuantEngine/2.0 "
-        "(https://github.com/piergiorgiopozzo/serie-a-quant-engine) requests"
+        "(https://github.com/serie-a-quant-engine/serie-a-quant-engine) requests"
     ),
     "Accept": "application/json",
     "Accept-Encoding": "gzip, deflate",

@@ -1,4 +1,4 @@
-"""Tab 1 — Listone OLED Scout (Calciatori / Squadre / Confronto 1 vs 1)."""
+"""Tab 1 — Listone OLED Scout (Calciatori / Squadre / Allenatori / Confronto 1 vs 1)."""
 
 from __future__ import annotations
 
@@ -14,14 +14,26 @@ import streamlit as st
 from app.player_card import render_player_card, render_player_card_from_data
 from app.ui_theme import (
     ROLE_COLORS,
+    build_coach_row_html,
     build_scout_player_row_html,
     render_alert_card,
+    render_coach_header,
+    render_coach_list,
     render_dark_tactical_pitch,
     render_empty_state,
+    render_fia_role_grid,
+    render_module_hero_card,
     render_oled_kpi_grid,
     render_role_group_header,
     render_scout_player_list,
     style_plotly_figure,
+)
+from engine.coaches import (
+    attach_fia_column,
+    build_coach_profile,
+    compute_coach_impact_by_role,
+    get_coach_metadata,
+    load_coaches_registry,
 )
 from engine.ingestion import DEFAULT_VOTI_DIR, load_voti_giornate
 from engine.injuries import STATO_DISPONIBILE, format_injury_badge
@@ -37,7 +49,12 @@ from engine.listone_changelog import (
     load_listone_changelog,
 )
 from engine.matchup import DEFAULT_CALENDARIO_PATH, load_calendario_quote
-from engine.metrics import ROLE_ORDER, compute_listone_bugs, detect_current_matchday
+from engine.metrics import (
+    DEFAULT_COACHES_MAP_PATH,
+    ROLE_ORDER,
+    compute_listone_bugs,
+    detect_current_matchday,
+)
 from engine.player_profile import (
     build_serie_a_team_profile,
     compare_two_players,
@@ -113,6 +130,7 @@ SORT_OPTIONS: dict[str, tuple[str, bool, str]] = {
     "Forma": ("Forma", False, "FORMA"),
     "Trend": ("Trend", False, "TREND"),
     "Under/Over-perf": ("Under/Over", True, "BUY/SELL"),
+    "FIA": ("FIA", False, "FIA"),
 }
 
 SCOUT_STAT_CHOICES: tuple[str, ...] = (
@@ -124,6 +142,7 @@ SCOUT_STAT_CHOICES: tuple[str, ...] = (
     "xFM",
     "MV",
     "Trend",
+    "FIA",
 )
 
 
@@ -181,6 +200,8 @@ def _format_scout_stat(row: dict[str, Any], stat_key: str) -> tuple[str, str]:
         return "QT.A", f"{qta:.0f}" if abs(qta - round(qta)) < 1e-6 else f"{qta:.1f}"
     if stat_key == "Trend":
         return "TREND", f"{float(row.get('Trend', 0.0) or 0.0):+.2f}"
+    if stat_key == "FIA":
+        return "FIA", f"{float(row.get('FIA', 0.0) or 0.0):+.2f}"
     # Gol/Ass (portieri -> Gs)
     if ruolo == "P":
         return "GS", str(int(row.get("Gs", 0) or 0))
@@ -194,7 +215,7 @@ def _format_main_metric(row: dict[str, Any], sort_col: str, main_lbl: str) -> tu
         return f"{float(row.get(sort_col, 0.0) or 0.0):.2f}", main_lbl
     if sort_col == "Forma":
         return f"{float(row.get('Forma', 0.0) or 0.0):.1f}", main_lbl
-    if sort_col in ("Trend", "Under/Over"):
+    if sort_col in ("Trend", "Under/Over", "FIA"):
         return f"{float(row.get(sort_col, 0.0) or 0.0):+.2f}", main_lbl
     return f"{float(row.get('Overall', 0.0) or 0.0):.1f}", "OVERALL"
 
@@ -414,6 +435,7 @@ def _render_teams_explorer_view(
     work_df: pd.DataFrame,
     calendario_path: Path | str,
     is_demo_mode: bool,
+    coaches_registry: dict[str, dict[str, Any]] | None = None,
 ) -> None:
     """Renderizza l'esploratore Squadre Serie A (Prossima / Rosa / Stagione)."""
     st.subheader("Squadre Serie A")
@@ -490,10 +512,11 @@ def _render_teams_explorer_view(
 
     stats = profile["season_stats"]
     pxi = profile["probable_xi"]
+    coach_meta = get_coach_metadata(profile["team_name"], coaches_registry=coaches_registry)
     st.markdown(
         f'<div class="q-role-group-head" style="margin-top:0.4rem;">'
         f'<div class="q-role-group-title" style="font-size:1.08rem;">{html.escape(profile["team_name"])}</div>'
-        f'<span class="q-role-group-count">{stats["roster_count"]} giocatori · {pxi["module"]}</span>'
+        f'<span class="q-role-group-count">All. {html.escape(coach_meta["nome"])} · {stats["roster_count"]} giocatori · {pxi["module"]}</span>'
         f"</div>",
         unsafe_allow_html=True,
     )
@@ -629,6 +652,163 @@ def _render_teams_explorer_view(
                 )
 
 
+def _render_coaches_explorer_view(
+    work_df: pd.DataFrame,
+    coaches_registry: dict[str, dict[str, Any]],
+    calendario_path: Path | str,
+    is_demo_mode: bool,
+) -> None:
+    """Renderizza la vista Allenatori OLED Dark Scout (Stagione / Impatto & Statistiche)."""
+    st.subheader("Allenatori Serie A")
+
+    all_teams = (
+        sorted({str(t).strip() for t in work_df["Squadra"].dropna().astype(str).tolist() if str(t).strip()})
+        if (not work_df.empty and "Squadra" in work_df.columns)
+        else []
+    )
+    if not all_teams:
+        render_empty_state("", "Nessun allenatore disponibile", "Il listone attivo non contiene squadre Serie A.")
+        return
+
+    fia_df = compute_coach_impact_by_role(work_df)
+    fia_lookup: dict[str, float] = {
+        str(r["Squadra"]).strip().lower(): float(r["FIA_totale"])
+        for r in fia_df.to_dict(orient="records")
+    }
+
+    entries: list[dict[str, Any]] = []
+    for team in all_teams:
+        meta = get_coach_metadata(team, coaches_registry=coaches_registry)
+        entries.append(
+            {
+                "squadra": team,
+                "nome": meta["nome"],
+                "modulo": meta.get("modulo_preferito") or "—",
+                "fia_totale": fia_lookup.get(team.strip().lower(), 0.0),
+            }
+        )
+    entries.sort(key=lambda e: (e["nome"].lower(), e["squadra"].lower()))
+
+    c_search, c_sel = st.columns([1.2, 1.8])
+    with c_search:
+        coach_q = st.text_input(
+            "Cerca allenatori",
+            placeholder="Es. Allegri, Gasperini, Inter...",
+            key="coach_explorer_search",
+        )
+
+    q_clean = coach_q.strip().lower()
+    filtered_entries = (
+        [e for e in entries if q_clean in e["nome"].lower() or q_clean in e["squadra"].lower()]
+        if q_clean
+        else entries
+    )
+    if not filtered_entries:
+        render_empty_state("", "Nessun allenatore trovato", "Prova a modificare il testo di ricerca.")
+        return
+
+    team_opts = [e["squadra"] for e in filtered_entries]
+    label_by_team = {e["squadra"]: f"{e['nome']} ({e['squadra']})" for e in filtered_entries}
+    if st.session_state.get("coach_explorer_select") not in team_opts:
+        st.session_state["coach_explorer_select"] = team_opts[0]
+
+    with c_sel:
+        selected_team = st.selectbox(
+            f"Seleziona allenatore ({len(filtered_entries)} / {len(entries)})",
+            options=team_opts,
+            format_func=lambda tm: label_by_team.get(tm, tm),
+            key="coach_explorer_select",
+        )
+
+    rows_html = [
+        build_coach_row_html(
+            coach_name=e["nome"],
+            team_name=e["squadra"],
+            module_str=e["modulo"],
+            fia_totale=e["fia_totale"],
+            is_selected=(e["squadra"] == selected_team),
+        )
+        for e in filtered_entries
+    ]
+    render_coach_list(rows_html)
+
+    calendario_df = load_calendario_quote(calendario_path)
+    voti_df = (
+        pd.DataFrame()
+        if is_demo_mode
+        else _load_voti_giornate_cached(str(DEFAULT_VOTI_DIR))
+    )
+    profile = build_coach_profile(
+        master_df=work_df,
+        squad_name=selected_team,
+        coaches_registry=coaches_registry,
+        calendario_df=calendario_df,
+        voti_df=voti_df,
+        fia_df=fia_df,
+    )
+    c_meta = profile["coach"]
+    pxi = profile["probable_xi"]
+    stats = profile["season_stats"]
+    fia_info = profile["fia"]
+
+    render_coach_header(
+        coach_name=c_meta["nome"],
+        team_name=c_meta["squadra"],
+        module_str=profile["preferred_module"],
+        fia_totale=fia_info["totale"],
+        fia_rank=fia_info["rank"],
+        total_coaches=fia_info["total_coaches"],
+        nationality=c_meta.get("nazionalita"),
+        age=c_meta.get("eta"),
+    )
+
+    sub_view = st.radio(
+        "Dettaglio allenatore",
+        options=["Stagione", "Impatto & Statistiche"],
+        index=0,
+        horizontal=True,
+        key="coach_detail_subview",
+        label_visibility="collapsed",
+    )
+    sub_slug = "stats" if sub_view == "Impatto & Statistiche" else "season"
+    sub_slot = st.empty()
+    with sub_slot.container(key=f"coach_subview_slot_{sub_slug}"):
+        if sub_view == "Stagione":
+            st.markdown("#### Formazione tipo")
+            st.caption(
+                f"{profile['preferred_module']} | xFM totale squadra: {float(pxi['total_xfm']):.2f}"
+            )
+            render_dark_tactical_pitch(
+                starters_by_role=pxi["starters_by_role"],
+                subtitle=f"xFM TOT {float(pxi['total_xfm']):.2f}",
+                formation_str=str(profile["preferred_module"]),
+                total_xfm=float(pxi["total_xfm"]),
+            )
+        else:
+            render_module_hero_card(profile["preferred_module"], label="Modulo più utilizzato")
+            render_oled_kpi_grid(
+                [
+                    {"label": "GF stagionali", "value": str(stats["gol_fatti"]), "sub": f"{stats['giornate_giocate']} giornate"},
+                    {"label": "GS stagionali", "value": str(stats["gol_subiti"]), "sub": "Somma Gs portieri"},
+                    {"label": "GF medi/partita", "value": f"{float(stats['gf_per_partita']):.2f}"},
+                    {"label": "GS medi/partita", "value": f"{float(stats['gs_per_partita']):.2f}"},
+                ],
+                cols=2,
+            )
+            st.markdown("#### Fattore Impatto Allenatore (FIA)")
+            render_fia_role_grid(
+                fia_by_role=fia_info["by_role"],
+                rank_by_role=fia_info["rank_by_role"],
+                total_coaches=fia_info["total_coaches"],
+            )
+            st.caption(
+                "Come leggere il `FIA`: misura lo scostamento medio di `FM` del reparto rispetto alla media "
+                "della lega (pesato per `PV` con shrinkage bayesiano `k = 15`). Valori positivi (verde) "
+                "indicano un contesto tattico che valorizza quel ruolo; valori negativi (rosso) un rendimento "
+                "sotto la baseline. Indice puramente descrittivo: non modifica `Overall` né `xFM`."
+            )
+
+
 def _render_players_view(
     work_df: pd.DataFrame,
     master_df: pd.DataFrame,
@@ -664,7 +844,7 @@ def _render_players_view(
             options=list(SORT_OPTIONS.keys()),
             index=0,
             key="listone_sort_by",
-            help="Under/Over-perf ordina dal valore più basso (migliori Buy-Low in cima).",
+            help="Under/Over-perf ordina dal valore più basso (migliori Buy-Low). FIA ordina per impatto allenatore sul ruolo.",
         )
 
     f1, f2, f3, f4 = st.columns([1.0, 1.0, 1.25, 1.2])
@@ -1261,13 +1441,14 @@ def render_tab_listone(
     is_demo_mode: bool = False,
     calendario_path: Path | str = DEFAULT_CALENDARIO_PATH,
 ) -> None:
-    """Renderizza la Tab 1 OLED: Calciatori (Card Scout/Tabella), Squadre Serie A, Confronto 1 vs 1."""
+    """Renderizza la Tab 1 OLED: Calciatori, Squadre, Allenatori, Confronto 1 vs 1."""
     view_players = "Calciatori"
     view_teams = "Squadre"
+    view_coaches = "Allenatori"
     view_compare = "Confronto 1 vs 1"
     selected_view = st.radio(
         "Vista Listone",
-        options=[view_players, view_teams, view_compare],
+        options=[view_players, view_teams, view_coaches, view_compare],
         index=0,
         horizontal=True,
         key="listone_view_mode",
@@ -1277,12 +1458,25 @@ def render_tab_listone(
     work_df = master_df.copy()
     current_g = detect_current_matchday(work_df)
     work_df = enrich_classic_stats_columns(work_df, current_g=current_g)
+    work_df = attach_fia_column(work_df)
     if "bug_badge" not in work_df.columns:
         work_df["bug_badge"] = compute_listone_bugs(work_df)
     else:
         work_df["bug_badge"] = work_df["bug_badge"].fillna("").astype(str)
 
-    view_slug = "cmp" if selected_view == view_compare else ("teams" if selected_view == view_teams else "players")
+    coaches_registry = load_coaches_registry(
+        coaches_map_path=None if is_demo_mode else DEFAULT_COACHES_MAP_PATH
+    )
+
+    if selected_view == view_compare:
+        view_slug = "cmp"
+    elif selected_view == view_teams:
+        view_slug = "teams"
+    elif selected_view == view_coaches:
+        view_slug = "coaches"
+    else:
+        view_slug = "players"
+
     view_slot = st.empty()
     with view_slot.container(key=f"listone_view_slot_{view_slug}"):
         if selected_view == view_compare:
@@ -1294,6 +1488,14 @@ def render_tab_listone(
         elif selected_view == view_teams:
             _render_teams_explorer_view(
                 work_df=work_df,
+                calendario_path=calendario_path,
+                is_demo_mode=is_demo_mode,
+                coaches_registry=coaches_registry,
+            )
+        elif selected_view == view_coaches:
+            _render_coaches_explorer_view(
+                work_df=work_df,
+                coaches_registry=coaches_registry,
                 calendario_path=calendario_path,
                 is_demo_mode=is_demo_mode,
             )
