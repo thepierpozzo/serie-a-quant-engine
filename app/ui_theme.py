@@ -1,4 +1,4 @@
-"""Design System, CSS globale e componenti UI riutilizzabili per Serie A Quant Engine."""
+"""Design System OLED Dark Scout, CSS globale e componenti UI riutilizzabili."""
 
 from __future__ import annotations
 
@@ -11,26 +11,34 @@ import plotly.graph_objects as go
 import streamlit as st
 
 ACCENT_COLORS: dict[str, tuple[str, str]] = {
-    "emerald": ("#10B981", "rgba(16, 185, 129, 0.14)"),
-    "cyan": ("#06B6D4", "rgba(6, 182, 212, 0.14)"),
-    "amber": ("#F59E0B", "rgba(245, 158, 11, 0.14)"),
-    "rose": ("#F43F5E", "rgba(244, 63, 94, 0.14)"),
+    "emerald": ("#22C55E", "rgba(34, 197, 94, 0.14)"),
+    "cyan": ("#3B82F6", "rgba(59, 130, 246, 0.14)"),
+    "amber": ("#D99B26", "rgba(217, 155, 38, 0.14)"),
+    "rose": ("#EF4444", "rgba(239, 68, 68, 0.14)"),
     "purple": ("#A855F7", "rgba(168, 85, 247, 0.14)"),
-    "slate": ("#94A3B8", "rgba(148, 163, 184, 0.14)"),
+    "slate": ("#8B92A0", "rgba(139, 146, 160, 0.14)"),
+    "white": ("#FFFFFF", "rgba(255, 255, 255, 0.10)"),
 }
 
 ROLE_COLORS: dict[str, str] = {
-    "P": "#F59E0B",
-    "D": "#10B981",
-    "C": "#06B6D4",
-    "A": "#F43F5E",
+    "P": "#D99B26",
+    "D": "#22C55E",
+    "C": "#3B82F6",
+    "A": "#EF4444",
+}
+
+ROLE_NAMES_PLURAL: dict[str, str] = {
+    "P": "Portieri",
+    "D": "Difensori",
+    "C": "Centrocampisti",
+    "A": "Attaccanti",
 }
 
 ROLE_PILL_LABELS: dict[str, str] = {
-    "P": "🟡 P",
-    "D": "🟢 D",
-    "C": "🔵 C",
-    "A": "🔴 A",
+    "P": "P",
+    "D": "D",
+    "C": "C",
+    "A": "A",
 }
 
 _INLINE_CODE_RE = re.compile(r"`([^`]+)`")
@@ -42,9 +50,35 @@ def _format_inline_code(text: str) -> str:
     return _INLINE_CODE_RE.sub(r'<code class="q-code">\1</code>', escaped)
 
 
+def _player_initials(name: str) -> str:
+    """Estrae iniziali compatte (max 2 lettere) per l'avatar circolare Scout."""
+    cleaned = re.sub(r"[^A-Za-zÀ-ÖØ-öø-ÿ0-9\s'-]", "", str(name or "").strip())
+    tokens = [t for t in re.split(r"[\s']+", cleaned) if t]
+    if not tokens:
+        return "?"
+    if len(tokens) == 1:
+        tok = tokens[0]
+        return tok[:2].upper()
+    return (tokens[0][0] + tokens[-1][0]).upper()
+
+
+def _short_pitch_name(name: str) -> str:
+    """Formatta cognome compatto per leggibilità ottimale sul campo tattico dark."""
+    s = str(name or "").strip()
+    if not s:
+        return "—"
+    parts = s.split()
+    if len(parts) == 1:
+        return parts[0]
+    # Gestisce sia "Caputo F." (iniziale finale) sia "F. Caputo" / "Federico Dimarco"
+    if len(parts[-1].rstrip(".")) == 1:
+        return parts[0]
+    return parts[-1]
+
+
 def style_highlight_emerald(_val: Any) -> str:
     """Stile Pandas condiviso per evidenziare colonne target (es. Max Bid / PCA Live)."""
-    return "background-color: rgba(16, 185, 129, 0.18); color: #6EE7B7; font-weight: 700;"
+    return "background-color: rgba(34, 197, 94, 0.16); color: #86EFAC; font-weight: 700;"
 
 
 def render_btn_spacer() -> None:
@@ -53,7 +87,7 @@ def render_btn_spacer() -> None:
 
 
 def render_pill_strip(pills: Sequence[tuple[str, str]]) -> None:
-    """Renderizza una striscia compatta di badge/pill `(testo, tono)` coerenti col design system."""
+    """Renderizza una striscia compatta di badge/pill `(testo, tono)` coerenti col design system OLED."""
     if not pills:
         return
     parts: list[str] = []
@@ -69,243 +103,415 @@ def render_pill_strip(pills: Sequence[tuple[str, str]]) -> None:
 
 
 def inject_custom_css() -> None:
-    """Inietta CSS globale dark quant-platform (typography, tabs, radios, KPI, player card, pitch)."""
+    """Inietta CSS globale OLED Dark Scout (typography, underline tabs/radios, KPI, scout rows, dark pitch)."""
     st.markdown(
         """
 <style>
-@import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600;700&display=swap');
 
 :root {
-    --q-bg: #0B0F19;
-    --q-surface: #131A2A;
-    --q-surface-elevated: #172033;
-    --q-border: rgba(148, 163, 184, 0.15);
-    --q-text: #F1F5F9;
-    --q-muted: #94A3B8;
-    --q-emerald: #10B981;
-    --q-cyan: #06B6D4;
-    --q-amber: #F59E0B;
-    --q-rose: #F43F5E;
+    --q-bg: #000000;
+    --q-sidebar: #090A0D;
+    --q-surface: #111318;
+    --q-surface-2: #171A21;
+    --q-kpi-bg: #0F1115;
+    --q-kpi-border: #1E222A;
+    --q-border: rgba(255, 255, 255, 0.08);
+    --q-border-strong: rgba(255, 255, 255, 0.18);
+    --q-text: #FFFFFF;
+    --q-muted: #8B92A0;
+    --q-role-p: #D99B26;
+    --q-role-d: #22C55E;
+    --q-role-c: #3B82F6;
+    --q-role-a: #EF4444;
+    --q-emerald: #22C55E;
+    --q-cyan: #3B82F6;
+    --q-amber: #D99B26;
+    --q-rose: #EF4444;
     --q-purple: #A855F7;
 }
 
-html, body, [class*="css"] {
-    font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+/* Sfondo OLED puro su tutta l'applicazione */
+html, body, .stApp, [data-testid="stAppViewContainer"], [data-testid="stMain"] {
+    background-color: #000000 !important;
+    color: #FFFFFF !important;
+    font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+}
+header[data-testid="stHeader"] {
+    background-color: #000000 !important;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.05);
 }
 
-/* Compatta lo spazio superiore della pagina per schermi 13"-14" */
+/* Compatta lo spazio superiore per schermi 13"-14" */
 .block-container {
-    padding-top: 1.05rem !important;
+    padding-top: 0.95rem !important;
     padding-bottom: 2.2rem !important;
-    max-width: 1480px;
+    max-width: 1460px;
 }
 
-/* Numeri allineati in tabelle, metriche e badge */
+/* Tipografia pulita e gerarchia */
+h1, h2, h3, h4 {
+    color: #FFFFFF !important;
+    letter-spacing: -0.02em;
+}
+p, label, span {
+    color: inherit;
+}
+
+/* Numeri tabulari allineati */
 [data-testid="stMetricValue"],
 [data-testid="stMetricDelta"],
 [data-testid="stDataFrame"],
 .q-kpi-val,
 .q-kpi-delta,
+.q-oled-kpi-val,
+.q-scout-stat-val,
+.q-scout-main-val,
 .q-mono {
     font-family: 'JetBrains Mono', monospace !important;
     font-variant-numeric: tabular-nums !important;
 }
 
-/* Inline code pulito dentro card/alert HTML */
+/* Inline code pulito */
 .q-code {
     font-family: 'JetBrains Mono', monospace;
     font-size: 0.78em;
-    background: rgba(148, 163, 184, 0.14);
-    border: 1px solid rgba(148, 163, 184, 0.22);
+    background: #171A21;
+    border: 1px solid var(--q-border);
     border-radius: 5px;
     padding: 0.06rem 0.34rem;
-    color: #E2E8F0;
+    color: #E5E7EB;
 }
 
-/* Spacer standard per allineare pulsanti agli input con label */
 .q-btn-spacer {
     height: 27px;
 }
 
-/* Restyling Sidebar */
+/* Sidebar OLED scura */
 section[data-testid="stSidebar"] {
-    background: linear-gradient(180deg, #0E1422 0%, #0B0F19 100%) !important;
-    border-right: 1px solid var(--q-border);
+    background: #090A0D !important;
+    border-right: 1px solid var(--q-border) !important;
 }
 section[data-testid="stSidebar"] .block-container {
     padding-top: 0.9rem !important;
     padding-bottom: 1.5rem !important;
 }
 .q-sidebar-section {
-    font-size: 0.70rem;
+    font-size: 0.68rem;
     font-weight: 700;
-    letter-spacing: 0.08em;
+    letter-spacing: 0.10em;
     text-transform: uppercase;
-    color: #94A3B8;
-    margin: 0.75rem 0 0.32rem 0;
+    color: var(--q-muted);
+    margin: 0.85rem 0 0.35rem 0;
 }
 .q-sidebar-stats {
-    background: rgba(19, 26, 42, 0.72);
+    background: #111318;
     border: 1px solid var(--q-border);
-    border-radius: 10px;
-    padding: 0.55rem 0.72rem;
+    border-radius: 12px;
+    padding: 0.62rem 0.78rem;
     margin: 0.55rem 0 0.65rem 0;
     display: flex;
     flex-direction: column;
-    gap: 0.32rem;
+    gap: 0.36rem;
 }
 .q-sidebar-stat-row {
     display: flex;
     justify-content: space-between;
     align-items: center;
     gap: 0.5rem;
-    font-size: 0.78rem;
-    color: #CBD5E1;
+    font-size: 0.77rem;
+    color: var(--q-muted);
 }
 .q-sidebar-stat-val {
     font-family: 'JetBrains Mono', monospace;
-    font-size: 0.76rem;
+    font-size: 0.75rem;
     font-weight: 700;
-    color: #F8FAFC;
+    color: #FFFFFF;
     white-space: nowrap;
 }
 
-/* Restyling st.tabs in pillole compatte */
-div[data-testid="stTabs"] button[data-baseweb="tab-list"],
+/* Navigazione a tab minimalista con sottolineatura bianca netta (Streamlit 1.68+ React Aria + BaseWeb) */
+div[data-testid="stTabs"] [role="tablist"],
 div[data-baseweb="tab-list"] {
-    gap: 0.35rem !important;
-    background: rgba(19, 26, 42, 0.72);
-    padding: 0.28rem;
-    border-radius: 12px;
-    border: 1px solid var(--q-border);
-    margin-bottom: 0.9rem;
+    gap: 0.92rem !important;
+    background: transparent !important;
+    padding: 0 !important;
+    border-radius: 0 !important;
+    border: none !important;
+    border-bottom: 1px solid var(--q-border) !important;
+    margin-bottom: 0.95rem !important;
 }
+div[data-testid="stTabs"] [data-testid="stTab"],
+div[data-testid="stTabs"] [role="tab"],
+div[data-testid="stTabs"] button[role="tab"],
 button[data-baseweb="tab"] {
-    border-radius: 9px !important;
-    padding: 0.40rem 0.78rem !important;
+    border-radius: 0 !important;
+    padding: 0.48rem 0.14rem 0.56rem 0.14rem !important;
+    font-weight: 600 !important;
+    font-size: 0.82rem !important;
+    color: #8B92A0 !important;
+    background: transparent !important;
+    border: none !important;
+    border-bottom: 2px solid transparent !important;
+    transition: color 0.14s ease, border-color 0.14s ease !important;
+    white-space: nowrap !important;
+    margin-bottom: -1px !important;
+}
+div[data-testid="stTabs"] [data-testid="stTab"] p,
+div[data-testid="stTabs"] [role="tab"] p,
+button[data-baseweb="tab"] p {
+    color: inherit !important;
+    font-size: 0.82rem !important;
+    font-weight: 600 !important;
+    margin: 0 !important;
+}
+div[data-testid="stTabs"] [data-testid="stTab"]:hover,
+div[data-testid="stTabs"] [role="tab"]:hover,
+button[data-baseweb="tab"]:hover {
+    color: #E5E7EB !important;
+    background: transparent !important;
+}
+div[data-testid="stTabs"] [data-testid="stTab"][aria-selected="true"],
+div[data-testid="stTabs"] [role="tab"][aria-selected="true"],
+div[data-testid="stTabs"] button[role="tab"][aria-selected="true"],
+button[data-baseweb="tab"][aria-selected="true"] {
+    color: #FFFFFF !important;
+    background: transparent !important;
+    border: none !important;
+    border-bottom: 2px solid #FFFFFF !important;
+}
+div[data-testid="stTabs"] [data-testid="stTab"][aria-selected="true"] p,
+div[data-testid="stTabs"] [role="tab"][aria-selected="true"] p,
+button[data-baseweb="tab"][aria-selected="true"] p {
+    color: #FFFFFF !important;
+}
+div[data-testid="stTabs"] .react-aria-SelectionIndicator,
+div[data-baseweb="tab-highlight"],
+div[data-baseweb="tab-border"] {
+    background: #FFFFFF !important;
+    background-color: #FFFFFF !important;
+    border-color: #FFFFFF !important;
+}
+div[data-baseweb="tab-border"] {
+    background: transparent !important;
+    background-color: transparent !important;
+}
+
+/* Selettori di vista orizzontali (st.radio) — label SEMPRE visibili, sottolineatura bianca netta */
+div[data-testid="stRadio"] [role="radiogroup"] {
+    display: flex !important;
+    flex-wrap: wrap !important;
+    gap: 1.05rem !important;
+    align-items: center !important;
+    border-bottom: 1px solid var(--q-border) !important;
+    padding-bottom: 0 !important;
+    margin-bottom: 0.68rem !important;
+}
+div[data-testid="stRadio"] [role="radiogroup"] label,
+div[data-testid="stRadio"] [data-testid="stRadioOption"] {
+    background: transparent !important;
+    border: none !important;
+    border-bottom: 2px solid transparent !important;
+    border-radius: 0 !important;
+    padding: 0.34rem 0.12rem 0.46rem 0.12rem !important;
+    margin: 0 0 -1px 0 !important;
+    color: #8B92A0 !important;
     font-weight: 600 !important;
     font-size: 0.84rem !important;
-    color: #94A3B8 !important;
-    border: 1px solid transparent !important;
-    transition: all 0.16s ease !important;
     white-space: nowrap !important;
+    cursor: pointer !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    transition: color 0.14s ease, border-color 0.14s ease;
 }
-button[data-baseweb="tab"]:hover {
-    color: #F1F5F9 !important;
-    background: rgba(148, 163, 184, 0.08) !important;
+/* Nasconde solo il controllo input nativo senza MAI nascondere il testo React Aria */
+div[data-testid="stRadio"] [role="radiogroup"] input[type="radio"] {
+    position: absolute !important;
+    opacity: 0 !important;
+    width: 0 !important;
+    height: 0 !important;
+    pointer-events: none !important;
 }
-button[data-baseweb="tab"][aria-selected="true"] {
-    color: #ECFDF5 !important;
-    background: rgba(16, 185, 129, 0.15) !important;
-    border: 1px solid rgba(16, 185, 129, 0.45) !important;
-}
-div[data-baseweb="tab-highlight"] {
+div[data-testid="stRadio"] [role="radiogroup"] label > span:first-child:empty,
+div[data-testid="stRadio"] [role="radiogroup"] [data-testid="stRadioOption"] > div:first-child:has(> input[type="radio"]) {
     display: none !important;
 }
-
-/* Segmented look per st.radio orizzontali */
-div[data-testid="stRadio"] > div[role="radiogroup"] {
-    display: flex;
-    flex-wrap: nowrap;
-    gap: 0.4rem;
-    align-items: center;
+div[data-testid="stRadio"] [data-testid="stRadioOption"] > div > div:not([data-testid="stMarkdownContainer"]) {
+    display: none !important;
 }
-div[data-testid="stRadio"] > div[role="radiogroup"] > label {
-    background: rgba(19, 26, 42, 0.70);
-    border: 1px solid rgba(148, 163, 184, 0.18);
-    border-radius: 9px;
-    padding: 0.28rem 0.68rem;
+div[data-testid="stRadio"] [role="radiogroup"] label p,
+div[data-testid="stRadio"] [data-testid="stRadioOption"] p {
+    color: inherit !important;
     margin: 0 !important;
-    transition: border-color 0.15s ease, background 0.15s ease;
-    white-space: nowrap;
+    font-size: 0.84rem !important;
+    font-weight: 600 !important;
 }
-div[data-testid="stRadio"] > div[role="radiogroup"] > label:hover {
-    border-color: rgba(148, 163, 184, 0.36);
-    background: rgba(23, 32, 51, 0.90);
+div[data-testid="stRadio"] [role="radiogroup"] label:hover,
+div[data-testid="stRadio"] [data-testid="stRadioOption"]:hover {
+    color: #FFFFFF !important;
 }
-div[data-testid="stRadio"] > div[role="radiogroup"] > label:has(input:checked) {
-    background: rgba(16, 185, 129, 0.14);
-    border-color: rgba(16, 185, 129, 0.48);
+div[data-testid="stRadio"] [role="radiogroup"] label:has(input:checked),
+div[data-testid="stRadio"] [role="radiogroup"] label[data-selected="true"],
+div[data-testid="stRadio"] [role="radiogroup"] label[data-checked="true"],
+div[data-testid="stRadio"] [data-testid="stRadioOption"][data-selected="true"],
+div[data-testid="stRadio"] [data-testid="stRadioOption"][aria-checked="true"],
+div[data-testid="stRadio"] [role="radiogroup"] [data-selected="true"] > label {
+    color: #FFFFFF !important;
+    border-bottom: 2px solid #FFFFFF !important;
+}
+div[data-testid="stRadio"] [role="radiogroup"] label:has(input:checked) p,
+div[data-testid="stRadio"] [data-testid="stRadioOption"][data-selected="true"] p {
+    color: #FFFFFF !important;
+}
+
+/* Override toggle switch colore accento (evita rosso default Streamlit) */
+div[data-baseweb="checkbox"] input:checked + div,
+label[data-baseweb="checkbox"]:has(input:checked) > div:first-child,
+[data-testid="stToggle"] input:checked ~ div,
+[data-testid="stToggle"] [aria-checked="true"] {
+    accent-color: #22C55E !important;
+}
+div[data-testid="stRadio"] input,
+[data-testid="stCheckbox"] input,
+[data-testid="stToggle"] input {
+    accent-color: #22C55E !important;
+}
+
+/* Input, selectbox e multiselect OLED scuri */
+div[data-baseweb="select"] > div,
+div[data-baseweb="input"] > div,
+div[data-baseweb="base-input"] > input,
+div[data-testid="stNumberInput"] input {
+    background-color: #111318 !important;
+    border-color: var(--q-border) !important;
+    color: #FFFFFF !important;
+    border-radius: 10px !important;
+}
+div[data-baseweb="popover"] > div,
+ul[role="listbox"] {
+    background-color: #111318 !important;
+    border: 1px solid var(--q-border) !important;
+}
+
+/* Alert / info / warning / success nativi Streamlit coerenti con OLED */
+div[data-testid="stAlert"] {
+    background: #111318 !important;
+    border: 1px solid var(--q-border) !important;
+    border-radius: 12px !important;
+    color: #E5E7EB !important;
 }
 
 /* Metriche native Streamlit (fallback) */
 div[data-testid="stMetric"] {
-    background: linear-gradient(180deg, #151E32 0%, #111827 100%);
-    border: 1px solid var(--q-border);
-    border-radius: 12px;
-    padding: 0.75rem 0.9rem;
-    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.22);
+    background: #0F1115;
+    border: 1px solid #1E222A;
+    border-radius: 14px;
+    padding: 0.78rem 0.92rem;
 }
 
-/* Pulsanti rifiniti + stato disabled chiaramente spento */
+/* Pulsanti OLED ad alto contrasto */
 .stButton > button[kind="primary"] {
-    background: linear-gradient(135deg, #10B981 0%, #059669 100%) !important;
-    border: 1px solid rgba(16, 185, 129, 0.5) !important;
-    color: #031510 !important;
+    background: #FFFFFF !important;
+    border: 1px solid #FFFFFF !important;
+    color: #050608 !important;
     font-weight: 700 !important;
     border-radius: 10px !important;
-    transition: transform 0.12s ease, box-shadow 0.15s ease !important;
+    transition: opacity 0.14s ease, transform 0.12s ease !important;
 }
 .stButton > button[kind="primary"]:hover {
-    box-shadow: 0 6px 18px rgba(16, 185, 129, 0.26) !important;
+    opacity: 0.92 !important;
     transform: translateY(-1px);
 }
-.stButton > button:not([kind="primary"]) {
+.stButton > button:not([kind="primary"]),
+.stDownloadButton > button {
     border-radius: 10px !important;
-    border: 1px solid rgba(148, 163, 184, 0.22) !important;
-    background: rgba(19, 26, 42, 0.85) !important;
-    color: #E2E8F0 !important;
+    border: 1px solid var(--q-border) !important;
+    background: #111318 !important;
+    color: #FFFFFF !important;
     font-weight: 600 !important;
+}
+.stButton > button:not([kind="primary"]):hover,
+.stDownloadButton > button:hover {
+    background: #171A21 !important;
+    border-color: var(--q-border-strong) !important;
 }
 .stButton > button:disabled,
 .stButton > button[kind="primary"]:disabled {
-    background: rgba(30, 41, 59, 0.55) !important;
-    border: 1px solid rgba(148, 163, 184, 0.16) !important;
-    color: #64748B !important;
-    opacity: 0.62 !important;
-    box-shadow: none !important;
+    background: #0D0F14 !important;
+    border: 1px solid rgba(255, 255, 255, 0.06) !important;
+    color: #525866 !important;
+    opacity: 0.72 !important;
     transform: none !important;
     cursor: not-allowed !important;
 }
 
-/* Expander e divider più compatti */
+/* Expander e divider OLED */
 details[data-testid="stExpander"] {
-    background: rgba(19, 26, 42, 0.55);
+    background: #0D0F14 !important;
     border: 1px solid var(--q-border) !important;
-    border-radius: 11px !important;
+    border-radius: 12px !important;
+}
+details[data-testid="stExpander"] summary {
+    color: #E5E7EB !important;
 }
 hr {
     margin: 1.05rem 0 !important;
-    border-color: rgba(148, 163, 184, 0.14) !important;
+    border-color: rgba(255, 255, 255, 0.08) !important;
 }
 
-/* Hero Header compatto */
+/* Toggle/pill ruolo colorate per Vista Scout */
+.q-role-filter-legend {
+    display: flex;
+    gap: 0.38rem;
+    align-items: center;
+    flex-wrap: wrap;
+    margin-bottom: 0.35rem;
+}
+.q-role-dot {
+    display: inline-block;
+    width: 8px;
+    height: 8px;
+    border-radius: 999px;
+    flex-shrink: 0;
+}
+.q-role-badge-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.32rem;
+    padding: 0.16rem 0.56rem;
+    border-radius: 999px;
+    font-size: 0.72rem;
+    font-weight: 700;
+    background: #111318;
+    border: 1px solid var(--q-border);
+    color: #FFFFFF;
+}
+
+/* Hero Header OLED minimal */
 .q-hero {
-    background: radial-gradient(circle at top right, rgba(16, 185, 129, 0.14), transparent 45%),
-                linear-gradient(135deg, #131B2E 0%, #0E1424 100%);
-    border: 1px solid rgba(148, 163, 184, 0.16);
+    background: #090A0D;
+    border: 1px solid var(--q-border);
     border-radius: 14px;
-    padding: 0.82rem 1.15rem;
-    margin-bottom: 0.82rem;
+    padding: 0.85rem 1.15rem;
+    margin-bottom: 0.85rem;
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
     gap: 0.65rem;
-    box-shadow: 0 8px 22px rgba(0, 0, 0, 0.25);
 }
 .q-hero-title {
-    font-size: 1.28rem;
+    font-size: 1.24rem;
     font-weight: 800;
-    letter-spacing: -0.02em;
-    color: #F8FAFC;
+    letter-spacing: -0.025em;
+    color: #FFFFFF;
     margin: 0;
     line-height: 1.18;
 }
 .q-hero-sub {
-    font-size: 0.80rem;
-    color: #94A3B8;
-    margin: 0.16rem 0 0 0;
+    font-size: 0.78rem;
+    color: var(--q-muted);
+    margin: 0.14rem 0 0 0;
 }
 .q-hero-badges,
 .q-badge-strip {
@@ -321,47 +527,102 @@ hr {
     display: inline-flex;
     align-items: center;
     gap: 0.3rem;
-    padding: 0.24rem 0.62rem;
+    padding: 0.22rem 0.60rem;
     border-radius: 999px;
-    font-size: 0.74rem;
+    font-size: 0.72rem;
     font-weight: 600;
-    border: 1px solid rgba(148, 163, 184, 0.22);
-    background: rgba(15, 23, 42, 0.78);
-    color: #E2E8F0;
+    border: 1px solid var(--q-border);
+    background: #111318;
+    color: #E5E7EB;
     white-space: nowrap;
 }
 .q-pill-emerald {
-    border-color: rgba(16, 185, 129, 0.45);
-    background: rgba(16, 185, 129, 0.14);
-    color: #6EE7B7;
+    border-color: rgba(34, 197, 94, 0.38);
+    background: rgba(34, 197, 94, 0.12);
+    color: #86EFAC;
 }
 .q-pill-amber {
-    border-color: rgba(245, 158, 11, 0.45);
-    background: rgba(245, 158, 11, 0.14);
+    border-color: rgba(217, 155, 38, 0.42);
+    background: rgba(217, 155, 38, 0.12);
     color: #FCD34D;
 }
 .q-pill-cyan {
-    border-color: rgba(6, 182, 212, 0.45);
-    background: rgba(6, 182, 212, 0.14);
-    color: #67E8F9;
+    border-color: rgba(59, 130, 246, 0.42);
+    background: rgba(59, 130, 246, 0.12);
+    color: #93C5FD;
 }
 .q-pill-rose {
-    border-color: rgba(244, 63, 94, 0.45);
-    background: rgba(244, 63, 94, 0.14);
-    color: #FDA4AF;
+    border-color: rgba(239, 68, 68, 0.42);
+    background: rgba(239, 68, 68, 0.12);
+    color: #FCA5A5;
 }
 .q-pill-purple {
-    border-color: rgba(168, 85, 247, 0.45);
-    background: rgba(168, 85, 247, 0.14);
+    border-color: rgba(168, 85, 247, 0.42);
+    background: rgba(168, 85, 247, 0.12);
     color: #D8B4FE;
 }
 .q-pill-slate {
-    border-color: rgba(148, 163, 184, 0.26);
-    background: rgba(51, 65, 85, 0.35);
-    color: #CBD5E1;
+    border-color: var(--q-border);
+    background: #171A21;
+    color: #9CA3AF;
+}
+.q-pill-white {
+    border-color: rgba(255, 255, 255, 0.28);
+    background: rgba(255, 255, 255, 0.08);
+    color: #FFFFFF;
 }
 
-/* Custom KPI Row con altezze uniformi */
+/* OLED KPI Grid (card nere/grafite centrate stile scouting pro) */
+.q-oled-kpi-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 0.58rem;
+    margin: 0.35rem 0 0.80rem 0;
+}
+.q-oled-kpi-card {
+    background: #0F1115;
+    border: 1px solid #1E222A;
+    border-radius: 14px;
+    padding: 0.72rem 0.48rem;
+    text-align: center;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    min-height: 82px;
+    min-width: 0;
+    overflow: hidden;
+}
+.q-oled-kpi-val {
+    font-size: clamp(0.98rem, 1.38vw, 1.48rem);
+    font-weight: 700;
+    color: #FFFFFF;
+    line-height: 1.16;
+    letter-spacing: -0.02em;
+    white-space: nowrap;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.q-oled-kpi-label {
+    margin-top: 0.26rem;
+    font-size: 0.70rem;
+    font-weight: 500;
+    color: #8B92A0;
+    letter-spacing: 0.02em;
+    line-height: 1.22;
+}
+.q-oled-kpi-sub {
+    margin-top: 0.14rem;
+    font-size: 0.65rem;
+    color: #6B7280;
+    line-height: 1.22;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+/* Compatibilità KPI Row (stile OLED minimale con accent bar sottile) */
 .q-kpi-grid {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(165px, 1fr));
@@ -373,88 +634,313 @@ hr {
     grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 .q-kpi-card {
-    background: linear-gradient(180deg, #151E32 0%, #101726 100%);
-    border: 1px solid var(--q-border);
-    border-radius: 11px;
-    padding: 0.72rem 0.9rem;
-    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.20);
+    background: #0F1115;
+    border: 1px solid #1E222A;
+    border-radius: 14px;
+    padding: 0.76rem 0.9rem;
     position: relative;
     overflow: hidden;
     display: flex;
     flex-direction: column;
     justify-content: space-between;
-    min-height: 88px;
+    min-height: 86px;
 }
 .q-kpi-accent-bar {
     position: absolute;
     top: 0;
     left: 0;
     right: 0;
-    height: 3px;
+    height: 2px;
 }
 .q-kpi-label {
-    font-size: 0.70rem;
-    font-weight: 700;
-    color: #94A3B8;
+    font-size: 0.69rem;
+    font-weight: 600;
+    color: #8B92A0;
     text-transform: uppercase;
-    letter-spacing: 0.04em;
+    letter-spacing: 0.05em;
     margin-bottom: 0.22rem;
 }
 .q-kpi-val {
     font-size: 1.28rem;
     font-weight: 700;
-    color: #F8FAFC;
+    color: #FFFFFF;
     line-height: 1.18;
 }
 .q-kpi-delta {
-    margin-top: 0.24rem;
-    font-size: 0.73rem;
+    margin-top: 0.22rem;
+    font-size: 0.72rem;
     font-weight: 500;
-    color: #94A3B8;
+    color: #8B92A0;
     line-height: 1.28;
 }
 
-/* Player Card & Griglia Presenze centralizzate */
+/* Scout Player Row Card (barra laterale ruolo + avatar iniziali + 2 slot stat + indice dx) */
+.q-scout-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.44rem;
+    margin: 0.35rem 0 0.75rem 0;
+}
+.q-scout-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1.85fr) auto auto auto;
+    align-items: center;
+    gap: 0.62rem;
+    background: #111318;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-left-width: 4px;
+    border-left-style: solid;
+    border-radius: 12px;
+    padding: 0.56rem 0.74rem;
+    min-width: 0;
+    overflow: hidden;
+    transition: background 0.14s ease, border-color 0.14s ease;
+}
+.q-scout-row:hover {
+    background: #171A21;
+    border-color: rgba(255, 255, 255, 0.14);
+}
+.q-scout-row-active {
+    background: #171A21;
+    border-color: rgba(255, 255, 255, 0.26);
+}
+.q-scout-identity {
+    display: flex;
+    align-items: center;
+    gap: 0.65rem;
+    min-width: 0;
+}
+.q-scout-avatar {
+    width: 34px;
+    height: 34px;
+    border-radius: 999px;
+    background: #171A21;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    color: #FFFFFF;
+    font-size: 0.72rem;
+    font-weight: 700;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    letter-spacing: 0.03em;
+}
+.q-scout-meta {
+    min-width: 0;
+}
+.q-scout-name-line {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    min-width: 0;
+}
+.q-scout-name {
+    font-size: 0.90rem;
+    font-weight: 700;
+    color: #FFFFFF;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.q-scout-badges {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.26rem;
+    flex-shrink: 0;
+}
+.q-scout-mini-badge {
+    font-size: 0.62rem;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    padding: 0.08rem 0.34rem;
+    border-radius: 4px;
+    background: #1E222A;
+    color: #D1D5DB;
+    text-transform: uppercase;
+}
+.q-scout-sub {
+    font-size: 0.70rem;
+    font-weight: 600;
+    color: #8B92A0;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    margin-top: 0.08rem;
+}
+.q-scout-stat-box {
+    background: #171A21;
+    border: 1px solid rgba(255, 255, 255, 0.06);
+    border-radius: 9px;
+    padding: 0.30rem 0.52rem;
+    min-width: 68px;
+    text-align: center;
+}
+.q-scout-stat-val {
+    font-size: 0.84rem;
+    font-weight: 700;
+    color: #FFFFFF;
+    line-height: 1.15;
+}
+.q-scout-stat-lbl {
+    font-size: 0.61rem;
+    font-weight: 600;
+    color: #8B92A0;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    margin-top: 0.08rem;
+}
+.q-scout-main-box {
+    background: #0B0D11;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 10px;
+    padding: 0.32rem 0.60rem;
+    min-width: 78px;
+    text-align: center;
+}
+.q-scout-main-val {
+    font-size: 0.98rem;
+    font-weight: 700;
+    color: #FFFFFF;
+    line-height: 1.14;
+}
+.q-scout-main-lbl {
+    font-size: 0.59rem;
+    font-weight: 700;
+    color: #8B92A0;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    margin-top: 0.08rem;
+}
+
+/* Serie A Team Explorer Card */
+.q-team-card {
+    background: #111318;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 14px;
+    padding: 0.78rem 0.9rem;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.65rem;
+    margin-bottom: 0.5rem;
+}
+.q-team-card-title {
+    font-size: 0.94rem;
+    font-weight: 700;
+    color: #FFFFFF;
+}
+.q-team-card-sub {
+    font-size: 0.72rem;
+    color: #8B92A0;
+    margin-top: 0.1rem;
+}
+.q-match-banner {
+    background: linear-gradient(135deg, #171A21 0%, #0F1115 100%);
+    border: 1px solid rgba(255, 255, 255, 0.10);
+    border-radius: 14px;
+    padding: 0.95rem 1.1rem;
+    margin-bottom: 0.75rem;
+}
+.q-match-kicker {
+    font-size: 0.68rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: #8B92A0;
+    margin-bottom: 0.25rem;
+}
+.q-match-title {
+    font-size: 1.18rem;
+    font-weight: 800;
+    color: #FFFFFF;
+    margin-bottom: 0.22rem;
+}
+.q-match-meta {
+    font-size: 0.78rem;
+    color: #9CA3AF;
+}
+
+/* Group Section Header (Portieri / Difensori / Centrocampisti / Attaccanti) */
+.q-role-group-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0.36rem 0.15rem;
+    margin: 0.75rem 0 0.32rem 0;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+.q-role-group-title {
+    display: flex;
+    align-items: center;
+    gap: 0.48rem;
+    font-size: 0.86rem;
+    font-weight: 700;
+    color: #FFFFFF;
+    letter-spacing: 0.01em;
+}
+.q-role-group-count {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.74rem;
+    color: #8B92A0;
+}
+
+/* Player Card OLED & Griglia Presenze */
 .q-player-card {
-    background: linear-gradient(135deg, #131B2E 0%, #0E1424 100%);
-    border: 1px solid rgba(148, 163, 184, 0.16);
-    border-radius: 13px;
-    padding: 0.85rem 0.95rem;
-    margin: 0.35rem 0 0.8rem 0;
-    box-shadow: 0 8px 20px rgba(0, 0, 0, 0.24);
+    background: #111318;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-left-width: 4px;
+    border-left-style: solid;
+    border-radius: 14px;
+    padding: 0.92rem 1rem;
+    margin: 0.35rem 0 0.82rem 0;
 }
 .q-pcard-header {
     display: flex;
     flex-direction: column;
     align-items: flex-start;
-    gap: 0.36rem;
-    min-height: 98px;
-    margin-bottom: 0.55rem;
+    gap: 0.42rem;
+    min-height: 92px;
+    margin-bottom: 0.65rem;
 }
 .q-player-card .q-pill {
-    padding: 0.18rem 0.50rem;
-    font-size: 0.70rem;
+    padding: 0.17rem 0.50rem;
+    font-size: 0.69rem;
 }
 .q-pcard-identity {
     display: flex;
     align-items: center;
-    gap: 0.48rem;
+    gap: 0.58rem;
     flex-wrap: wrap;
 }
-.q-pcard-title {
-    font-size: 1.06rem;
+.q-pcard-role-circle {
+    width: 28px;
+    height: 28px;
+    border-radius: 999px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.72rem;
     font-weight: 800;
-    color: #F8FAFC;
+    color: #050608;
+    flex-shrink: 0;
+}
+.q-pcard-title {
+    font-size: 1.12rem;
+    font-weight: 800;
+    color: #FFFFFF;
 }
 .q-pcard-club {
-    font-size: 0.81rem;
-    color: #94A3B8;
+    font-size: 0.78rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: #8B92A0;
 }
 .q-pcard-grid-box {
-    margin-top: 0.65rem;
-    background: rgba(15, 23, 42, 0.58);
-    border: 1px solid rgba(148, 163, 184, 0.14);
-    border-radius: 11px;
+    margin-top: 0.68rem;
+    background: #0F1115;
+    border: 1px solid #1E222A;
+    border-radius: 12px;
     padding: 0.68rem 0.82rem;
 }
 .q-pcard-grid-head {
@@ -463,18 +949,27 @@ hr {
     justify-content: space-between;
     align-items: center;
     gap: 0.4rem;
-    margin-bottom: 0.48rem;
+    margin-bottom: 0.50rem;
 }
 .q-pcard-grid-title {
-    font-size: 0.72rem;
+    font-size: 0.69rem;
     font-weight: 700;
     text-transform: uppercase;
-    letter-spacing: 0.06em;
-    color: #CBD5E1;
+    letter-spacing: 0.07em;
+    color: #D1D5DB;
 }
 .q-pcard-grid-legend {
-    font-size: 0.71rem;
-    color: #94A3B8;
+    display: inline-flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.55rem;
+    font-size: 0.70rem;
+    color: #8B92A0;
+}
+.q-legend-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.28rem;
 }
 .q-pcard-grid-cells {
     display: flex;
@@ -493,101 +988,102 @@ hr {
     cursor: default;
 }
 .q-pgrid-green {
-    background: rgba(16, 185, 129, 0.22);
-    border: 1px solid rgba(16, 185, 129, 0.58);
-    color: #6EE7B7;
+    background: rgba(34, 197, 94, 0.16);
+    border: 1px solid rgba(34, 197, 94, 0.50);
+    color: #86EFAC;
 }
 .q-pgrid-blue {
-    background: rgba(30, 58, 138, 0.55);
-    border: 1px solid rgba(96, 165, 250, 0.50);
+    background: rgba(59, 130, 246, 0.18);
+    border: 1px solid rgba(59, 130, 246, 0.50);
     color: #93C5FD;
 }
 .q-pgrid-gray {
-    background: rgba(51, 65, 85, 0.38);
-    border: 1px solid rgba(148, 163, 184, 0.24);
-    color: #94A3B8;
+    background: #171A21;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    color: #8B92A0;
 }
 .q-pgrid-g {
-    font-size: 0.66rem;
+    font-size: 0.65rem;
     font-weight: 700;
     opacity: 0.92;
 }
 .q-pgrid-v {
     font-size: 0.62rem;
     font-weight: 600;
-    opacity: 0.85;
+    opacity: 0.88;
 }
 .q-pcard-empty-grid {
-    margin-top: 0.65rem;
-    background: rgba(15, 23, 42, 0.45);
-    border: 1px dashed rgba(148, 163, 184, 0.22);
-    border-radius: 11px;
+    margin-top: 0.68rem;
+    background: #0F1115;
+    border: 1px dashed rgba(255, 255, 255, 0.12);
+    border-radius: 12px;
     padding: 0.60rem 0.82rem;
-    font-size: 0.76rem;
-    color: #94A3B8;
-    line-height: 1.4;
+    font-size: 0.75rem;
+    color: #8B92A0;
+    line-height: 1.42;
 }
 
-/* Empty State Card */
+/* Empty State Card OLED */
 .q-empty {
-    background: linear-gradient(180deg, rgba(19, 26, 42, 0.75) 0%, rgba(11, 15, 25, 0.75) 100%);
-    border: 1px dashed rgba(148, 163, 184, 0.25);
-    border-radius: 13px;
-    padding: 1.65rem 1.2rem;
+    background: #0F1115;
+    border: 1px dashed rgba(255, 255, 255, 0.14);
+    border-radius: 14px;
+    padding: 1.6rem 1.2rem;
     text-align: center;
     margin: 0.6rem 0;
 }
 .q-empty-icon {
-    font-size: 1.85rem;
-    margin-bottom: 0.35rem;
+    font-size: 1.45rem;
+    color: #8B92A0;
+    margin-bottom: 0.32rem;
 }
 .q-empty-title {
-    font-size: 0.96rem;
+    font-size: 0.95rem;
     font-weight: 700;
-    color: #F1F5F9;
+    color: #FFFFFF;
     margin-bottom: 0.22rem;
 }
 .q-empty-msg {
-    font-size: 0.83rem;
-    color: #94A3B8;
+    font-size: 0.81rem;
+    color: #8B92A0;
     margin: 0;
 }
 
-/* Alert Card */
+/* Alert Card OLED */
 .q-alert {
-    background: #131A2A;
+    background: #111318;
     border: 1px solid var(--q-border);
-    border-left-width: 4px;
-    border-radius: 10px;
+    border-left-width: 3px;
+    border-radius: 12px;
     padding: 0.66rem 0.92rem;
     margin-bottom: 0.5rem;
 }
 .q-alert-title {
-    font-size: 0.88rem;
+    font-size: 0.86rem;
     font-weight: 700;
-    color: #F8FAFC;
+    color: #FFFFFF;
     margin-bottom: 0.16rem;
 }
 .q-alert-detail {
-    font-size: 0.81rem;
-    color: #CBD5E1;
-    line-height: 1.4;
+    font-size: 0.80rem;
+    color: #B4BAC6;
+    line-height: 1.42;
 }
 
-/* Trade Comparison Banner */
+/* Trade Comparison Banner OLED */
 .q-trade-box {
     display: grid;
     grid-template-columns: 1fr auto 1fr;
     align-items: center;
     gap: 0.75rem;
-    background: rgba(15, 23, 42, 0.65);
+    background: #0F1115;
     border: 1px solid var(--q-border);
-    border-radius: 11px;
+    border-radius: 12px;
     padding: 0.72rem 0.95rem;
     margin-bottom: 0.65rem;
 }
 .q-trade-side-label {
-    font-size: 0.69rem;
+    font-size: 0.68rem;
     font-weight: 700;
     text-transform: uppercase;
     letter-spacing: 0.06em;
@@ -602,34 +1098,34 @@ hr {
 .q-trade-player {
     font-size: 0.86rem;
     font-weight: 600;
-    color: #F1F5F9;
+    color: #FFFFFF;
 }
 .q-trade-player-meta {
     font-family: 'JetBrains Mono', monospace;
     font-size: 0.72rem;
-    color: #94A3B8;
+    color: #8B92A0;
     margin-top: 0.08rem;
 }
 .q-trade-cash {
-    font-size: 0.81rem;
+    font-size: 0.80rem;
     font-weight: 600;
     color: #FCD34D;
     margin-top: 0.25rem;
 }
 
-/* Tactical 2D Pitch */
-.q-pitch-wrap {
+/* Dark Tactical Pitch (OLED antracite minimalista ad alto contrasto) */
+.q-pitch-wrap.q-dark-pitch {
     position: relative;
-    border-radius: 14px;
+    border-radius: 18px;
     overflow: hidden;
-    border: 1px solid rgba(16, 185, 129, 0.30);
-    background: linear-gradient(180deg, #0D2922 0%, #0A221D 50%, #0D2922 100%);
-    padding: 0.92rem 0.65rem 0.88rem 0.65rem;
-    min-height: 430px;
+    border: 1px solid rgba(255, 255, 255, 0.10);
+    border-top: 2px solid rgba(255, 255, 255, 0.22);
+    background: linear-gradient(180deg, #22252C 0%, #121418 70%, #050608 100%);
+    padding: 0.95rem 0.72rem 0.95rem 0.72rem;
+    min-height: 448px;
     display: flex;
     flex-direction: column;
     justify-content: space-between;
-    box-shadow: inset 0 0 40px rgba(0, 0, 0, 0.35), 0 8px 22px rgba(0, 0, 0, 0.26);
 }
 .q-pitch-svg {
     position: absolute;
@@ -645,108 +1141,133 @@ hr {
     display: flex;
     justify-content: space-between;
     align-items: center;
-    margin-bottom: 0.3rem;
-    padding: 0 0.2rem;
+    gap: 0.5rem;
+    margin-bottom: 0.35rem;
+    padding: 0 0.24rem;
+    flex-wrap: nowrap;
 }
 .q-pitch-mod {
     font-family: 'JetBrains Mono', monospace;
-    font-size: 0.74rem;
+    font-size: 0.72rem;
     font-weight: 700;
-    color: #6EE7B7;
-    background: rgba(6, 78, 59, 0.65);
-    border: 1px solid rgba(16, 185, 129, 0.4);
+    color: #FFFFFF;
+    background: rgba(255, 255, 255, 0.08);
+    border: 1px solid rgba(255, 255, 255, 0.18);
     border-radius: 999px;
-    padding: 0.14rem 0.56rem;
+    padding: 0.16rem 0.62rem;
+    letter-spacing: 0.04em;
+    white-space: nowrap;
+    flex-shrink: 0;
+}
+.q-pitch-sub {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.70rem;
+    color: #B4BAC6;
+    white-space: nowrap;
+    flex-shrink: 0;
 }
 .q-pitch-row {
     position: relative;
     z-index: 2;
     display: flex;
     justify-content: space-evenly;
-    align-items: center;
-    gap: 0.28rem;
-    margin: 0.24rem 0;
+    align-items: flex-start;
+    gap: 0.22rem;
+    margin: 0.26rem 0;
     flex-wrap: nowrap;
     width: 100%;
 }
-.q-pitch-row-4 {
-    gap: 0.22rem;
-}
-.q-pitch-row-5 {
-    gap: 0.18rem;
-}
-.q-pcard {
-    background: rgba(11, 15, 25, 0.88);
-    border: 1px solid rgba(148, 163, 184, 0.24);
-    border-radius: 10px;
-    padding: 0.34rem 0.40rem;
+.q-dark-player {
     flex: 1 1 0;
     min-width: 0;
-    max-width: 132px;
-    text-align: center;
-    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.36);
-    backdrop-filter: blur(4px);
-}
-.q-pitch-row-4 .q-pcard {
-    padding: 0.30rem 0.28rem;
     max-width: 120px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+    padding: 0.20rem 0.10rem;
+    overflow: hidden;
 }
-.q-pitch-row-4 .q-pcard-name {
-    font-size: 0.74rem;
-}
-.q-pitch-row-5 .q-pcard {
-    padding: 0.26rem 0.24rem;
-    max-width: 98px;
-}
-.q-pitch-row-5 .q-pcard-name {
-    font-size: 0.69rem;
-}
-.q-pitch-row-5 .q-pcard-meta {
-    font-size: 0.62rem;
-    gap: 0.20rem;
-}
-.q-pcard-top {
+.q-dark-node {
+    position: relative;
+    width: 34px;
+    height: 34px;
+    border-radius: 999px;
+    background: #171A21;
+    border: 2px solid #8B92A0;
     display: flex;
     align-items: center;
-    justify-content: space-between;
-    gap: 0.2rem;
-    margin-bottom: 0.14rem;
+    justify-content: center;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.55);
+    margin-bottom: 0.26rem;
 }
-.q-pcard-role {
+.q-dark-node-dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 999px;
+}
+.q-dark-node-tag {
+    position: absolute;
+    top: -6px;
+    right: -10px;
     font-family: 'JetBrains Mono', monospace;
-    font-size: 0.63rem;
+    font-size: 0.54rem;
     font-weight: 800;
-    padding: 0.05rem 0.32rem;
-    border-radius: 5px;
-    color: #0B0F19;
+    padding: 0.05rem 0.24rem;
+    border-radius: 4px;
+    background: #FFFFFF;
+    color: #050608;
+    line-height: 1.15;
 }
-.q-pcard-badges {
-    font-size: 0.68rem;
-    font-weight: 700;
-    color: #FCD34D;
-    white-space: nowrap;
+.q-dark-node-pen {
+    position: absolute;
+    bottom: -4px;
+    left: -7px;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.52rem;
+    font-weight: 800;
+    padding: 0.04rem 0.20rem;
+    border-radius: 4px;
+    background: #D99B26;
+    color: #050608;
+    line-height: 1.15;
 }
-.q-pcard-name {
-    font-size: 0.77rem;
+.q-dark-player-name {
+    font-size: 0.72rem;
     font-weight: 700;
-    color: #F8FAFC;
+    color: #FFFFFF;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+    max-width: 100%;
+    line-height: 1.18;
+    text-shadow: 0 1px 4px rgba(0, 0, 0, 0.85);
 }
-.q-pcard-meta {
-    display: flex;
-    justify-content: center;
-    align-items: center;
-    gap: 0.30rem;
-    margin-top: 0.10rem;
-    font-size: 0.67rem;
-    color: #94A3B8;
-}
-.q-pcard-xfm {
+.q-dark-player-meta {
     font-family: 'JetBrains Mono', monospace;
-    font-weight: 700;
-    color: #6EE7B7;
+    font-size: 0.61rem;
+    color: #D1D5DB;
+    margin-top: 0.12rem;
+    line-height: 1.22;
+    white-space: nowrap;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.02rem;
+}
+.q-dark-player-pct {
+    color: #8B92A0;
+    font-size: 0.57rem;
+}
+.q-pitch-row-5 .q-dark-player-name {
+    font-size: 0.66rem;
+}
+.q-pitch-row-5 .q-dark-node {
+    width: 28px;
+    height: 28px;
+}
+.q-pitch-row-5 .q-dark-player-meta {
+    font-size: 0.57rem;
 }
 </style>
         """,
@@ -761,12 +1282,12 @@ def render_hero_header(
     is_demo: bool,
     extra_badges: Sequence[str] | None = None,
 ) -> None:
-    """Renderizza l'intestazione Hero compatta con pillole giornata, modalità e contatori rapidi."""
+    """Renderizza l'intestazione Hero OLED compatta."""
     mode_cls = "q-pill q-pill-amber" if is_demo else "q-pill q-pill-emerald"
-    mode_text = "🧪 Demo Mode" if is_demo else "Live League"
+    mode_text = "Demo Mode" if is_demo else "Live League"
 
     pills_html = [
-        f'<span class="q-pill q-pill-cyan q-mono">{html.escape(matchday_label)}</span>',
+        f'<span class="q-pill q-pill-white q-mono">{html.escape(matchday_label)}</span>',
         f'<span class="{mode_cls}">{html.escape(mode_text)}</span>',
     ]
     if extra_badges:
@@ -788,8 +1309,45 @@ def render_hero_header(
     )
 
 
+def build_oled_kpi_grid_html(
+    items: Sequence[dict[str, Any]],
+    cols: int = 3,
+    extra_class: str = "",
+) -> str:
+    """Costruisce l'HTML di una griglia di card KPI OLED centrate (`label`, `value`, `sub` opz.)."""
+    if not items:
+        return ""
+    safe_cols = max(1, min(int(cols), 6))
+    cards: list[str] = []
+    for item in items:
+        val_txt = html.escape(str(item.get("value", "—")))
+        lbl_txt = html.escape(str(item.get("label", "")))
+        sub_raw = str(item.get("sub") or item.get("delta") or "").strip()
+        sub_html = f'<div class="q-oled-kpi-sub">{_format_inline_code(sub_raw)}</div>' if sub_raw else ""
+        cards.append(
+            '<div class="q-oled-kpi-card">'
+            f'<div class="q-oled-kpi-val">{val_txt}</div>'
+            f'<div class="q-oled-kpi-label">{lbl_txt}</div>'
+            f"{sub_html}"
+            "</div>"
+        )
+    cls_str = f"q-oled-kpi-grid {extra_class}".strip()
+    return (
+        f'<div class="{cls_str}" style="grid-template-columns: repeat({safe_cols}, minmax(0, 1fr));">'
+        f'{"".join(cards)}'
+        "</div>"
+    )
+
+
+def render_oled_kpi_grid(items: Sequence[dict[str, Any]], cols: int = 3) -> None:
+    """Renderizza una griglia di card KPI OLED nere/grafite centrate."""
+    markup = build_oled_kpi_grid_html(items, cols=cols)
+    if markup:
+        st.markdown(markup, unsafe_allow_html=True)
+
+
 def render_kpi_row(items: Sequence[dict[str, Any]]) -> None:
-    """Renderizza una riga responsiva di card KPI uniformi (`label`, `value`, `delta`, `accent`)."""
+    """Renderizza una riga responsiva di card KPI uniformi OLED (`label`, `value`, `delta`, `accent`)."""
     if not items:
         return
     cards: list[str] = []
@@ -797,8 +1355,8 @@ def render_kpi_row(items: Sequence[dict[str, Any]]) -> None:
         label = html.escape(str(item.get("label", "")))
         value = html.escape(str(item.get("value", "—")))
         delta = str(item.get("delta", "") or "").strip()
-        accent_key = str(item.get("accent", "emerald")).strip().lower()
-        color, _ = ACCENT_COLORS.get(accent_key, ACCENT_COLORS["emerald"])
+        accent_key = str(item.get("accent", "white")).strip().lower()
+        color, _ = ACCENT_COLORS.get(accent_key, ACCENT_COLORS["slate"])
         delta_html = f'<div class="q-kpi-delta">{_format_inline_code(delta)}</div>' if delta else ""
         cards.append(
             f'<div class="q-kpi-card">'
@@ -812,12 +1370,128 @@ def render_kpi_row(items: Sequence[dict[str, Any]]) -> None:
     st.markdown(f'<div class="{grid_cls}">{"".join(cards)}</div>', unsafe_allow_html=True)
 
 
+def build_scout_player_row_html(
+    nome: str,
+    ruolo: str,
+    squadra: str,
+    stat1_label: str,
+    stat1_val: str,
+    stat2_label: str,
+    stat2_val: str,
+    main_val: str,
+    main_label: str = "OVERALL",
+    badges: Sequence[str] | None = None,
+    is_selected: bool = False,
+) -> str:
+    """Genera HTML per una singola card giocatore Scout OLED con barra laterale ruolo."""
+    r_key = str(ruolo or "").strip().upper()
+    role_color = ROLE_COLORS.get(r_key, "#8B92A0")
+    initials = html.escape(_player_initials(nome))
+    nome_esc = html.escape(str(nome or "—"))
+    squadra_esc = html.escape(str(squadra or "—"))
+
+    badge_html = ""
+    if badges:
+        b_items = [
+            f'<span class="q-scout-mini-badge">{html.escape(str(b))}</span>'
+            for b in badges
+            if str(b or "").strip()
+        ]
+        if b_items:
+            badge_html = f'<span class="q-scout-badges">{"".join(b_items)}</span>'
+
+    active_cls = " q-scout-row-active" if is_selected else ""
+    return (
+        f'<div class="q-scout-row{active_cls}" style="border-left-color:{role_color};">'
+        '<div class="q-scout-identity">'
+        f'<div class="q-scout-avatar" style="border-color:{role_color}55;">{initials}</div>'
+        '<div class="q-scout-meta">'
+        '<div class="q-scout-name-line">'
+        f'<span class="q-scout-name" title="{nome_esc}">{nome_esc}</span>'
+        f"{badge_html}"
+        "</div>"
+        f'<div class="q-scout-sub">{html.escape(r_key or "?")} &middot; {squadra_esc}</div>'
+        "</div>"
+        "</div>"
+        '<div class="q-scout-stat-box">'
+        f'<div class="q-scout-stat-val">{html.escape(str(stat1_val))}</div>'
+        f'<div class="q-scout-stat-lbl">{html.escape(str(stat1_label))}</div>'
+        "</div>"
+        '<div class="q-scout-stat-box">'
+        f'<div class="q-scout-stat-val">{html.escape(str(stat2_val))}</div>'
+        f'<div class="q-scout-stat-lbl">{html.escape(str(stat2_label))}</div>'
+        "</div>"
+        '<div class="q-scout-main-box">'
+        f'<div class="q-scout-main-val">{html.escape(str(main_val))}</div>'
+        f'<div class="q-scout-main-lbl">{html.escape(str(main_label))}</div>'
+        "</div>"
+        "</div>"
+    )
+
+
+def render_scout_player_row(
+    nome: str,
+    ruolo: str,
+    squadra: str,
+    stat1_label: str,
+    stat1_val: str,
+    stat2_label: str,
+    stat2_val: str,
+    main_val: str,
+    main_label: str = "OVERALL",
+    badges: Sequence[str] | None = None,
+    is_selected: bool = False,
+) -> None:
+    """Renderizza una singola card giocatore Scout OLED."""
+    st.markdown(
+        build_scout_player_row_html(
+            nome=nome,
+            ruolo=ruolo,
+            squadra=squadra,
+            stat1_label=stat1_label,
+            stat1_val=stat1_val,
+            stat2_label=stat2_label,
+            stat2_val=stat2_val,
+            main_val=main_val,
+            main_label=main_label,
+            badges=badges,
+            is_selected=is_selected,
+        ),
+        unsafe_allow_html=True,
+    )
+
+
+def render_scout_player_list(rows_html: Sequence[str]) -> None:
+    """Renderizza una lista compatta di card Scout in un unico blocco markdown (performance elevata)."""
+    if not rows_html:
+        return
+    st.markdown(f'<div class="q-scout-list">{"".join(rows_html)}</div>', unsafe_allow_html=True)
+
+
+def render_role_group_header(role_code: str, count: int) -> None:
+    """Renderizza l'intestazione minimalista di un reparto (`Portieri`, `Difensori`, ecc.)."""
+    r_key = str(role_code or "").strip().upper()
+    role_color = ROLE_COLORS.get(r_key, "#8B92A0")
+    label = ROLE_NAMES_PLURAL.get(r_key, r_key)
+    st.markdown(
+        '<div class="q-role-group-head">'
+        '<div class="q-role-group-title">'
+        f'<span class="q-role-dot" style="background:{role_color};"></span>'
+        f"<span>{html.escape(label)}</span>"
+        "</div>"
+        f'<span class="q-role-group-count">{int(count)}</span>'
+        "</div>",
+        unsafe_allow_html=True,
+    )
+
+
 def render_empty_state(icon: str, title: str, message: str) -> None:
-    """Renderizza una card centrata elegante al posto di tabelle vuote o avvisi grezzi."""
+    """Renderizza una card centrata OLED al posto di tabelle vuote o avvisi grezzi."""
+    icon_html = f'<div class="q-empty-icon">{html.escape(icon)}</div>' if icon else ""
     st.markdown(
         f"""
 <div class="q-empty">
-  <div class="q-empty-icon">{html.escape(icon)}</div>
+  {icon_html}
   <div class="q-empty-title">{html.escape(title)}</div>
   <p class="q-empty-msg">{_format_inline_code(message)}</p>
 </div>
@@ -832,22 +1506,23 @@ def render_alert_card(
     detail: str,
     category: str | None = None,
 ) -> None:
-    """Renderizza una card di alert con bordo laterale colorato e inline-code pulito."""
-    if severity == "🔴":
-        border_color = "#F43F5E"
-        bg_tint = "rgba(244, 63, 94, 0.08)"
-    elif severity == "🟡":
-        border_color = "#F59E0B"
-        bg_tint = "rgba(245, 158, 11, 0.08)"
+    """Renderizza una card di alert OLED con bordo laterale colorato e inline-code pulito."""
+    sev_str = str(severity or "").strip()
+    if sev_str in ("🔴", "error", "danger", "high"):
+        border_color = "#EF4444"
+        bg_tint = "rgba(239, 68, 68, 0.08)"
+    elif sev_str in ("🟡", "warning", "medium"):
+        border_color = "#D99B26"
+        bg_tint = "rgba(217, 155, 38, 0.08)"
     else:
-        border_color = "#10B981"
-        bg_tint = "rgba(16, 185, 129, 0.08)"
+        border_color = "#22C55E"
+        bg_tint = "rgba(34, 197, 94, 0.08)"
 
     cat_prefix = f"[{html.escape(category)}] " if category else ""
     st.markdown(
         f"""
 <div class="q-alert" style="border-left-color:{border_color}; background:{bg_tint};">
-  <div class="q-alert-title">{html.escape(severity)} {cat_prefix}{_format_inline_code(title)}</div>
+  <div class="q-alert-title">{cat_prefix}{_format_inline_code(title)}</div>
   <div class="q-alert-detail">{_format_inline_code(detail)}</div>
 </div>
         """,
@@ -856,23 +1531,23 @@ def render_alert_card(
 
 
 def style_plotly_figure(fig: go.Figure, height: int | None = None) -> go.Figure:
-    """Applica il tema dark quant trasparente a un grafico Plotly."""
+    """Applica il tema OLED dark trasparente a un grafico Plotly."""
     layout_kwargs: dict[str, Any] = {
         "paper_bgcolor": "rgba(0,0,0,0)",
         "plot_bgcolor": "rgba(0,0,0,0)",
-        "font": {"family": "Plus Jakarta Sans, sans-serif", "color": "#E2E8F0", "size": 12},
+        "font": {"family": "Inter, sans-serif", "color": "#E5E7EB", "size": 12},
         "hoverlabel": {
-            "bgcolor": "#0F172A",
-            "bordercolor": "rgba(148, 163, 184, 0.35)",
-            "font": {"family": "Plus Jakarta Sans, sans-serif", "color": "#F8FAFC", "size": 12},
+            "bgcolor": "#111318",
+            "bordercolor": "rgba(255, 255, 255, 0.16)",
+            "font": {"family": "Inter, sans-serif", "color": "#FFFFFF", "size": 12},
         },
         "xaxis": {
-            "gridcolor": "rgba(148, 163, 184, 0.12)",
-            "zerolinecolor": "rgba(148, 163, 184, 0.22)",
+            "gridcolor": "rgba(255, 255, 255, 0.07)",
+            "zerolinecolor": "rgba(255, 255, 255, 0.14)",
         },
         "yaxis": {
-            "gridcolor": "rgba(148, 163, 184, 0.12)",
-            "zerolinecolor": "rgba(148, 163, 184, 0.22)",
+            "gridcolor": "rgba(255, 255, 255, 0.07)",
+            "zerolinecolor": "rgba(255, 255, 255, 0.14)",
         },
     }
     if height is not None:
@@ -882,20 +1557,185 @@ def style_plotly_figure(fig: go.Figure, height: int | None = None) -> go.Figure:
     if hasattr(fig.layout, "polar") and fig.layout.polar is not None:
         fig.update_layout(
             polar={
-                "bgcolor": "rgba(19, 26, 42, 0.45)",
+                "bgcolor": "rgba(17, 19, 24, 0.55)",
                 "radialaxis": {
-                    "gridcolor": "rgba(148, 163, 184, 0.18)",
-                    "linecolor": "rgba(148, 163, 184, 0.22)",
-                    "tickfont": {"color": "#94A3B8", "size": 10},
+                    "gridcolor": "rgba(255, 255, 255, 0.10)",
+                    "linecolor": "rgba(255, 255, 255, 0.12)",
+                    "tickfont": {"color": "#8B92A0", "size": 10},
                 },
                 "angularaxis": {
-                    "gridcolor": "rgba(148, 163, 184, 0.18)",
-                    "linecolor": "rgba(148, 163, 184, 0.22)",
-                    "tickfont": {"color": "#E2E8F0", "size": 11},
+                    "gridcolor": "rgba(255, 255, 255, 0.10)",
+                    "linecolor": "rgba(255, 255, 255, 0.12)",
+                    "tickfont": {"color": "#E5E7EB", "size": 11},
                 },
             }
         )
     return fig
+
+
+def _normalize_pitch_starters(
+    starters_by_role: dict[str, list[dict[str, Any]]] | pd.DataFrame,
+) -> dict[str, list[dict[str, Any]]]:
+    """Converte `dict[role, list[dict]]` o `pd.DataFrame` nella struttura uniforme per il campo tattico."""
+    grouped: dict[str, list[dict[str, Any]]] = {"A": [], "C": [], "D": [], "P": []}
+    if isinstance(starters_by_role, pd.DataFrame):
+        if starters_by_role.empty:
+            return grouped
+        df = starters_by_role.copy()
+        role_col = "ruolo" if "ruolo" in df.columns else ("R" if "R" in df.columns else None)
+        name_col = "nome" if "nome" in df.columns else ("Nome" if "Nome" in df.columns else None)
+        xfm_col = "xFM_match" if "xFM_match" in df.columns else ("xFM" if "xFM" in df.columns else None)
+        pvoto_col = "p_voto" if "p_voto" in df.columns else ("p_voto_auto" if "p_voto_auto" in df.columns else None)
+        tit_col = "titolarita_pct" if "titolarita_pct" in df.columns else None
+        if role_col is None or name_col is None:
+            return grouped
+        for rec in df.to_dict(orient="records"):
+            r = str(rec.get(role_col, "") or "").strip().upper()
+            if r not in grouped:
+                continue
+            pv_val = rec.get(pvoto_col) if pvoto_col else None
+            tit_val = rec.get(tit_col) if tit_col else None
+            pct: float | None = None
+            if pv_val is not None and pd.notna(pv_val):
+                pct = float(pv_val) * 100.0
+            elif tit_val is not None and pd.notna(tit_val):
+                pct = float(tit_val)
+            xfm_val = float(rec.get(xfm_col, 0.0) or 0.0) if xfm_col else 0.0
+            grouped[r].append(
+                {
+                    "nome": str(rec.get(name_col, "") or "").strip(),
+                    "ruolo": r,
+                    "xfm": xfm_val,
+                    "pct": pct,
+                }
+            )
+        return grouped
+
+    if isinstance(starters_by_role, dict):
+        for r in ("A", "C", "D", "P"):
+            items = starters_by_role.get(r) or []
+            for p in items:
+                if not isinstance(p, dict):
+                    continue
+                pv_val = p.get("p_voto", p.get("p_voto_auto"))
+                tit_val = p.get("titolarita_pct")
+                pct_val: float | None = None
+                if tit_val is not None and pd.notna(tit_val):
+                    pct_val = float(tit_val)
+                elif pv_val is not None and pd.notna(pv_val):
+                    pct_val = float(pv_val) * 100.0
+                xfm_val = float(p.get("xFM_match", p.get("xfm", p.get("xFM", 0.0))) or 0.0)
+                grouped[r].append(
+                    {
+                        "nome": str(p.get("nome", p.get("Nome", "")) or "").strip(),
+                        "ruolo": r,
+                        "xfm": xfm_val,
+                        "pct": pct_val,
+                    }
+                )
+    return grouped
+
+
+def render_dark_tactical_pitch(
+    starters_by_role: dict[str, list[dict[str, Any]]] | pd.DataFrame,
+    subtitle: str = "",
+    formation_str: str = "",
+    total_xfm: float | None = None,
+    captain_name: str | None = None,
+    vice_name: str | None = None,
+    switch_starter: str | None = None,
+    penalty_lookup: dict[str, int] | None = None,
+) -> None:
+    """Renderizza il campo tattico verticale minimalista OLED antracite ad alto contrasto."""
+    grouped = _normalize_pitch_starters(starters_by_role)
+    flat_players = [p for r in ("A", "C", "D", "P") for p in grouped[r]]
+    if not flat_players:
+        render_empty_state("", "Formazione non disponibile", "Nessun titolare trovato per il campo tattico.")
+        return
+
+    pen_map = penalty_lookup or {}
+    if not formation_str:
+        formation_str = f"{len(grouped['D'])}-{len(grouped['C'])}-{len(grouped['A'])}"
+    if total_xfm is None:
+        total_xfm = sum(float(p["xfm"] or 0.0) for p in flat_players)
+
+    rows_html: list[str] = []
+    for role in ("A", "C", "D", "P"):
+        players = grouped[role]
+        if not players:
+            continue
+        role_color = ROLE_COLORS.get(role, "#8B92A0")
+        nodes_html: list[str] = []
+        for p in players:
+            nm = str(p["nome"] or "").strip()
+            short_nm = _short_pitch_name(nm)
+            xfm_v = float(p["xfm"] or 0.0)
+            pct_v = p.get("pct")
+
+            tag_txt = ""
+            node_border = role_color
+            if captain_name and nm == captain_name:
+                tag_txt = "C"
+                node_border = "#FFFFFF"
+            elif vice_name and nm == vice_name:
+                tag_txt = "VC"
+            elif switch_starter and nm == switch_starter:
+                tag_txt = "SW"
+
+            tag_html = f'<span class="q-dark-node-tag">{html.escape(tag_txt)}</span>' if tag_txt else ""
+            pen_html = '<span class="q-dark-node-pen">R</span>' if pen_map.get(nm, 0) == 1 else ""
+
+            if pct_v is not None and pct_v >= 0:
+                meta_html = (
+                    f'<div class="q-dark-player-meta">'
+                    f'<span>{xfm_v:.2f}</span>'
+                    f'<span class="q-dark-player-pct">{pct_v:.0f}%</span>'
+                    f"</div>"
+                )
+            else:
+                meta_html = f'<div class="q-dark-player-meta"><span>{xfm_v:.2f}</span></div>'
+
+            nodes_html.append(
+                '<div class="q-dark-player">'
+                f'<div class="q-dark-node" style="border-color:{node_border};">'
+                f'<span class="q-dark-node-dot" style="background:{role_color};"></span>'
+                f"{tag_html}{pen_html}"
+                "</div>"
+                f'<div class="q-dark-player-name" title="{html.escape(nm)}">{html.escape(short_nm)}</div>'
+                f"{meta_html}"
+                "</div>"
+            )
+        n_in_row = len(nodes_html)
+        row_cls = "q-pitch-row q-pitch-row-5" if n_in_row >= 5 else "q-pitch-row"
+        rows_html.append(f'<div class="{row_cls}">{"".join(nodes_html)}</div>')
+
+    svg_lines = """
+<svg class="q-pitch-svg" viewBox="0 0 400 500" preserveAspectRatio="none" xmlns="http://www.w3.org/2000/svg">
+  <rect x="14" y="14" width="372" height="472" rx="10" fill="none" stroke="rgba(255,255,255,0.12)" stroke-width="1.2"/>
+  <line x1="14" y1="250" x2="386" y2="250" stroke="rgba(255,255,255,0.10)" stroke-width="1.1"/>
+  <circle cx="200" cy="250" r="46" fill="none" stroke="rgba(255,255,255,0.10)" stroke-width="1.1"/>
+  <circle cx="200" cy="250" r="2.5" fill="rgba(255,255,255,0.22)"/>
+  <rect x="108" y="14" width="184" height="66" fill="none" stroke="rgba(255,255,255,0.10)" stroke-width="1.1"/>
+  <rect x="150" y="14" width="100" height="24" fill="none" stroke="rgba(255,255,255,0.08)" stroke-width="1"/>
+  <rect x="108" y="420" width="184" height="66" fill="none" stroke="rgba(255,255,255,0.10)" stroke-width="1.1"/>
+  <rect x="150" y="462" width="100" height="24" fill="none" stroke="rgba(255,255,255,0.08)" stroke-width="1"/>
+</svg>
+    """
+
+    sub_text = subtitle.strip() if subtitle else f"xFM TOT {total_xfm:.2f}"
+    st.markdown(
+        f"""
+<div class="q-pitch-wrap q-dark-pitch">
+  {svg_lines}
+  <div class="q-pitch-header">
+    <span class="q-pitch-mod">{html.escape(str(formation_str))}</span>
+    <span class="q-pitch-sub">{html.escape(sub_text)}</span>
+  </div>
+  {"".join(rows_html)}
+</div>
+        """,
+        unsafe_allow_html=True,
+    )
 
 
 def render_tactical_pitch(
@@ -906,109 +1746,19 @@ def render_tactical_pitch(
     switch_starter: str | None = None,
     penalty_lookup: dict[str, int] | None = None,
 ) -> None:
-    """Renderizza un campo da calcio 2D HTML/SVG disposto per fasce `A -> C -> D -> P`."""
-    if starters_df is None or starters_df.empty:
-        render_empty_state("⚽", "Formazione non disponibile", "Nessun titolare trovato per il campo tattico.")
-        return
-
-    df = starters_df.copy()
-    role_col = "ruolo" if "ruolo" in df.columns else ("R" if "R" in df.columns else None)
-    name_col = "nome" if "nome" in df.columns else ("Nome" if "Nome" in df.columns else None)
-    team_col = "squadra" if "squadra" in df.columns else ("Squadra" if "Squadra" in df.columns else None)
-    xfm_col = "xFM_match" if "xFM_match" in df.columns else ("xFM" if "xFM" in df.columns else None)
-
-    if role_col is None or name_col is None:
-        render_empty_state("⚽", "Dati titolari incompleti", "Impossibile renderizzare il campo tattico.")
-        return
-
-    pen_map = penalty_lookup or {}
-
-    rows_html: list[str] = []
-    for role in ("A", "C", "D", "P"):
-        sub = df[df[role_col].astype(str).str.strip().str.upper() == role]
-        if sub.empty:
-            continue
-        role_color = ROLE_COLORS.get(role, "#94A3B8")
-        cards_html: list[str] = []
-        for rec in sub.to_dict(orient="records"):
-            nm = str(rec.get(name_col, "")).strip()
-            tm = str(rec.get(team_col, "")).strip()[:3].upper() if team_col else ""
-            xfm_v = float(rec.get(xfm_col, 0.0) or 0.0) if xfm_col else 0.0
-
-            badges: list[str] = []
-            if captain_name and nm == captain_name:
-                badges.append("©")
-            elif vice_name and nm == vice_name:
-                badges.append("VC")
-            if switch_starter and nm == switch_starter:
-                badges.append("🔄")
-            if pen_map.get(nm, 0) == 1:
-                badges.append("🎯")
-
-            badge_str = " ".join(badges)
-            card_border = (
-                "border-color: rgba(245, 158, 11, 0.75);"
-                if (captain_name and nm == captain_name)
-                else ("border-color: rgba(6, 182, 212, 0.65);" if (switch_starter and nm == switch_starter) else "")
-            )
-            cards_html.append(
-                f'<div class="q-pcard" style="{card_border}">'
-                f'<div class="q-pcard-top">'
-                f'<span class="q-pcard-role" style="background:{role_color};">{html.escape(role)}</span>'
-                f'<span class="q-pcard-badges">{html.escape(badge_str)}</span>'
-                f"</div>"
-                f'<div class="q-pcard-name" title="{html.escape(nm)}">{html.escape(nm)}</div>'
-                f'<div class="q-pcard-meta">'
-                f"<span>{html.escape(tm)}</span>"
-                f'<span class="q-pcard-xfm">{xfm_v:.2f}</span>'
-                f"</div>"
-                f"</div>"
-            )
-        n_in_row = len(cards_html)
-        row_cls = (
-            "q-pitch-row q-pitch-row-5"
-            if n_in_row >= 5
-            else ("q-pitch-row q-pitch-row-4" if n_in_row == 4 else "q-pitch-row")
-        )
-        rows_html.append(f'<div class="{row_cls}">{"".join(cards_html)}</div>')
-
-    svg_lines = """
-<svg class="q-pitch-svg" viewBox="0 0 400 500" preserveAspectRatio="none" xmlns="http://www.w3.org/2000/svg">
-  <rect x="0" y="0" width="400" height="500" fill="none"/>
-  <rect x="0" y="0" width="400" height="62.5" fill="rgba(16,185,129,0.035)"/>
-  <rect x="0" y="125" width="400" height="62.5" fill="rgba(16,185,129,0.035)"/>
-  <rect x="0" y="250" width="400" height="62.5" fill="rgba(16,185,129,0.035)"/>
-  <rect x="0" y="375" width="400" height="62.5" fill="rgba(16,185,129,0.035)"/>
-  <rect x="14" y="14" width="372" height="472" rx="6" fill="none" stroke="rgba(226,232,240,0.16)" stroke-width="1.4"/>
-  <line x1="14" y1="250" x2="386" y2="250" stroke="rgba(226,232,240,0.16)" stroke-width="1.2"/>
-  <circle cx="200" cy="250" r="46" fill="none" stroke="rgba(226,232,240,0.16)" stroke-width="1.2"/>
-  <circle cx="200" cy="250" r="3" fill="rgba(226,232,240,0.28)"/>
-  <rect x="108" y="14" width="184" height="66" fill="none" stroke="rgba(226,232,240,0.16)" stroke-width="1.2"/>
-  <rect x="150" y="14" width="100" height="24" fill="none" stroke="rgba(226,232,240,0.14)" stroke-width="1"/>
-  <rect x="108" y="420" width="184" height="66" fill="none" stroke="rgba(226,232,240,0.16)" stroke-width="1.2"/>
-  <rect x="150" y="462" width="100" height="24" fill="none" stroke="rgba(226,232,240,0.14)" stroke-width="1"/>
-</svg>
-    """
-
-    legend_bits = ["xFM in verde"]
-    if captain_name:
-        legend_bits.append("© Capitano")
-    if vice_name:
-        legend_bits.append("VC Vice")
-    if switch_starter:
-        legend_bits.append("🔄 Switch")
-    legend_text = " · ".join(legend_bits)
-
-    st.markdown(
-        f"""
-<div class="q-pitch-wrap">
-  {svg_lines}
-  <div class="q-pitch-header">
-    <span class="q-pitch-mod">MODULO {html.escape(str(formation_str))}</span>
-    <span style="font-size:0.70rem; color:#94A3B8;">{html.escape(legend_text)}</span>
-  </div>
-  {"".join(rows_html)}
-</div>
-        """,
-        unsafe_allow_html=True,
+    """Wrapper retrocompatibile che delega al nuovo campo tattico OLED dark."""
+    total_xfm = None
+    if starters_df is not None and not starters_df.empty:
+        col = "xFM_match" if "xFM_match" in starters_df.columns else ("xFM" if "xFM" in starters_df.columns else None)
+        if col:
+            total_xfm = float(pd.to_numeric(starters_df[col], errors="coerce").fillna(0.0).sum())
+    render_dark_tactical_pitch(
+        starters_by_role=starters_df,
+        subtitle=f"xFM TOT {total_xfm:.2f}" if total_xfm is not None else "",
+        formation_str=formation_str,
+        total_xfm=total_xfm,
+        captain_name=captain_name,
+        vice_name=vice_name,
+        switch_starter=switch_starter,
+        penalty_lookup=penalty_lookup,
     )

@@ -8,9 +8,10 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from engine.ingestion import normalize_player_name_key
-from engine.injuries import STATO_DISPONIBILE, format_injury_badge
-from engine.metrics import N_TOT, PRIOR_SIGMA_FM, compute_availability_columns, detect_current_matchday
+from engine.ingestion import canonical_team_name, normalize_player_name_key
+from engine.injuries import STATO_DISPONIBILE, format_injury_badge, is_definitely_unavailable
+from engine.lineup_optimizer import VALID_MODULES
+from engine.metrics import N_TOT, PRIOR_SIGMA_FM, ROLE_ORDER, compute_availability_columns, detect_current_matchday
 from engine.trade_engine import compute_perceived_value
 
 
@@ -780,4 +781,274 @@ def compare_two_players(
         "wins": wins,
         "normalized_profile": normalized_profile,
         "verdict": verdict,
+    }
+
+
+def _player_record_from_row(row: Mapping[str, Any]) -> dict[str, Any]:
+    """Serializza una riga arricchita di `master_df` per card Scout e probabile XI."""
+    ruolo = str(row.get("R", "") or "").strip().upper()
+    pv = _safe_int(row.get("PV", row.get("Pv", 0)), 0)
+    g_gioc = max(1, _safe_int(row.get("giornate_giocate", 1), 1))
+    tit_pct = float(np.clip(_safe_float(row.get("titolarita_pct", 0.0), 0.0), 0.0, 100.0))
+    stato_inf = str(row.get("stato_infermeria", STATO_DISPONIBILE) or STATO_DISPONIBILE).strip()
+    stop_g = _safe_int(row.get("giornate_stop", 0), 0)
+    is_unav = is_definitely_unavailable(stato_inf, stop_g)
+
+    p_start_raw = row.get("p_start_auto")
+    p_voto_raw = row.get("p_voto_auto")
+    p_start = (
+        float(np.clip(_safe_float(p_start_raw, tit_pct / 100.0), 0.0, 1.0))
+        if p_start_raw is not None and pd.notna(p_start_raw)
+        else float(np.clip(tit_pct / 100.0, 0.0, 1.0))
+    )
+    p_voto = (
+        float(np.clip(_safe_float(p_voto_raw, tit_pct / 100.0), 0.0, 1.0))
+        if p_voto_raw is not None and pd.notna(p_voto_raw)
+        else float(np.clip(tit_pct / 100.0, 0.0, 1.0))
+    )
+    if is_unav:
+        p_start = 0.0
+        p_voto = 0.0
+
+    xfm = _safe_float(row.get("xFM", 0.0), 0.0)
+    fm = _safe_float(row.get("FM", 0.0), 0.0)
+    under_over = _safe_float(row.get("Under/Over", fm - xfm), fm - xfm)
+
+    return {
+        "id": _safe_int(row.get("Id", 0), 0),
+        "nome": str(row.get("Nome", "") or "").strip(),
+        "ruolo": ruolo,
+        "squadra": str(row.get("Squadra", "") or "").strip(),
+        "overall": _safe_float(row.get("Overall", 0.0), 0.0),
+        "xfm": xfm,
+        "fm": fm,
+        "mv": _safe_float(row.get("MV", 0.0), 0.0),
+        "pv": pv,
+        "giornate_giocate": g_gioc,
+        "pv_label": str(row.get("PV/G") or f"{pv}/{g_gioc}"),
+        "titolarita_pct": tit_pct,
+        "p_start_auto": p_start,
+        "p_voto_auto": p_voto,
+        "gol": _safe_int(row.get("Gol", row.get("Gf", 0)), 0),
+        "assist": _safe_int(row.get("Ass", row.get("Assist", 0)), 0),
+        "amm": _safe_int(row.get("Amm", 0), 0),
+        "esp": _safe_int(row.get("Esp", 0), 0),
+        "gs": _safe_int(row.get("Gs", 0), 0),
+        "qta": _safe_float(row.get("Qt.A", 0.0), 0.0),
+        "forma": _safe_float(row.get("Forma", 0.0), 0.0),
+        "trend": _safe_float(row.get("Trend", 0.0), 0.0),
+        "under_over": under_over,
+        "rigorista_badge": str(row.get("rigorista_badge", "") or "").strip(),
+        "infermeria_badge": format_injury_badge(stato_inf, stop_g),
+        "titolarita_tag": str(row.get("titolarita_tag", "") or "").strip(),
+        "stato_infermeria": stato_inf,
+        "is_unavailable": is_unav,
+    }
+
+
+def _match_team_name(raw: str, target_norm: str, target_canon: str) -> bool:
+    s = str(raw or "").strip()
+    if not s:
+        return False
+    if s.lower() == target_norm:
+        return True
+    return canonical_team_name(s).lower() == target_canon
+
+
+def build_serie_a_team_profile(
+    master_df: pd.DataFrame,
+    team_name: str,
+    calendario_df: pd.DataFrame | None = None,
+    voti_df: pd.DataFrame | None = None,
+) -> dict[str, Any]:
+    """Costruisce un profilo read-only per una squadra di Serie A (Prossima, Rosa, Stagione).
+
+    Non altera nessuna formula del motore: aggrega solo i dati reali presenti in
+    `master_df`, `calendario_df` e `voti_df` (restituendo `None` per `clean_sheet`
+    quando lo storico partita per partita non è disponibile).
+    """
+    target_raw = str(team_name or "").strip()
+    if not target_raw:
+        raise ValueError("Nome squadra vuoto.")
+
+    target_norm = target_raw.lower()
+    target_canon = canonical_team_name(target_raw).lower()
+
+    if master_df is None or master_df.empty or "Squadra" not in master_df.columns:
+        raise ValueError(f"Nessun dato disponibile per la squadra '{target_raw}'.")
+
+    team_mask = master_df["Squadra"].astype(str).map(
+        lambda s: _match_team_name(s, target_norm, target_canon)
+    )
+    team_raw_df = master_df[team_mask].copy()
+    if team_raw_df.empty:
+        raise ValueError(f"Squadra '{target_raw}' non trovata nel listone.")
+
+    current_g = detect_current_matchday(master_df)
+    team_df = enrich_classic_stats_columns(team_raw_df, current_g=current_g)
+    display_team = str(team_df["Squadra"].dropna().iloc[0]).strip()
+
+    # 1. Rosa raggruppata per ruolo (ordinata per Overall desc, xFM desc)
+    roster_by_role: dict[str, list[dict[str, Any]]] = {r: [] for r in ROLE_ORDER}
+    all_records: list[dict[str, Any]] = []
+    sorted_df = team_df.sort_values(
+        by=["Overall", "xFM"] if {"Overall", "xFM"}.issubset(team_df.columns) else ["Nome"],
+        ascending=[False, False] if {"Overall", "xFM"}.issubset(team_df.columns) else [True],
+    )
+    for rec in sorted_df.to_dict(orient="records"):
+        p_rec = _player_record_from_row(rec)
+        all_records.append(p_rec)
+        if p_rec["ruolo"] in roster_by_role:
+            roster_by_role[p_rec["ruolo"]].append(p_rec)
+
+    # 2. Probabile formazione (miglior modulo valido in VALID_MODULES sui titolari disponibili)
+    def _starter_priority(p: dict[str, Any]) -> tuple[int, float, float, float]:
+        avail_flag = 0 if p["is_unavailable"] else 1
+        prob = p["p_start_auto"] if p["p_start_auto"] > 0 else p["p_voto_auto"]
+        return (avail_flag, round(prob * 100.0 + p["xfm"] * 2.0, 4), p["p_start_auto"], p["xfm"])
+
+    ranked_by_role: dict[str, list[dict[str, Any]]] = {
+        r: sorted(roster_by_role[r], key=_starter_priority, reverse=True)
+        for r in ROLE_ORDER
+    }
+
+    best_module = "4-3-3"
+    best_starters: dict[str, list[dict[str, Any]]] = {r: [] for r in ROLE_ORDER}
+    best_score = -1.0
+
+    for mod_name, (n_p, n_d, n_c, n_a) in VALID_MODULES.items():
+        req = {"P": n_p, "D": n_d, "C": n_c, "A": n_a}
+        if any(len(ranked_by_role[r]) < req[r] for r in ROLE_ORDER):
+            continue
+        chosen = {r: ranked_by_role[r][: req[r]] for r in ROLE_ORDER}
+        flat_chosen = [p for r in ROLE_ORDER for p in chosen[r]]
+        avail_cnt = sum(1 for p in flat_chosen if not p["is_unavailable"])
+        score = avail_cnt * 100.0 + sum(p["p_start_auto"] * 3.0 + p["xfm"] for p in flat_chosen)
+        if score > best_score:
+            best_score = score
+            best_module = mod_name
+            best_starters = chosen
+
+    if best_score < 0.0:
+        # Fallback parziale se la squadra ha pochi giocatori nel dataset filtrato
+        req_fallback = {"P": 1, "D": 4, "C": 3, "A": 3}
+        best_starters = {r: ranked_by_role[r][: req_fallback[r]] for r in ROLE_ORDER}
+
+    flat_xi = [p for r in ROLE_ORDER for p in best_starters[r]]
+    probable_xi: dict[str, Any] = {
+        "module": best_module,
+        "starters_by_role": best_starters,
+        "total_xfm": round(sum(p["xfm"] for p in flat_xi), 2),
+        "avg_titolarita_pct": round(
+            float(np.mean([p["titolarita_pct"] for p in flat_xi])) if flat_xi else 0.0,
+            1,
+        ),
+        "count": len(flat_xi),
+    }
+
+    # 3. Prossima partita da calendario_df (se disponibile)
+    next_match: dict[str, Any] | None = None
+    if (
+        calendario_df is not None
+        and not calendario_df.empty
+        and {"Casa", "Trasferta"}.issubset(calendario_df.columns)
+    ):
+        for row in calendario_df.to_dict(orient="records"):
+            casa = str(row.get("Casa", "") or "").strip()
+            trasf = str(row.get("Trasferta", "") or "").strip()
+            if _match_team_name(casa, target_norm, target_canon):
+                lam_for = _safe_float(row.get("lambda_casa"), float("nan"))
+                lam_ag = _safe_float(row.get("lambda_trasferta"), float("nan"))
+                next_match = {
+                    "giornata": _safe_int(row.get("Giornata", 0), 0) or None,
+                    "opponent": trasf,
+                    "is_home": True,
+                    "venue_label": "Casa",
+                    "data_ora": str(row.get("Data_Ora", "") or "").strip(),
+                    "lambda_for": lam_for if np.isfinite(lam_for) else None,
+                    "lambda_against": lam_ag if np.isfinite(lam_ag) else None,
+                    "fonte": str(row.get("fonte", "") or "").strip(),
+                }
+                break
+            if _match_team_name(trasf, target_norm, target_canon):
+                lam_for = _safe_float(row.get("lambda_trasferta"), float("nan"))
+                lam_ag = _safe_float(row.get("lambda_casa"), float("nan"))
+                next_match = {
+                    "giornata": _safe_int(row.get("Giornata", 0), 0) or None,
+                    "opponent": casa,
+                    "is_home": False,
+                    "venue_label": "Trasferta",
+                    "data_ora": str(row.get("Data_Ora", "") or "").strip(),
+                    "lambda_for": lam_for if np.isfinite(lam_for) else None,
+                    "lambda_against": lam_ag if np.isfinite(lam_ag) else None,
+                    "fonte": str(row.get("fonte", "") or "").strip(),
+                }
+                break
+
+    # 4. Statistiche stagione reali (mai inventate)
+    g_series = pd.to_numeric(team_df["giornate_giocate"], errors="coerce").dropna()
+    giornate_giocate = int(np.clip(int(g_series.max()), 1, N_TOT)) if not g_series.empty else max(1, current_g)
+    gol_fatti = int(sum(p["gol"] for p in all_records))
+    gk_records = roster_by_role["P"]
+    gol_subiti = int(sum(p["gs"] for p in gk_records))
+
+    active_players = [p for p in all_records if p["pv"] > 0]
+    xfm_pool = active_players if active_players else all_records
+    xfm_media = round(float(np.mean([p["xfm"] for p in xfm_pool])), 2) if xfm_pool else 0.0
+
+    # Clean sheet solo se voti_df contiene realmente storico portieri per giornata con colonna Gs
+    clean_sheet: int | None = None
+    has_voti_history = False
+    if voti_df is not None and not voti_df.empty and "G" in voti_df.columns and "Gs" in voti_df.columns:
+        gk_ids = {p["id"] for p in gk_records if p["id"] > 0}
+        gk_keys = {normalize_player_name_key(p["nome"]) for p in gk_records if p["nome"]}
+        v_work = voti_df.copy()
+        v_match = pd.Series(False, index=v_work.index)
+        if "Id" in v_work.columns and gk_ids:
+            v_ids = pd.to_numeric(v_work["Id"], errors="coerce").fillna(-1).astype(int)
+            v_match = v_match | v_ids.isin(gk_ids)
+        if "Nome" in v_work.columns and gk_keys:
+            v_keys = v_work["Nome"].astype(str).map(normalize_player_name_key)
+            v_match = v_match | v_keys.isin(gk_keys)
+        gk_voti = v_work[v_match].copy()
+        if "ha_voto" in gk_voti.columns:
+            gk_voti = gk_voti[gk_voti["ha_voto"].fillna(False).astype(bool)]
+        elif "Voto" in gk_voti.columns:
+            gk_voti = gk_voti[pd.to_numeric(gk_voti["Voto"], errors="coerce").notna()]
+        if not gk_voti.empty:
+            has_voti_history = True
+            gs_per_g = pd.to_numeric(gk_voti["Gs"], errors="coerce").fillna(0.0).groupby(gk_voti["G"]).sum()
+            clean_sheet = int((gs_per_g == 0).sum())
+
+    top_scorer_rec = max(all_records, key=lambda p: (p["gol"], p["xfm"]), default=None)
+    top_overall_rec = max(all_records, key=lambda p: (p["overall"], p["xfm"]), default=None)
+
+    season_stats: dict[str, Any] = {
+        "giornate_giocate": giornate_giocate,
+        "gol_fatti": gol_fatti,
+        "gol_subiti": gol_subiti,
+        "clean_sheet": clean_sheet,
+        "gf_per_partita": round(gol_fatti / float(giornate_giocate), 2),
+        "gs_per_partita": round(gol_subiti / float(giornate_giocate), 2),
+        "xfm_media": xfm_media,
+        "has_voti_history": has_voti_history,
+        "roster_count": len(all_records),
+        "top_scorer": (
+            {"nome": top_scorer_rec["nome"], "gol": top_scorer_rec["gol"]}
+            if top_scorer_rec is not None
+            else None
+        ),
+        "top_overall": (
+            {"nome": top_overall_rec["nome"], "overall": round(top_overall_rec["overall"], 1)}
+            if top_overall_rec is not None
+            else None
+        ),
+    }
+
+    return {
+        "team_name": display_team,
+        "next_match": next_match,
+        "probable_xi": probable_xi,
+        "roster_by_role": roster_by_role,
+        "season_stats": season_stats,
     }

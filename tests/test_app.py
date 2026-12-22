@@ -192,6 +192,35 @@ class TestStreamlitAppSmoke:
         assert any("q-kpi-grid-6" in md.value for md in at.markdown)
         assert any("Intoccabili" in ms.label for ms in at.multiselect)
 
+        # Verifica interazione Tab 1 OLED (Vista Card Scout default + switch Tabella)
+        all_demo_md = "\n".join(m.value for m in at.markdown)
+        assert "q-scout-row" in all_demo_md
+        at.radio(key="listone_display_mode").set_value("Vista Tabella")
+        at.run()
+        assert not at.exception, f"Eccezione switch Vista Tabella: {at.exception}"
+
+        # Verifica vista Squadre Serie A (Prossima / Rosa / Stagione)
+        at.radio(key="listone_view_mode").set_value("Squadre")
+        at.run()
+        assert not at.exception, f"Eccezione in vista Squadre (Demo Mode): {at.exception}"
+        squadre_prossima_md = "\n".join(m.value for m in at.markdown)
+        assert "q-dark-pitch" in squadre_prossima_md
+
+        at.radio(key="team_detail_subview").set_value("Rosa")
+        at.run()
+        assert not at.exception, f"Eccezione in Squadre -> Rosa: {at.exception}"
+        assert any("q-scout-row" in md.value for md in at.markdown)
+
+        at.radio(key="team_detail_subview").set_value("Stagione")
+        at.run()
+        assert not at.exception, f"Eccezione in Squadre -> Stagione: {at.exception}"
+        assert any("q-oled-kpi-grid" in md.value for md in at.markdown)
+
+        # Torna a Calciatori per test filtri v3.1
+        at.radio(key="listone_view_mode").set_value("Calciatori")
+        at.run()
+        assert not at.exception
+
         # Verifica interazione Tab 1 v3.1 (Stato Lega + Tag Rapidi + Changelog filter in Demo Mode)
         at.selectbox(key="listone_league_status").select("🟢 Solo Svincolati")
         at.multiselect(key="listone_quick_tags").select("⚡ Bug di Listone")
@@ -244,7 +273,7 @@ class TestStreamlitAppSmoke:
         assert any("Step 2 — Composizione Rose" in md.value for md in at.markdown)
 
         # Test Confronto Diretto 1 vs 1 in Tab 1 (Demo Mode)
-        at.radio(key="listone_view_mode").set_value("⚔️ Confronto 1 vs 1")
+        at.radio(key="listone_view_mode").set_value("Confronto 1 vs 1")
         at.run()
         assert not at.exception, f"Eccezione in Confronto 1 vs 1 (Demo Mode): {at.exception}"
         assert any("Confronto Diretto 1 vs 1" in sh.value for sh in at.subheader)

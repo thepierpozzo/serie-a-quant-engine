@@ -218,13 +218,13 @@ def main() -> None:
 
     # Sidebar: sezione Sorgenti Dati
     with st.sidebar:
-        st.markdown('<div class="q-sidebar-section">📂 Sorgenti Dati</div>', unsafe_allow_html=True)
+        st.markdown('<div class="q-sidebar-section">Sorgenti Dati</div>', unsafe_allow_html=True)
         if is_demo_mode:
-            st.info("🧪 **Demo Mode — Synthetic Dataset**")
+            st.info("**Demo Mode — Synthetic Dataset**")
         listone_source_slot = st.container()
 
         refresh_btn = st.button(
-            "🔄 Aggiorna Dataset Settimanale",
+            "Aggiorna Dataset Settimanale",
             type="secondary" if is_demo_mode else "primary",
             key="sidebar_refresh_btn",
             disabled=is_demo_mode,
@@ -236,7 +236,7 @@ def main() -> None:
                 _clear_all_caches()
             st.success("Dataset aggiornato con successo!")
 
-        with st.expander("📥 Carica nuovi Excel settimanali", expanded=False):
+        with st.expander("Carica nuovi Excel settimanali", expanded=False):
             up_listone = st.file_uploader(
                 "Listone (Fantacalcio.it / FantaMaster — listone_corrente.xlsx)",
                 type=["xlsx"],
@@ -311,7 +311,7 @@ def main() -> None:
         return
 
     with st.sidebar:
-        st.markdown('<div class="q-sidebar-section">📊 Stato Lega</div>', unsafe_allow_html=True)
+        st.markdown('<div class="q-sidebar-section">Stato Lega</div>', unsafe_allow_html=True)
         league_labels = {f.stem: f for f in roster_files}
         pending_league = st.session_state.pop("pending_league_select", None)
         if pending_league and pending_league in league_labels:
@@ -340,7 +340,7 @@ def main() -> None:
             demo_mutated = True
 
         with rosters_upload_slot:
-            with st.expander("📥 Aggiorna Rose da Excel", expanded=False):
+            with st.expander("Aggiorna Rose da Excel", expanded=False):
                 up_rosters_xlsx = st.file_uploader(
                     "Carica Excel Rose (.xlsx)",
                     type=["xlsx", "xls"],
@@ -366,14 +366,14 @@ def main() -> None:
                                 st.caption(f"...e altre {len(roster_diff['summary_lines']) - 10} modifiche.")
 
                         if st.button(
-                            "✅ Applica Aggiornamento Rose",
+                            "Applica Aggiornamento Rose",
                             type="primary",
                             key="apply_roster_update_btn",
                             width="stretch",
                         ):
                             if is_demo_mode:
                                 st.session_state["demo_roster_override"] = parsed_rosters
-                                st.toast("🧪 Rose aggiornate nella sessione Demo!")
+                                st.toast("Rose aggiornate nella sessione Demo.")
                                 st.rerun()
                             else:
                                 max_old_xls_ts = 0.0
@@ -526,9 +526,9 @@ def main() -> None:
 
     next_g = min(int(current_g) + 1, 38)
     render_hero_header(
-        title="⚽ Serie A Quant Engine",
+        title="Serie A Quant Engine",
         subtitle="Bayesian Projections, Stochastic Lineup Optimization & Market Analytics",
-        matchday_label=f"G{current_g} → G{next_g}",
+        matchday_label=f"G{current_g} -> G{next_g}",
         is_demo=is_demo_mode,
         extra_badges=[
             active_team,
@@ -539,13 +539,13 @@ def main() -> None:
 
     tab1, tab2, tab3, tab4, tab5, tab6, tab7 = st.tabs(
         [
-            "📊 Listone",
-            "👥 Rose",
-            "⚽ Formazione & MC",
-            "🔄 Scambi",
-            "🔨 Riparazione",
-            "🏥 Infermeria",
-            "💡 Consigli",
+            "Listone",
+            "Rose",
+            "Formazione & MC",
+            "Scambi",
+            "Riparazione",
+            "Infermeria",
+            "Consigli",
         ]
     )
 
@@ -556,6 +556,7 @@ def main() -> None:
             default_budget=int(roster_data.get("budget_asta", 500)),
             changelog_path=active_changelog_path,
             is_demo_mode=is_demo_mode,
+            calendario_path=active_cal_path,
         )
 
     with tab2:

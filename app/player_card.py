@@ -1,4 +1,4 @@
-"""Componente UI riutilizzabile: Scheda Giocatore compatta (KPI 2×3 + Griglia Presenze)."""
+"""Componente UI riutilizzabile: Scheda Giocatore OLED Dark (KPI 2×3 + Griglia Presenze)."""
 
 from __future__ import annotations
 
@@ -9,17 +9,25 @@ from typing import Any
 import pandas as pd
 import streamlit as st
 
-from app.ui_theme import ROLE_COLORS
+from app.ui_theme import ROLE_COLORS, build_oled_kpi_grid_html
 from engine.player_profile import build_player_card_data
 
 
+def _strip_badge_emojis(text: str) -> str:
+    """Rimuove emoji decorative residue dai badge mantenendo testo informativo nitido."""
+    cleaned = str(text or "").strip()
+    for sym in ("🎯", "🏥", "🟨", "🟥", "⚡", "💎", "✅", "⚪", "🟢", "🔵", "🔴", "🟡"):
+        cleaned = cleaned.replace(sym, "")
+    return cleaned.strip()
+
+
 def build_player_card_html(card_data: dict[str, Any]) -> str:
-    """Genera HTML/CSS dark-card (classi in `app/ui_theme.py`) con KPI 2×3 e griglia presenze."""
+    """Genera HTML OLED Dark per la scheda giocatore con griglia KPI 2×3 centrata e presenze."""
     nome = html.escape(str(card_data.get("nome", "—")))
     ruolo = str(card_data.get("ruolo", "")).strip().upper()
     ruolo_esc = html.escape(ruolo or "?")
     squadra = html.escape(str(card_data.get("squadra", "—")))
-    role_color = ROLE_COLORS.get(ruolo, "#94A3B8")
+    role_color = ROLE_COLORS.get(ruolo, "#8B92A0")
 
     ov = float(card_data.get("overall", 0.0) or 0.0)
     fm = float(card_data.get("fm", 0.0) or 0.0)
@@ -39,9 +47,9 @@ def build_player_card_html(card_data: dict[str, Any]) -> str:
         card_data.get("rigorista_badge", ""),
         card_data.get("infermeria_badge", ""),
     ):
-        b_str = str(raw_badge or "").strip()
+        b_str = _strip_badge_emojis(str(raw_badge or ""))
         if b_str and b_str != "—":
-            badges_html.append(f'<span class="q-pill">{html.escape(b_str)}</span>')
+            badges_html.append(f'<span class="q-pill q-pill-slate">{html.escape(b_str)}</span>')
 
     grid = card_data.get("matchday_grid") or {}
     has_data = bool(grid.get("has_data"))
@@ -54,33 +62,27 @@ def build_player_card_html(card_data: dict[str, Any]) -> str:
     }
 
     if has_data:
-        tit_delta = (
+        tit_sub = (
             f"{legend['green']} {int(counts.get('green', 0))} · "
             f"{legend['blue']} {int(counts.get('blue', 0))}"
         )
     else:
-        tit_delta = "Stima stagionale"
+        tit_sub = "Stima stagionale"
 
-    gol_delta = f"Gol subiti: {gs}" if ruolo == "P" else f"FM {fm:.2f} · xFM {xfm:.2f}"
-
+    gol_sub = f"Gol subiti {gs}" if ruolo == "P" else f"FM {fm:.2f} · xFM {xfm:.2f}"
     kpi_items = [
-        ("PV", pv_label, f"Su {int(card_data.get('giornate_giocate', 1))} giornate", "#06B6D4"),
-        ("Titolarità", f"{tit_pct:.0f}%", tit_delta, "#10B981"),
-        ("Gol ⚽", str(gol), gol_delta, "#10B981" if gol > 0 else "#94A3B8"),
-        ("Assist 👟", str(assist), f"MV {mv:.2f}", "#06B6D4" if assist > 0 else "#94A3B8"),
-        ("Gialli 🟨", str(gialli), "Ammonizioni", "#F59E0B" if gialli > 0 else "#94A3B8"),
-        ("Rossi 🟥", str(rossi), "Espulsioni", "#F43F5E" if rossi > 0 else "#94A3B8"),
+        {"value": str(card_data.get("pv_label", "0/1")), "label": "PV", "sub": f"{int(card_data.get('giornate_giocate', 1))} giornate"},
+        {"value": f"{tit_pct:.0f}%", "label": "Titolarità", "sub": tit_sub},
+        {"value": str(gol), "label": "Gol", "sub": gol_sub},
+        {"value": str(assist), "label": "Assist", "sub": f"MV {mv:.2f}"},
+        {"value": str(gialli), "label": "Gialli", "sub": "Ammonizioni"},
+        {"value": str(rossi), "label": "Rossi", "sub": "Espulsioni"},
     ]
-    kpi_cards_html: list[str] = []
-    for label, val, delta, color in kpi_items:
-        kpi_cards_html.append(
-            f'<div class="q-kpi-card" style="padding:0.60rem 0.78rem; min-height:74px;">'
-            f'<div class="q-kpi-accent-bar" style="background:{color};"></div>'
-            f'<div class="q-kpi-label">{html.escape(label)}</div>'
-            f'<div class="q-kpi-val" style="font-size:1.20rem;">{html.escape(val)}</div>'
-            f'<div class="q-kpi-delta">{html.escape(delta)}</div>'
-            f"</div>"
-        )
+    kpi_grid_html = build_oled_kpi_grid_html(
+        kpi_items,
+        cols=3,
+        extra_class="q-kpi-grid-6",
+    )
 
     if has_data and grid.get("cells"):
         cell_badges: list[str] = []
@@ -106,16 +108,16 @@ def build_player_card_html(card_data: dict[str, Any]) -> str:
         legend_note = (
             ""
             if has_starter_split
-            else " · Nota: i voti Excel locali non distinguono titolare/subentrato per singola giornata."
+            else " · I voti Excel locali non distinguono titolare/subentrato per singola giornata."
         )
         grid_section_html = (
             '<div class="q-pcard-grid-box">'
             '<div class="q-pcard-grid-head">'
             '<span class="q-pcard-grid-title">Presenze Giornata per Giornata</span>'
             '<span class="q-pcard-grid-legend">'
-            f'🟢 {html.escape(legend["green"])} ({int(counts.get("green", 0))}) &nbsp;·&nbsp; '
-            f'🔵 {html.escape(legend["blue"])} ({int(counts.get("blue", 0))}) &nbsp;·&nbsp; '
-            f'⚪ {html.escape(legend["gray"])} ({int(counts.get("gray", 0))})'
+            f'<span class="q-legend-item"><span class="q-role-dot" style="background:#22C55E;"></span>{html.escape(legend["green"])} ({int(counts.get("green", 0))})</span>'
+            f'<span class="q-legend-item"><span class="q-role-dot" style="background:#3B82F6;"></span>{html.escape(legend["blue"])} ({int(counts.get("blue", 0))})</span>'
+            f'<span class="q-legend-item"><span class="q-role-dot" style="background:#6B7280;"></span>{html.escape(legend["gray"])} ({int(counts.get("gray", 0))})</span>'
             f"{html.escape(legend_note)}"
             "</span>"
             "</div>"
@@ -132,20 +134,20 @@ def build_player_card_html(card_data: dict[str, Any]) -> str:
         )
 
     return (
-        '<div class="q-player-card">'
+        f'<div class="q-player-card" style="border-left-color:{role_color};">'
         '<div class="q-pcard-header">'
         '<div class="q-pcard-identity">'
-        f'<span class="q-pcard-role" style="background:{role_color}; font-size:0.72rem; padding:0.14rem 0.44rem;">{ruolo_esc}</span>'
+        f'<span class="q-pcard-role-circle" style="background:{role_color};">{ruolo_esc}</span>'
         f'<span class="q-pcard-title">{nome}</span>'
-        f'<span class="q-pcard-club">({squadra})</span>'
+        f'<span class="q-pcard-club">{squadra}</span>'
         "</div>"
         '<div class="q-badge-strip" style="margin:0;">'
-        f'<span class="q-pill q-pill-cyan q-mono">OV {ov:.1f}</span>'
-        f'<span class="q-pill q-pill-emerald q-mono">xFM {xfm:.2f} · FM {fm:.2f}</span>'
+        f'<span class="q-pill q-pill-white q-mono">OV {ov:.1f}</span>'
+        f'<span class="q-pill q-pill-slate q-mono">xFM {xfm:.2f} · FM {fm:.2f}</span>'
         f'{"".join(badges_html)}'
         "</div>"
         "</div>"
-        f'<div class="q-kpi-grid q-kpi-grid-6" style="margin:0;">{"".join(kpi_cards_html)}</div>'
+        f"{kpi_grid_html}"
         f"{grid_section_html}"
         "</div>"
     )
@@ -161,7 +163,7 @@ def render_player_card(
     voti_giornate_df: pd.DataFrame | None = None,
     current_g: int | None = None,
 ) -> dict[str, Any]:
-    """Costruisce e renderizza la scheda giocatore compatta con KPI 2×3 e griglia presenze."""
+    """Costruisce e renderizza la scheda giocatore OLED con KPI 2×3 e griglia presenze."""
     card_data = build_player_card_data(
         player_row=player_row,
         voti_giornate_df=voti_giornate_df,

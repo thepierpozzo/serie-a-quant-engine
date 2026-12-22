@@ -6,7 +6,7 @@ import pandas as pd
 import pytest
 
 import engine
-from engine.player_profile import compare_two_players
+from engine.player_profile import build_serie_a_team_profile, compare_two_players
 
 
 def _sample_master_df() -> pd.DataFrame:
@@ -258,3 +258,99 @@ class TestCompareTwoPlayers:
 
         with pytest.raises(ValueError, match="non trovato"):
             compare_two_players(master_no_adv, "Fantasma XYZ", "Punta Beta")
+
+
+class TestBuildSerieATeamProfile:
+    def _team_master_df(self) -> pd.DataFrame:
+        rows = []
+        idx = 1
+        # 1 P + 4 D + 4 C + 3 A per Inter (sufficiente per 4-4-2 / 4-3-3 / 3-4-3)
+        specs = [
+            ("P", "GK One", 86.0, 5.4, 100.0, 0, 10),
+            ("D", "Def 1", 84.0, 6.6, 95.0, 1, 0),
+            ("D", "Def 2", 80.0, 6.3, 90.0, 0, 0),
+            ("D", "Def 3", 78.0, 6.1, 85.0, 0, 0),
+            ("D", "Def 4", 75.0, 5.9, 80.0, 0, 0),
+            ("C", "Mid 1", 88.0, 7.2, 95.0, 3, 0),
+            ("C", "Mid 2", 82.0, 6.8, 88.0, 2, 0),
+            ("C", "Mid 3", 79.0, 6.5, 82.0, 1, 0),
+            ("C", "Mid 4", 74.0, 6.0, 65.0, 0, 0),
+            ("A", "Att 1", 92.0, 8.4, 96.0, 8, 0),
+            ("A", "Att 2", 85.0, 7.6, 88.0, 5, 0),
+            ("A", "Att 3", 76.0, 6.9, 55.0, 2, 0),
+        ]
+        for role, name, ov, xfm, tit, gf, gs in specs:
+            rows.append(
+                {
+                    "Id": idx,
+                    "R": role,
+                    "Nome": name,
+                    "Squadra": "Inter",
+                    "PV": 12 if tit >= 80 else 7,
+                    "giornate_giocate": 13,
+                    "titolarita_pct": tit,
+                    "p_start_auto": tit / 100.0,
+                    "p_voto_auto": min(1.0, tit / 100.0 + 0.05),
+                    "MV": 6.4,
+                    "FM": xfm + 0.1,
+                    "xFM": xfm,
+                    "Gf": gf,
+                    "Ass": 1,
+                    "Amm": 1,
+                    "Esp": 0,
+                    "Gs": gs,
+                    "Overall": ov,
+                    "stato_infermeria": "Disponibile",
+                }
+            )
+            idx += 1
+        return pd.DataFrame(rows)
+
+    def test_team_profile_with_calendar_and_voti(self) -> None:
+        assert hasattr(engine, "build_serie_a_team_profile")
+        master = self._team_master_df()
+        cal = pd.DataFrame(
+            [
+                {
+                    "Giornata": 14,
+                    "Casa": "Inter",
+                    "Trasferta": "Milan",
+                    "Data_Ora": "2026-12-28 20:45",
+                    "lambda_casa": 1.85,
+                    "lambda_trasferta": 1.05,
+                    "fonte": "demo",
+                }
+            ]
+        )
+        voti = pd.DataFrame(
+            [
+                {"G": 1, "Id": 1, "Nome": "GK One", "Voto": 6.5, "Gs": 0, "ha_voto": True},
+                {"G": 2, "Id": 1, "Nome": "GK One", "Voto": 6.0, "Gs": 2, "ha_voto": True},
+                {"G": 3, "Id": 1, "Nome": "GK One", "Voto": 7.0, "Gs": 0, "ha_voto": True},
+            ]
+        )
+
+        prof = build_serie_a_team_profile(master, "Inter", calendario_df=cal, voti_df=voti)
+        assert prof["team_name"] == "Inter"
+        assert prof["next_match"] is not None
+        assert prof["next_match"]["opponent"] == "Milan"
+        assert prof["next_match"]["venue_label"] == "Casa"
+        assert prof["next_match"]["lambda_for"] == pytest.approx(1.85)
+        assert prof["probable_xi"]["count"] == 11
+        assert prof["probable_xi"]["total_xfm"] > 60.0
+        assert sum(len(prof["roster_by_role"][r]) for r in ("P", "D", "C", "A")) == 12
+        assert prof["season_stats"]["gol_fatti"] == 22
+        assert prof["season_stats"]["gol_subiti"] == 10
+        assert prof["season_stats"]["clean_sheet"] == 2
+        assert prof["season_stats"]["has_voti_history"] is True
+
+    def test_team_profile_without_calendar_or_voti(self) -> None:
+        master = self._team_master_df()
+        prof = build_serie_a_team_profile(master, "inter", calendario_df=None, voti_df=None)
+        assert prof["next_match"] is None
+        assert prof["season_stats"]["clean_sheet"] is None
+        assert prof["season_stats"]["has_voti_history"] is False
+        assert prof["season_stats"]["gf_per_partita"] == pytest.approx(22 / 13, abs=0.01)
+
+        with pytest.raises(ValueError, match="non trovata"):
+            build_serie_a_team_profile(master, "Squadra Inesistente")

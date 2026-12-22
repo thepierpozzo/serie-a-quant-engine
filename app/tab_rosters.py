@@ -16,9 +16,12 @@ import streamlit as st
 from app.player_card import render_player_card
 from app.ui_theme import (
     ROLE_PILL_LABELS,
+    build_scout_player_row_html,
     render_btn_spacer,
-    render_kpi_row,
+    render_oled_kpi_grid,
     render_pill_strip,
+    render_role_group_header,
+    render_scout_player_list,
     style_plotly_figure,
 )
 from engine.ingestion import DATA_ROSTERS_DIR, DEFAULT_VOTI_DIR, load_voti_giornate, parse_rose_lega
@@ -746,12 +749,12 @@ def _render_roster_overview(
     is_demo_mode: bool = False,
 ) -> None:
     """Renderizza la vista esistente: reparti rosa attiva, radar lega e gestione multi-rosa."""
-    hdr_col, edit_col = st.columns([2.6, 1.15])
+    hdr_col, edit_col = st.columns([2.8, 1.05])
     with hdr_col:
         st.subheader(f"Analisi Rosa — {active_team}")
     with edit_col:
         if st.button(
-            "✏️ Modifica questa Lega / Rosa",
+            "Modifica Rosa",
             key="quick_edit_active_league_btn",
             width="stretch",
         ):
@@ -812,41 +815,38 @@ def _render_roster_overview(
         cr_delta = f"Spesi {tot_spesi} / {budget_asta} cr"
         cr_accent = "cyan"
 
-    render_kpi_row(
+    render_oled_kpi_grid(
         [
             {
                 "label": "Valore Rosa (V_reale)",
-                "value": f"{team_info.get('V_reale', 0.0):.2f} pt/g",
-                "delta": f"{team_info.get('modulo', '-') or '-'} · Mod. +{team_info.get('bonus_modificatore', 0.0):.2f}",
-                "accent": "emerald",
+                "value": f"{team_info.get('V_reale', 0.0):.2f}",
+                "sub": f"{team_info.get('modulo', '-') or '-'} · Mod. +{team_info.get('bonus_modificatore', 0.0):.2f}",
             },
             {
                 "label": "Crediti Residui",
-                "value": f"{crediti_residui} cr",
-                "delta": cr_delta,
-                "accent": cr_accent,
+                "value": f"{crediti_residui}",
+                "sub": cr_delta,
             },
             {
                 "label": "Reparti in Rosa",
-                "value": f"{role_counts['P']}P · {role_counts['D']}D · {role_counts['C']}C · {role_counts['A']}A",
-                "delta": f"{len(roster_df)} gioc. · {len(roster_data.get('rose', {}))} sq.",
-                "accent": "slate",
+                "value": f"{role_counts['P']}/{role_counts['D']}/{role_counts['C']}/{role_counts['A']}",
+                "sub": f"{len(roster_df)} gioc. · {len(roster_data.get('rose', {}))} sq.",
             },
             {
                 "label": "Infermeria Rosa",
-                "value": f"{unav_cnt} indisp.",
-                "delta": "Rosa al completo" if unav_cnt == 0 else f"{unav_cnt} da monitorare",
-                "accent": "emerald" if unav_cnt == 0 else "rose",
+                "value": f"{unav_cnt}",
+                "sub": "Rosa al completo" if unav_cnt == 0 else f"{unav_cnt} indisponibili",
             },
-        ]
+        ],
+        cols=4,
     )
 
     # Confronto radar + tabella riepilogo reparti
-    col_radar, col_summary = st.columns([1.05, 1.15])
+    col_radar, col_summary = st.columns([0.92, 1.28])
 
     with col_radar:
         st.markdown("#### Radar Forza Reparti")
-        short_radar_names = {"P": "Portieri", "D": "Difesa", "C": "Centro.", "A": "Attacco"}
+        short_radar_names = {"P": "POR", "D": "DIF", "C": "CEN", "A": "ATT"}
         categories = [short_radar_names[r] for r in ROLE_ORDER]
         team_vals = [reparti_info.get(r, {}).get("Overall_titolari", 0.0) for r in ROLE_ORDER]
         avg_vals = [league_summary["league_avg"].get(r, 0.0) for r in ROLE_ORDER]
@@ -860,7 +860,7 @@ def _render_roster_overview(
                 r=best_vals + [best_vals[0]],
                 theta=cat_closed,
                 name="Best Lega",
-                line={"color": "#06B6D4", "dash": "dot", "width": 2.2},
+                line={"color": "#3B82F6", "dash": "dot", "width": 2.2},
                 hovertext=[f"Best: {sq} ({val:.1f})" for sq, val in zip(best_labels, best_vals)]
                 + [f"Best: {best_labels[0]} ({best_vals[0]:.1f})"],
                 hoverinfo="text+theta",
@@ -871,7 +871,7 @@ def _render_roster_overview(
                 r=avg_vals + [avg_vals[0]],
                 theta=cat_closed,
                 name="Media Lega",
-                line={"color": "#94A3B8", "dash": "dash", "width": 2},
+                line={"color": "#8B92A0", "dash": "dash", "width": 1.8},
             )
         )
         fig.add_trace(
@@ -880,14 +880,14 @@ def _render_roster_overview(
                 theta=cat_closed,
                 fill="toself",
                 name=active_team,
-                line={"color": "#10B981", "width": 3},
-                fillcolor="rgba(16, 185, 129, 0.24)",
+                line={"color": "#22C55E", "width": 2.6},
+                fillcolor="rgba(34, 197, 94, 0.20)",
             )
         )
         fig.update_layout(
-            polar={"radialaxis": {"visible": True, "range": [45, 98]}},
-            margin={"l": 70, "r": 70, "t": 35, "b": 68},
-            legend={"orientation": "h", "yanchor": "top", "y": -0.22, "xanchor": "center", "x": 0.5},
+            polar={"radialaxis": {"visible": True, "range": [45, 98], "nticks": 4}},
+            margin={"l": 64, "r": 64, "t": 32, "b": 64},
+            legend={"orientation": "h", "yanchor": "top", "y": -0.20, "xanchor": "center", "x": 0.5},
         )
         style_plotly_figure(fig, height=390)
         st.plotly_chart(fig, width="stretch")
@@ -905,7 +905,7 @@ def _render_roster_overview(
                     "Med.": float(league_summary["league_avg"].get(role, 0.0)),
                     "xFM": float(d.get("xFM", 0.0)),
                     "Δ": float(d.get("Under/Over", 0.0)),
-                    "Best": f"{best_r.get('valore', 0.0):.1f} ({str(best_r.get('squadra', '-'))[:6]})",
+                    "Best": f"{best_r.get('valore', 0.0):.1f} ({str(best_r.get('squadra', '-')).split()[0][:5]})",
                 }
             )
         st.dataframe(
@@ -918,7 +918,7 @@ def _render_roster_overview(
                 "Med.": st.column_config.NumberColumn("Med.", format="%.1f", width="small"),
                 "xFM": st.column_config.NumberColumn("xFM", format="%.2f", width="small"),
                 "Δ": st.column_config.NumberColumn("Δ", format="%+.2f", width="small"),
-                "Best": st.column_config.TextColumn("Best", width="small"),
+                "Best": st.column_config.TextColumn("Best", width="medium"),
             },
         )
 
@@ -926,8 +926,8 @@ def _render_roster_overview(
             {
                 "Squadra": sq,
                 "V_reale": float(info["V_reale"]),
-                "Modulo": info["modulo"],
-                "Mod.": float(info["bonus_modificatore"]),
+                "Mod.": info["modulo"],
+                "Bonus": float(info["bonus_modificatore"]),
             }
             for sq, info in league_summary["teams"].items()
         ]
@@ -938,69 +938,105 @@ def _render_roster_overview(
             height=225,
             width="stretch",
             column_config={
-                "V_reale": st.column_config.NumberColumn("V_reale (pt/g)", format="%.2f"),
-                "Mod.": st.column_config.NumberColumn("Mod.", format="+%.2f"),
+                "V_reale": st.column_config.NumberColumn("V_reale", format="%.2f"),
+                "Mod.": st.column_config.TextColumn("Mod."),
+                "Bonus": st.column_config.NumberColumn("+Mod.", format="+%.2f"),
             },
         )
 
-    # Rosa attiva divisa per reparti (vista compatta di default + toggle avanzato)
-    hdr_rep, tog_rep = st.columns([2.6, 1.2])
+    # Rosa attiva raggruppata per ruolo (Card Scout OLED full-width anti-clipping + toggle Tabella)
+    hdr_rep, tog_tbl, tog_rep = st.columns([2.25, 0.9, 0.95])
     with hdr_rep:
-        st.markdown(f"#### Dettaglio Rosa `{active_team}` per Reparto")
+        st.markdown(f"#### Rosa {active_team} per Reparto")
+    with tog_tbl:
+        view_as_table = st.toggle(
+            "Tabella",
+            value=False,
+            key="rosters_view_as_table",
+        )
     with tog_rep:
         show_rep_adv = st.toggle(
-            "Colonne avanzate",
+            "Avanzate",
             value=False,
+            disabled=not view_as_table,
             key="rosters_show_all_cols",
         )
 
-    if show_rep_adv:
-        outfield_cols = [
-            "Nome", "Squadra", "Infermeria", "Costo", "Overall", "xFM", "FM",
-            "PV/G", "Tit%", "Gol", "Ass", "Amm", "Esp", "Under/Over", "xPV", "Forma", "PCA Classic",
-        ]
-        gk_cols = [
-            "Nome", "Squadra", "Infermeria", "Costo", "Overall", "xFM", "FM",
-            "PV/G", "Tit%", "Gs", "Amm", "Esp", "Under/Over", "xPV", "Forma", "PCA Classic",
-        ]
-    else:
-        outfield_cols = ["Nome", "Infermeria", "Costo", "Overall", "xFM", "FM", "PV/G", "Gol", "Ass"]
-        gk_cols = ["Nome", "Infermeria", "Costo", "Overall", "xFM", "FM", "PV/G", "Gs"]
-
-    c_left, c_right = st.columns(2)
-    for idx, role in enumerate(ROLE_ORDER):
-        target_col = c_left if idx % 2 == 0 else c_right
-        with target_col:
+    if not view_as_table:
+        for role in ROLE_ORDER:
             sub = roster_df[roster_df["R"] == role].sort_values("Overall", ascending=False)
-            st.markdown(f"**{ROLE_PILL_LABELS.get(role, role)} — {ROLE_NAMES[role]}** ({len(sub)})")
-            detail_cols = gk_cols if role == "P" else outfield_cols
-            cols_present = [c for c in detail_cols if c in sub.columns]
-            st.dataframe(
-                sub[cols_present],
-                hide_index=True,
-                width="stretch",
-                column_config={
-                    "Infermeria": st.column_config.TextColumn("Inf."),
-                    "Costo": st.column_config.NumberColumn("Cr", format="%d"),
-                    "Overall": st.column_config.ProgressColumn("OV", min_value=40.0, max_value=99.0, format="%.1f"),
-                    "xFM": st.column_config.NumberColumn("xFM", format="%.2f"),
-                    "FM": st.column_config.NumberColumn("FM", format="%.2f"),
-                    "PV/G": st.column_config.TextColumn("PV", help="Partite a voto / giornate giocate"),
-                    "Tit%": st.column_config.NumberColumn("Tit%", format="%.0f%%"),
-                    "Gol": st.column_config.NumberColumn("Gol", format="%d"),
-                    "Ass": st.column_config.NumberColumn("Ass", format="%d"),
-                    "Amm": st.column_config.NumberColumn("Amm", format="%d"),
-                    "Esp": st.column_config.NumberColumn("Esp", format="%d"),
-                    "Gs": st.column_config.NumberColumn("Gs", format="%d"),
-                    "Under/Over": st.column_config.NumberColumn("Δ", format="%+.2f"),
-                    "xPV": st.column_config.NumberColumn("xPV", format="%.1f"),
-                    "Forma": st.column_config.ProgressColumn("Forma", min_value=0.0, max_value=100.0, format="%.1f"),
-                    "PCA Classic": st.column_config.NumberColumn("PCA", format="%.1f"),
-                },
-            )
+            render_role_group_header(role, len(sub))
+            rows_html: list[str] = []
+            for rec in sub.to_dict(orient="records"):
+                badges: list[str] = []
+                st_inf = str(rec.get("stato_infermeria", STATO_DISPONIBILE) or STATO_DISPONIBILE)
+                if st_inf != STATO_DISPONIBILE:
+                    badges.append("IND")
+                if str(rec.get("rigorista_badge", "") or "").strip():
+                    badges.append("RIG")
+                rows_html.append(
+                    build_scout_player_row_html(
+                        nome=str(rec.get("Nome", "—")),
+                        ruolo=str(rec.get("R", role)),
+                        squadra=str(rec.get("Squadra", "—")),
+                        stat1_label="COSTO",
+                        stat1_val=f"{int(rec.get('Costo', 0) or 0)} cr",
+                        stat2_label="xFM",
+                        stat2_val=f"{float(rec.get('xFM', 0.0) or 0.0):.2f}",
+                        main_val=f"{float(rec.get('Overall', 0.0) or 0.0):.1f}",
+                        main_label="OVERALL",
+                        badges=badges,
+                    )
+                )
+            render_scout_player_list(rows_html)
+    else:
+        if show_rep_adv:
+            outfield_cols = [
+                "Nome", "Squadra", "Infermeria", "Costo", "Overall", "xFM", "FM",
+                "PV/G", "Tit%", "Gol", "Ass", "Amm", "Esp", "Under/Over", "xPV", "Forma", "PCA Classic",
+            ]
+            gk_cols = [
+                "Nome", "Squadra", "Infermeria", "Costo", "Overall", "xFM", "FM",
+                "PV/G", "Tit%", "Gs", "Amm", "Esp", "Under/Over", "xPV", "Forma", "PCA Classic",
+            ]
+        else:
+            outfield_cols = ["Nome", "Infermeria", "Costo", "Overall", "xFM", "FM", "PV/G", "Gol", "Ass"]
+            gk_cols = ["Nome", "Infermeria", "Costo", "Overall", "xFM", "FM", "PV/G", "Gs"]
+
+        c_left, c_right = st.columns(2)
+        for idx, role in enumerate(ROLE_ORDER):
+            target_col = c_left if idx % 2 == 0 else c_right
+            with target_col:
+                sub = roster_df[roster_df["R"] == role].sort_values("Overall", ascending=False)
+                render_role_group_header(role, len(sub))
+                detail_cols = gk_cols if role == "P" else outfield_cols
+                cols_present = [c for c in detail_cols if c in sub.columns]
+                st.dataframe(
+                    sub[cols_present],
+                    hide_index=True,
+                    width="stretch",
+                    column_config={
+                        "Infermeria": st.column_config.TextColumn("Inf."),
+                        "Costo": st.column_config.NumberColumn("Cr", format="%d"),
+                        "Overall": st.column_config.ProgressColumn("OV", min_value=40.0, max_value=99.0, format="%.1f"),
+                        "xFM": st.column_config.NumberColumn("xFM", format="%.2f"),
+                        "FM": st.column_config.NumberColumn("FM", format="%.2f"),
+                        "PV/G": st.column_config.TextColumn("PV", help="Partite a voto / giornate giocate"),
+                        "Tit%": st.column_config.NumberColumn("Tit%", format="%.0f%%"),
+                        "Gol": st.column_config.NumberColumn("Gol", format="%d"),
+                        "Ass": st.column_config.NumberColumn("Ass", format="%d"),
+                        "Amm": st.column_config.NumberColumn("Amm", format="%d"),
+                        "Esp": st.column_config.NumberColumn("Esp", format="%d"),
+                        "Gs": st.column_config.NumberColumn("Gs", format="%d"),
+                        "Under/Over": st.column_config.NumberColumn("Δ", format="%+.2f"),
+                        "xPV": st.column_config.NumberColumn("xPV", format="%.1f"),
+                        "Forma": st.column_config.ProgressColumn("Forma", min_value=0.0, max_value=100.0, format="%.1f"),
+                        "PCA Classic": st.column_config.NumberColumn("PCA", format="%.1f"),
+                    },
+                )
 
     if not roster_df.empty:
-        st.markdown("#### 🪪 Scheda Giocatore")
+        st.markdown("#### Scheda Giocatore")
         ordered_roster = roster_df.sort_values(by=["Overall", "xFM"], ascending=[False, False]).reset_index(drop=True)
         card_opts = ordered_roster["Nome"].astype(str).tolist()
         sel_card_player = st.selectbox(

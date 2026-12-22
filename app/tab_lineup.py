@@ -14,8 +14,8 @@ import streamlit as st
 from app.ui_theme import (
     ROLE_PILL_LABELS,
     render_alert_card,
-    render_kpi_row,
-    render_tactical_pitch,
+    render_dark_tactical_pitch,
+    render_oled_kpi_grid,
     style_plotly_figure,
 )
 from engine.injuries import is_definitely_unavailable
@@ -62,7 +62,7 @@ def render_tab_lineup(
     if cal_meta["disponibile"]:
         g_label = f"Giornata {cal_meta['giornata']}" if cal_meta["giornata"] is not None else "Prossima Giornata"
         st.info(
-            f"📅 **Matchup {g_label} — {cal_meta['fonte']}** "
+            f"**Matchup {g_label} — {cal_meta['fonte']}** "
             f"({cal_meta['num_partite']} partite caricate, moltiplicatori ruolo-specifici automatici attivi)"
         )
         if {"Casa", "Trasferta"}.issubset(calendario_df.columns):
@@ -124,7 +124,7 @@ def render_tab_lineup(
         saved_rules = load_weekend_league_rules()
 
     with st.expander(
-        "⚙️ Regole Lega Opzionali (Capitano / Switch)",
+        "Regole Lega Opzionali (Capitano / Switch)",
         expanded=bool(saved_rules.get("use_captain") or saved_rules.get("use_switch")),
     ):
         rc1, rc2, rc3 = st.columns([1.2, 1.4, 1.2])
@@ -479,20 +479,17 @@ def render_tab_lineup(
             {
                 "label": "Modulo Consigliato",
                 "value": str(result["modulo"]),
-                "delta": f"Profilo: {strategy_label.split(' ')[0]}",
-                "accent": "emerald",
+                "sub": f"Profilo: {strategy_label.split(' ')[0]}",
             },
             {
                 "label": "Punteggio Atteso",
                 "value": f"{result['punteggio_atteso']:.2f}",
-                "delta": f"Base 11: {result['punteggio_base']:.2f}",
-                "accent": "cyan",
+                "sub": f"Base 11: {result['punteggio_base']:.2f}",
             },
             {
                 "label": "Modificatore Difesa",
                 "value": f"+{result['bonus_modificatore']:.2f}",
-                "delta": mod_delta,
-                "accent": "amber",
+                "sub": mod_delta,
             },
         ]
         if isinstance(mc, dict):
@@ -500,11 +497,10 @@ def render_tab_lineup(
                 {
                     "label": "Gol Attesi (MC)",
                     "value": f"{mc['expected_goals']:.2f}",
-                    "delta": f"P(≥66) {mc['prob_66'] * 100:.1f}% · P(≥72) {mc['prob_72'] * 100:.1f}%",
-                    "accent": "emerald",
+                    "sub": f"P(≥66) {mc['prob_66'] * 100:.1f}% · P(≥72) {mc['prob_72'] * 100:.1f}%",
                 }
             )
-        render_kpi_row(top_kpis)
+        render_oled_kpi_grid(top_kpis, cols=len(top_kpis))
 
         # Alert titolari a rischio (p_voto < 0.70)
         if result["alert_rischio"]:
@@ -522,13 +518,21 @@ def render_tab_lineup(
                     category="Ballottaggio",
                 )
 
-        # Campo Tattico 2D + Tabella 11 Titolari
-        col_pitch, col_starters = st.columns([1.15, 1.35])
+        # Campo Tattico Dark + Tabella 11 Titolari
+        col_pitch, col_starters = st.columns([1.16, 1.34])
         with col_pitch:
             st.markdown(f"#### Campo Tattico ({result['modulo']})")
-            render_tactical_pitch(
+            starters_df = pd.DataFrame(result["titolari"])
+            tot_xfm_xi = (
+                float(pd.to_numeric(starters_df["xFM_match"], errors="coerce").fillna(0.0).sum())
+                if "xFM_match" in starters_df.columns
+                else 0.0
+            )
+            render_dark_tactical_pitch(
+                starters_by_role=starters_df,
+                subtitle=f"xFM TOT {tot_xfm_xi:.2f}",
                 formation_str=str(result["modulo"]),
-                starters_df=pd.DataFrame(result["titolari"]),
+                total_xfm=tot_xfm_xi,
                 captain_name=chosen_captain if use_captain else None,
                 vice_name=chosen_vice if use_captain else None,
                 switch_starter=chosen_switch_pair[0] if (use_switch and chosen_switch_pair) else None,
@@ -536,12 +540,12 @@ def render_tab_lineup(
             )
 
         with col_starters:
-            st_hdr, st_tog = st.columns([1.5, 1.35])
+            st_hdr, st_tog = st.columns([1.8, 0.95])
             with st_hdr:
                 st.markdown(f"#### 11 Titolari ({result['modulo']})")
             with st_tog:
                 show_lineup_extra = st.toggle(
-                    "Dettagli matchup",
+                    "Extra",
                     value=False,
                     key=f"lineup_extra_cols_{active_team}",
                     help="Mostra anche Mult., xMV e 1° Panchinaro.",
@@ -573,10 +577,10 @@ def render_tab_lineup(
                 columns={
                     "ruolo": "R",
                     "nome": "Giocatore",
-                    "avversario": "Partita",
+                    "avversario": "Opp.",
                     "moltiplicatore_matchup": "Mult.",
                     "xFM_match": "xFM",
-                    "p_voto": "p_voto",
+                    "p_voto": "p_v",
                     "contributo_atteso": "Contr.",
                     "primo_panchinaro": "1° Panch.",
                 }
@@ -591,13 +595,13 @@ def render_tab_lineup(
                     "Mult.": st.column_config.NumberColumn("Mult.", format="%.2f"),
                     "xFM": st.column_config.NumberColumn("xFM", format="%.2f"),
                     "xMV": st.column_config.NumberColumn("xMV", format="%.2f"),
-                    "p_voto": st.column_config.NumberColumn("p_voto", format="%.2f"),
+                    "p_v": st.column_config.NumberColumn("p_v", format="%.2f"),
                     "Contr.": st.column_config.NumberColumn("Contr.", format="%.2f"),
                 },
             )
 
         # Panchina Ordinata per Priorità
-        st.markdown("#### 🪑 Panchina Ordinata per Priorità")
+        st.markdown("#### Panchina Ordinata per Priorità")
         bn_raw = pd.DataFrame(result["panchina_ordinata"]).copy()
         if not bn_raw.empty:
             bn_raw["ruolo"] = bn_raw["ruolo"].astype(str).map(lambda r: ROLE_PILL_LABELS.get(r, r))
@@ -627,20 +631,20 @@ def render_tab_lineup(
         # Sezione Simulazione Monte Carlo (10.000 scenari)
         if isinstance(mc, dict):
             st.divider()
-            st.markdown(f"#### 🎲 Simulazione Monte Carlo ({mc['n_sim']:,} scenari — {result['modulo']})")
+            st.markdown(f"#### Simulazione Monte Carlo ({mc['n_sim']:,} scenari — {result['modulo']})")
 
-            render_kpi_row(
+            render_oled_kpi_grid(
                 [
-                    {"label": "Media MC (± σ)", "value": f"{mc['mean']:.2f}", "delta": f"Dev. std σ = {mc['std']:.2f} pt", "accent": "cyan"},
-                    {"label": "P(≥ 78 · 3+ gol)", "value": f"{mc['prob_78'] * 100:.1f}%", "delta": "Soglia fascia alta", "accent": "amber"},
-                    {"label": "Range P10–P90", "value": f"{mc['p10']:.1f} – {mc['p90']:.1f}", "delta": "Intervallo 80% scenari", "accent": "slate"},
+                    {"label": "Media MC", "value": f"{mc['mean']:.2f}", "sub": f"Dev. std σ = {mc['std']:.2f} pt"},
+                    {"label": "P(≥ 78 · 3+ gol)", "value": f"{mc['prob_78'] * 100:.1f}%", "sub": "Soglia fascia alta"},
+                    {"label": "Range P10–P90", "value": f"{mc['p10']:.1f}–{mc['p90']:.1f}", "sub": "Intervallo 80% scenari"},
                     {
                         "label": "Rischio in 10",
                         "value": f"{mc['prob_in_10'] * 100:.1f}%",
-                        "delta": "Copertura sicura" if mc["prob_in_10"] < 0.05 else "Attenzione panchina",
-                        "accent": "emerald" if mc["prob_in_10"] < 0.05 else "rose",
+                        "sub": "Copertura sicura" if mc["prob_in_10"] < 0.05 else "Attenzione panchina",
                     },
-                ]
+                ],
+                cols=4,
             )
 
             # Istogramma densità punteggi con soglie Classic
@@ -650,8 +654,8 @@ def render_tab_lineup(
                     x=mc["scores"],
                     nbinsx=55,
                     histnorm="probability density",
-                    marker_color="rgba(16, 185, 129, 0.45)",
-                    marker_line_color="rgba(16, 185, 129, 0.85)",
+                    marker_color="rgba(34, 197, 94, 0.42)",
+                    marker_line_color="rgba(34, 197, 94, 0.85)",
                     marker_line_width=0.7,
                     name="Distribuzione punteggi",
                     hovertemplate="Punteggio: %{x:.1f}<br>Densità: %{y:.4f}<extra></extra>",
@@ -716,15 +720,15 @@ def render_tab_lineup(
             st.dataframe(comp_df, hide_index=True, width="stretch")
 
         # Grafico a barre Plotly in expander per ridurre rumore verticale
-        with st.expander("📊 Grafico Confronto 7 Moduli Classic", expanded=False):
+        with st.expander("Grafico Confronto 7 Moduli Classic", expanded=False):
             fig = px.bar(
                 mod_df,
                 x="modulo",
                 y=["punteggio_base", "bonus_modificatore"],
                 labels={"value": "Punteggio Atteso", "modulo": "Modulo", "variable": "Componente"},
                 color_discrete_map={
-                    "punteggio_base": "#06B6D4",
-                    "bonus_modificatore": "#10B981",
+                    "punteggio_base": "#3B82F6",
+                    "bonus_modificatore": "#22C55E",
                 },
                 text_auto=".2f",
             )

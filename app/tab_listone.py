@@ -1,7 +1,9 @@
-"""Tab 1 — Listone Dinamico, Bug di Listone, Export CSV, Trend Giocatore e Storico Variazioni."""
+"""Tab 1 — Listone OLED Scout (Calciatori / Squadre / Confronto 1 vs 1)."""
 
 from __future__ import annotations
 
+import html
+import math
 from pathlib import Path
 from typing import Any
 
@@ -12,10 +14,13 @@ import streamlit as st
 from app.player_card import render_player_card, render_player_card_from_data
 from app.ui_theme import (
     ROLE_COLORS,
-    ROLE_PILL_LABELS,
+    build_scout_player_row_html,
     render_alert_card,
+    render_dark_tactical_pitch,
     render_empty_state,
-    render_kpi_row,
+    render_oled_kpi_grid,
+    render_role_group_header,
+    render_scout_player_list,
     style_plotly_figure,
 )
 from engine.ingestion import DEFAULT_VOTI_DIR, load_voti_giornate
@@ -31,9 +36,16 @@ from engine.listone_changelog import (
     get_player_matchday_trend,
     load_listone_changelog,
 )
+from engine.matchup import DEFAULT_CALENDARIO_PATH, load_calendario_quote
 from engine.metrics import ROLE_ORDER, compute_listone_bugs, detect_current_matchday
-from engine.player_profile import compare_two_players, enrich_classic_stats_columns
+from engine.player_profile import (
+    build_serie_a_team_profile,
+    compare_two_players,
+    enrich_classic_stats_columns,
+)
 from engine.repair_auction import scale_auction_prices
+
+SCOUT_PAGE_SIZE: int = 25
 
 LISTONE_COMPACT_COLS: list[str] = [
     "R",
@@ -93,6 +105,27 @@ QUICK_TAG_OPTIONS: tuple[str, ...] = (
     "🏥 Infortunati/Squalificati",
 )
 
+SORT_OPTIONS: dict[str, tuple[str, bool, str]] = {
+    "Overall": ("Overall", False, "OVERALL"),
+    "xFM": ("xFM", False, "xFM"),
+    "FM": ("FM", False, "FM"),
+    "MV": ("MV", False, "MV"),
+    "Forma": ("Forma", False, "FORMA"),
+    "Trend": ("Trend", False, "TREND"),
+    "Under/Over-perf": ("Under/Over", True, "BUY/SELL"),
+}
+
+SCOUT_STAT_CHOICES: tuple[str, ...] = (
+    "FM",
+    "Gol/Ass",
+    "PV/G",
+    "Tit%",
+    "Qt.A",
+    "xFM",
+    "MV",
+    "Trend",
+)
+
 
 @st.cache_data(show_spinner=False)
 def _load_voti_giornate_cached(voti_dir_str: str) -> pd.DataFrame:
@@ -110,13 +143,13 @@ def _style_under_over(val: Any) -> str:
         return ""
     v = float(val)
     if v <= -0.35:
-        return "background-color: rgba(16, 185, 129, 0.24); color: #6EE7B7; font-weight: 700;"
+        return "background-color: rgba(34, 197, 94, 0.22); color: #86EFAC; font-weight: 700;"
     if v < -0.10:
-        return "background-color: rgba(16, 185, 129, 0.12); color: #A7F3D0;"
+        return "background-color: rgba(34, 197, 94, 0.12); color: #BBF7D0;"
     if v >= 0.45:
-        return "background-color: rgba(244, 63, 94, 0.24); color: #FDA4AF; font-weight: 700;"
+        return "background-color: rgba(239, 68, 68, 0.22); color: #FCA5A5; font-weight: 700;"
     if v > 0.15:
-        return "background-color: rgba(245, 158, 11, 0.14); color: #FCD34D;"
+        return "background-color: rgba(217, 155, 38, 0.14); color: #FCD34D;"
     return ""
 
 
@@ -125,10 +158,67 @@ def _style_trend(val: Any) -> str:
         return ""
     v = float(val)
     if v >= 0.50:
-        return "color: #34D399; font-weight: 700;"
+        return "color: #86EFAC; font-weight: 700;"
     if v <= -0.50:
-        return "color: #FB7185; font-weight: 700;"
+        return "color: #FCA5A5; font-weight: 700;"
     return ""
+
+
+def _format_scout_stat(row: dict[str, Any], stat_key: str) -> tuple[str, str]:
+    ruolo = str(row.get("R", "") or "").strip().upper()
+    if stat_key == "FM":
+        return "FM", f"{float(row.get('FM', 0.0) or 0.0):.2f}"
+    if stat_key == "xFM":
+        return "xFM", f"{float(row.get('xFM', 0.0) or 0.0):.2f}"
+    if stat_key == "MV":
+        return "MV", f"{float(row.get('MV', 0.0) or 0.0):.2f}"
+    if stat_key == "PV/G":
+        return "PV", str(row.get("PV/G") or f"{int(row.get('PV', 0) or 0)}/{int(row.get('giornate_giocate', 1) or 1)}")
+    if stat_key == "Tit%":
+        return "TIT%", f"{float(row.get('Tit%', row.get('titolarita_pct', 0.0)) or 0.0):.0f}%"
+    if stat_key == "Qt.A":
+        qta = float(row.get("Qt.A", 0.0) or 0.0)
+        return "QT.A", f"{qta:.0f}" if abs(qta - round(qta)) < 1e-6 else f"{qta:.1f}"
+    if stat_key == "Trend":
+        return "TREND", f"{float(row.get('Trend', 0.0) or 0.0):+.2f}"
+    # Gol/Ass (portieri -> Gs)
+    if ruolo == "P":
+        return "GS", str(int(row.get("Gs", 0) or 0))
+    return "G/A", f"{int(row.get('Gol', 0) or 0)}/{int(row.get('Ass', 0) or 0)}"
+
+
+def _format_main_metric(row: dict[str, Any], sort_col: str, main_lbl: str) -> tuple[str, str]:
+    if sort_col == "Overall":
+        return f"{float(row.get('Overall', 0.0) or 0.0):.1f}", main_lbl
+    if sort_col in ("xFM", "FM", "MV"):
+        return f"{float(row.get(sort_col, 0.0) or 0.0):.2f}", main_lbl
+    if sort_col == "Forma":
+        return f"{float(row.get('Forma', 0.0) or 0.0):.1f}", main_lbl
+    if sort_col in ("Trend", "Under/Over"):
+        return f"{float(row.get(sort_col, 0.0) or 0.0):+.2f}", main_lbl
+    return f"{float(row.get('Overall', 0.0) or 0.0):.1f}", "OVERALL"
+
+
+def _row_mini_badges(row: dict[str, Any]) -> list[str]:
+    badges: list[str] = []
+    if str(row.get("Rigorista", "") or "").strip():
+        badges.append("RIG")
+    if "Bug" in str(row.get("Badge", "") or ""):
+        badges.append("BUG")
+    if str(row.get("Diff.", "") or "").strip():
+        badges.append("DIFF")
+    st_inf = str(row.get("stato_infermeria", STATO_DISPONIBILE) or STATO_DISPONIBILE)
+    if st_inf != STATO_DISPONIBILE:
+        badges.append("IND")
+    return badges[:3]
+
+
+def _render_role_dot_legend() -> None:
+    parts = [
+        f'<span class="q-role-badge-pill"><span class="q-role-dot" style="background:{ROLE_COLORS[r]};"></span>{r}</span>'
+        for r in ROLE_ORDER
+    ]
+    st.markdown(f'<div class="q-role-filter-legend">{"".join(parts)}</div>', unsafe_allow_html=True)
 
 
 def _render_player_comparison_view(
@@ -136,12 +226,13 @@ def _render_player_comparison_view(
     current_g: int,
     is_demo_mode: bool,
 ) -> None:
-    """Renderizza la vista ⚔️ Confronto 1 vs 1 tra due giocatori del listone."""
-    st.subheader("⚔️ Confronto Diretto 1 vs 1")
+    """Renderizza la vista Confronto 1 vs 1 OLED tra due giocatori del listone."""
+    _ = current_g
+    st.subheader("Confronto Diretto 1 vs 1")
 
     if work_df.empty or len(work_df) < 2:
         render_empty_state(
-            "⚔️",
+            "",
             "Giocatori insufficienti per il confronto",
             "Servono almeno 2 giocatori nel listone per avviare il confronto diretto.",
         )
@@ -207,46 +298,44 @@ def _render_player_comparison_view(
             "Overall e Forma sono normalizzati intra-ruolo; xFM, Gol, Assist e Gs riflettono ruoli diversi."
         )
 
-    # 1. Player Card KPI + Griglie Presenze affiancate
+    # 1. Player Card OLED affiancate
     col_card_a, col_card_b = st.columns(2)
     with col_card_a:
         render_player_card_from_data(card_a)
     with col_card_b:
         render_player_card_from_data(card_b)
 
-    # 2. Box Verdetto sintetico
-    render_kpi_row(
+    # 2. Griglia KPI Verdetto OLED
+    render_oled_kpi_grid(
         [
             {
                 "label": "Titolarità & Sicurezza",
                 "value": str(verdict["safety_winner_name"]),
-                "delta": str(verdict["safety_text"]).replace("**", ""),
-                "accent": "emerald" if verdict["safety_winner"] == "A" else ("cyan" if verdict["safety_winner"] == "B" else "slate"),
+                "sub": str(verdict["safety_text"]).replace("**", ""),
             },
             {
                 "label": "Upside & Bonus",
                 "value": str(verdict["upside_winner_name"]),
-                "delta": str(verdict["upside_text"]).replace("**", ""),
-                "accent": "emerald" if verdict["upside_winner"] == "A" else ("cyan" if verdict["upside_winner"] == "B" else "slate"),
+                "sub": str(verdict["upside_text"]).replace("**", ""),
             },
             {
                 "label": "Verdetto Complessivo",
                 "value": str(verdict["overall_winner_name"]),
-                "delta": f"Metriche vinte: {wins['A']} - {wins['B']} ({wins['tie']} pari)",
-                "accent": "emerald" if verdict["overall_winner"] == "A" else ("cyan" if verdict["overall_winner"] == "B" else "amber"),
+                "sub": f"Metriche vinte: {wins['A']} - {wins['B']} ({wins['tie']} pari)",
             },
-        ]
+        ],
+        cols=3,
     )
     render_alert_card(
-        severity="🟢" if verdict["overall_winner"] in ("A", "B") else "🟡",
+        severity="ok" if verdict["overall_winner"] in ("A", "B") else "warning",
         title=f"Verdetto 1 vs 1 — {card_a['nome']} vs {card_b['nome']}",
         detail=str(verdict["summary"]),
     )
 
-    # 3. Radar Chart comparativo + Tabella Diff
-    col_chart, col_diff = st.columns([1.05, 1.25])
+    # 3. Radar Chart OLED + Tabella Diff (spaziati correttamente su 1280px)
+    col_chart, col_diff = st.columns([1.0, 1.32])
     with col_chart:
-        st.markdown("#### Profilo Comparativo Normalizzato (0–100)")
+        st.markdown("#### Profilo Comparativo (0–100)")
         prof = cmp_res["normalized_profile"]
         cats = [str(item["axis"]) for item in prof]
         vals_a = [float(item["a"]) for item in prof]
@@ -260,8 +349,8 @@ def _render_player_comparison_view(
                 theta=cats_closed,
                 fill="toself",
                 name=card_a["nome"],
-                line={"color": "#10B981", "width": 2.8},
-                fillcolor="rgba(16, 185, 129, 0.22)",
+                line={"color": "#22C55E", "width": 2.6},
+                fillcolor="rgba(34, 197, 94, 0.20)",
             )
         )
         fig_cmp.add_trace(
@@ -270,20 +359,20 @@ def _render_player_comparison_view(
                 theta=cats_closed,
                 fill="toself",
                 name=card_b["nome"],
-                line={"color": "#06B6D4", "width": 2.8},
-                fillcolor="rgba(6, 182, 212, 0.20)",
+                line={"color": "#3B82F6", "width": 2.6},
+                fillcolor="rgba(59, 130, 246, 0.20)",
             )
         )
         fig_cmp.update_layout(
-            polar={"radialaxis": {"visible": True, "range": [0, 100]}},
-            margin={"l": 45, "r": 45, "t": 30, "b": 30},
-            legend={"orientation": "h", "yanchor": "bottom", "y": -0.18, "xanchor": "center", "x": 0.5},
+            polar={"radialaxis": {"visible": True, "range": [0, 100], "nticks": 4}},
+            margin={"l": 76, "r": 76, "t": 34, "b": 56},
+            legend={"orientation": "h", "yanchor": "top", "y": -0.14, "xanchor": "center", "x": 0.5},
         )
-        style_plotly_figure(fig_cmp, height=420)
+        style_plotly_figure(fig_cmp, height=400)
         st.plotly_chart(fig_cmp, width="stretch")
 
     with col_diff:
-        st.markdown("#### Tabella Diff Metrica per Metrica")
+        st.markdown("#### Diff Metrica per Metrica")
         name_a = card_a["nome"]
         name_b = card_b["nome"]
         diff_rows = [
@@ -291,15 +380,11 @@ def _render_player_comparison_view(
                 "Metrica": m["label"],
                 name_a: m["display_a"],
                 name_b: m["display_b"],
-                "Delta (A−B)": m["delta_display"],
+                "Δ": m["delta_display"],
                 "Vincitore": (
-                    f"🟢 {m['winner_name']}"
-                    if m["winner"] == "A"
-                    else (
-                        f"🔵 {m['winner_name']}"
-                        if m["winner"] == "B"
-                        else ("⚪ Pari" if m["winner"] == "tie" else "— N/D")
-                    )
+                    str(m["winner_name"])
+                    if m["winner"] in ("A", "B")
+                    else ("Pari" if m["winner"] == "tie" else "N/D")
                 ),
             }
             for m in cmp_res["metrics"]
@@ -309,110 +394,295 @@ def _render_player_comparison_view(
         def _highlight_winner(row: pd.Series) -> list[str]:
             w = str(row["Vincitore"])
             styles = [""] * len(row)
-            if w.startswith("🟢"):
-                styles[1] = "background-color: rgba(16, 185, 129, 0.16); color: #6EE7B7; font-weight: 700;"
-                styles[4] = "color: #6EE7B7; font-weight: 700;"
-            elif w.startswith("🔵"):
-                styles[2] = "background-color: rgba(6, 182, 212, 0.16); color: #67E8F9; font-weight: 700;"
-                styles[4] = "color: #67E8F9; font-weight: 700;"
+            if w == name_a:
+                styles[1] = "background-color: rgba(34, 197, 94, 0.16); color: #86EFAC; font-weight: 700;"
+                styles[4] = "color: #86EFAC; font-weight: 700;"
+            elif w == name_b:
+                styles[2] = "background-color: rgba(59, 130, 246, 0.16); color: #93C5FD; font-weight: 700;"
+                styles[4] = "color: #93C5FD; font-weight: 700;"
             return styles
 
         styled_diff = diff_df.style.apply(_highlight_winner, axis=1)
-        st.dataframe(
-            styled_diff,
-            hide_index=True,
-            height=470,
-            width="stretch",
-        )
+        st.dataframe(styled_diff, hide_index=True, height=460, width="stretch")
         st.caption(
             f"Nota: `Volatilità (σ FM)`{', `Gol Subiti (Gs)`' if card_a['ruolo'] == 'P' or card_b['ruolo'] == 'P' else ''} "
-            "premia il valore **più basso** (maggiore costanza / meno gol subiti)."
+            "premia il valore più basso (maggiore costanza / meno gol subiti)."
         )
 
 
-def render_tab_listone(
-    master_df: pd.DataFrame,
-    all_rostered_names: set[str],
-    default_budget: int = 500,
-    changelog_path: Path | str | None = DEFAULT_CHANGELOG_PATH,
-    is_demo_mode: bool = False,
+def _render_teams_explorer_view(
+    work_df: pd.DataFrame,
+    calendario_path: Path | str,
+    is_demo_mode: bool,
 ) -> None:
-    """Renderizza la Tab 1: Listone dinamico (o vista Confronto 1 vs 1)."""
-    view_listone = "📋 Listone & Analisi"
-    view_compare = "⚔️ Confronto 1 vs 1"
-    selected_view = st.radio(
-        "Vista Listone",
-        options=[view_listone, view_compare],
+    """Renderizza l'esploratore Squadre Serie A (Prossima / Rosa / Stagione)."""
+    st.subheader("Squadre Serie A")
+
+    all_teams = sorted(
+        {str(t).strip() for t in work_df["Squadra"].dropna().astype(str).tolist() if str(t).strip()}
+    ) if (not work_df.empty and "Squadra" in work_df.columns) else []
+
+    if not all_teams:
+        render_empty_state("", "Nessuna squadra disponibile", "Il listone attivo non contiene squadre Serie A.")
+        return
+
+    t_search_col, t_sel_col = st.columns([1.2, 1.8])
+    with t_search_col:
+        team_q = st.text_input(
+            "Cerca squadra",
+            placeholder="Es. Inter, Milan, Napoli...",
+            key="team_explorer_search",
+        )
+    filtered_teams = [t for t in all_teams if team_q.strip().lower() in t.lower()] if team_q.strip() else all_teams
+    if not filtered_teams:
+        render_empty_state("", "Nessuna squadra trovata", "Prova a modificare il testo di ricerca.")
+        return
+
+    if st.session_state.get("team_explorer_select") not in filtered_teams:
+        st.session_state["team_explorer_select"] = filtered_teams[0]
+
+    with t_sel_col:
+        selected_team = st.selectbox(
+            f"Seleziona club ({len(filtered_teams)} / {len(all_teams)})",
+            options=filtered_teams,
+            key="team_explorer_select",
+        )
+
+    # Mini griglia OLED dei club filtrati (solo overview pulita)
+    with st.expander(f"Elenco completo club ({len(filtered_teams)})", expanded=False):
+        team_cards_html: list[str] = []
+        for tm in filtered_teams:
+            sub = work_df[work_df["Squadra"].astype(str).str.strip() == tm]
+            cnt = len(sub)
+            avg_xfm = float(pd.to_numeric(sub["xFM"], errors="coerce").fillna(0.0).mean()) if cnt else 0.0
+            top_nm = str(sub.sort_values("Overall", ascending=False).iloc[0]["Nome"]) if cnt else "—"
+            border_style = "border-color: rgba(255,255,255,0.28);" if tm == selected_team else ""
+            team_cards_html.append(
+                f'<div class="q-team-card" style="{border_style}">'
+                "<div>"
+                f'<div class="q-team-card-title">{html.escape(tm)}</div>'
+                f'<div class="q-team-card-sub">{cnt} gioc. · Top: {html.escape(top_nm)}</div>'
+                "</div>"
+                f'<div class="q-scout-main-box" style="min-width:68px;">'
+                f'<div class="q-scout-main-val" style="font-size:0.86rem;">{avg_xfm:.2f}</div>'
+                '<div class="q-scout-main-lbl">xFM MED</div>'
+                "</div>"
+                "</div>"
+            )
+        st.markdown(
+            f'<div style="display:grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap:0.5rem;">'
+            f'{"".join(team_cards_html)}</div>',
+            unsafe_allow_html=True,
+        )
+
+    calendario_df = load_calendario_quote(calendario_path)
+    voti_df = (
+        pd.DataFrame()
+        if is_demo_mode
+        else _load_voti_giornate_cached(str(DEFAULT_VOTI_DIR))
+    )
+    profile = build_serie_a_team_profile(
+        master_df=work_df,
+        team_name=selected_team,
+        calendario_df=calendario_df,
+        voti_df=voti_df,
+    )
+
+    stats = profile["season_stats"]
+    pxi = profile["probable_xi"]
+    st.markdown(
+        f'<div class="q-role-group-head" style="margin-top:0.4rem;">'
+        f'<div class="q-role-group-title" style="font-size:1.08rem;">{html.escape(profile["team_name"])}</div>'
+        f'<span class="q-role-group-count">{stats["roster_count"]} giocatori · {pxi["module"]}</span>'
+        f"</div>",
+        unsafe_allow_html=True,
+    )
+
+    sub_view = st.radio(
+        "Dettaglio squadra",
+        options=["Prossima", "Rosa", "Stagione"],
         index=0,
         horizontal=True,
-        key="listone_view_mode",
+        key="team_detail_subview",
         label_visibility="collapsed",
     )
 
-    work_df = master_df.copy()
-    current_g = detect_current_matchday(work_df)
-    work_df = enrich_classic_stats_columns(work_df, current_g=current_g)
-    if "bug_badge" not in work_df.columns:
-        work_df["bug_badge"] = compute_listone_bugs(work_df)
-    else:
-        work_df["bug_badge"] = work_df["bug_badge"].fillna("").astype(str)
+    sub_slot = st.empty()
+    with sub_slot.container(key=f"team_subview_slot_{sub_view}"):
+        if sub_view == "Prossima":
+            nm_info = profile.get("next_match")
+            c_match, c_pitch = st.columns([1.08, 1.22])
+            with c_match:
+                if nm_info:
+                    g_txt = f"Giornata {nm_info['giornata']}" if nm_info.get("giornata") else "Prossima Giornata"
+                    venue = str(nm_info.get("venue_label", "—"))
+                    opp = str(nm_info.get("opponent", "—"))
+                    dt_str = str(nm_info.get("data_ora", "") or "Data da confermare")
+                    lam_parts: list[str] = []
+                    if nm_info.get("lambda_for") is not None:
+                        lam_parts.append(f"xG {nm_info['lambda_for']:.2f}")
+                    if nm_info.get("lambda_against") is not None:
+                        lam_parts.append(f"xGA {nm_info['lambda_against']:.2f}")
+                    fonte_str = str(nm_info.get("fonte", "") or "").strip()
+                    meta_txt = " · ".join([dt_str, *lam_parts, fonte_str] if fonte_str else [dt_str, *lam_parts])
+                    st.markdown(
+                        '<div class="q-match-banner">'
+                        f'<div class="q-match-kicker">{html.escape(g_txt)} · {html.escape(venue)}</div>'
+                        f'<div class="q-match-title">{html.escape(profile["team_name"])} vs {html.escape(opp)}</div>'
+                        f'<div class="q-match-meta">{html.escape(meta_txt)}</div>'
+                        "</div>",
+                        unsafe_allow_html=True,
+                    )
+                else:
+                    render_empty_state(
+                        "",
+                        "Prossima partita non disponibile",
+                        "Nessuna gara trovata per questa squadra nel calendario matchup attivo.",
+                    )
 
-    if selected_view == view_compare:
-        _render_player_comparison_view(work_df=work_df, current_g=current_g, is_demo_mode=is_demo_mode)
-        return
+                render_oled_kpi_grid(
+                    [
+                        {"label": "Modulo", "value": str(pxi["module"])},
+                        {"label": "xFM XI", "value": f"{float(pxi['total_xfm']):.1f}"},
+                        {"label": "Tit. Media", "value": f"{float(pxi['avg_titolarita_pct']):.0f}%"},
+                    ],
+                    cols=3,
+                )
 
-    st.subheader("📊 Listone Dinamico Classic")
+                top_sc = stats.get("top_scorer")
+                top_ov = stats.get("top_overall")
+                render_oled_kpi_grid(
+                    [
+                        {
+                            "label": "Top Overall",
+                            "value": f"{top_ov['overall']:.1f}" if top_ov else "—",
+                            "sub": str(top_ov["nome"]) if top_ov else "",
+                        },
+                        {
+                            "label": "Capocannoniere",
+                            "value": str(top_sc["gol"]) if top_sc else "—",
+                            "sub": str(top_sc["nome"]) if top_sc else "",
+                        },
+                    ],
+                    cols=2,
+                )
 
-    # Riga 1: filtri principali + Budget Asta
-    c1, c2, c3, c4, c5 = st.columns([0.85, 1.15, 1.45, 1.05, 1.05])
-    with c1:
+            with c_pitch:
+                render_dark_tactical_pitch(
+                    starters_by_role=pxi["starters_by_role"],
+                    subtitle=f"xFM TOT {float(pxi['total_xfm']):.2f}",
+                    formation_str=str(pxi["module"]),
+                    total_xfm=float(pxi["total_xfm"]),
+                )
+
+        elif sub_view == "Rosa":
+            roster_by_role = profile["roster_by_role"]
+            for role_code in ROLE_ORDER:
+                players = roster_by_role.get(role_code, [])
+                if not players:
+                    continue
+                render_role_group_header(role_code, len(players))
+                rows_html: list[str] = []
+                for p in players:
+                    badges: list[str] = []
+                    if p.get("rigorista_badge"):
+                        badges.append("RIG")
+                    if p.get("is_unavailable"):
+                        badges.append("IND")
+                    rows_html.append(
+                        build_scout_player_row_html(
+                            nome=str(p["nome"]),
+                            ruolo=str(p["ruolo"]),
+                            squadra=str(p["squadra"]),
+                            stat1_label="xFM",
+                            stat1_val=f"{float(p['xfm']):.2f}",
+                            stat2_label="TIT%",
+                            stat2_val=f"{float(p['titolarita_pct']):.0f}%",
+                            main_val=f"{float(p['overall']):.1f}",
+                            main_label="OVERALL",
+                            badges=badges,
+                        )
+                    )
+                render_scout_player_list(rows_html)
+
+        else:  # Stagione
+            cs_val = stats["clean_sheet"]
+            render_oled_kpi_grid(
+                [
+                    {"label": "Gol fatti", "value": str(stats["gol_fatti"]), "sub": f"{stats['giornate_giocate']} giornate"},
+                    {"label": "Gol subiti", "value": str(stats["gol_subiti"]), "sub": "Somma Gs portieri"},
+                    {
+                        "label": "Clean sheet",
+                        "value": str(cs_val) if cs_val is not None else "—",
+                        "sub": "Da voti reali" if cs_val is not None else "Storico voti assente",
+                    },
+                    {"label": "GF / partita", "value": f"{float(stats['gf_per_partita']):.2f}"},
+                    {"label": "GS / partita", "value": f"{float(stats['gs_per_partita']):.2f}"},
+                    {"label": "xFM media", "value": f"{float(stats['xfm_media']):.2f}", "sub": "Giocatori con PV > 0"},
+                ],
+                cols=3,
+            )
+            if not stats.get("has_voti_history"):
+                st.caption(
+                    "Nota: i Clean Sheet sono mostrati solo quando sono presenti i voti reali giornata per giornata "
+                    "in `voti_giornate/` (in Demo Mode non vengono inventati valori)."
+                )
+
+
+def _render_players_view(
+    work_df: pd.DataFrame,
+    master_df: pd.DataFrame,
+    all_rostered_names: set[str],
+    default_budget: int,
+    changelog_path: Path | str | None,
+    is_demo_mode: bool,
+    current_g: int,
+) -> None:
+    """Renderizza la vista Calciatori (Scout Mode OLED / Tabella) in isolamento DOM."""
+    # ------------------------------------------------------------------
+    # Vista Calciatori (Scout Mode OLED) — layout 2 righe anti-clipping
+    # ------------------------------------------------------------------
+    _render_role_dot_legend()
+
+    c_search, c_role, c_sort = st.columns([2.0, 0.9, 1.15])
+    with c_search:
+        search_query = st.text_input(
+            "Cerca giocatore",
+            placeholder="Nome giocatore...",
+            key="listone_search",
+        )
+    with c_role:
         role_filter = st.selectbox(
             "Ruolo",
             options=["Tutti", *ROLE_ORDER],
             index=0,
             key="listone_role_filter",
         )
-    with c2:
-        teams_list = ["Tutte"] + sorted(work_df["Squadra"].dropna().astype(str).unique().tolist())
-        team_filter = st.selectbox(
-            "Squadra Serie A",
-            options=teams_list,
+    with c_sort:
+        sort_choice = st.selectbox(
+            "Ordina per",
+            options=list(SORT_OPTIONS.keys()),
             index=0,
-            key="listone_team_filter",
-        )
-    with c3:
-        search_query = st.text_input(
-            "Cerca giocatore",
-            placeholder="Es. Dimarco, Pulisic, Moretti...",
-            key="listone_search",
-        )
-    with c4:
-        max_pv = int(work_df["PV"].max()) if not work_df.empty else 13
-        min_pv = st.slider(
-            "PV minime",
-            min_value=0,
-            max_value=max(max_pv, 1),
-            value=0,
-            key="listone_min_pv",
-        )
-    with c5:
-        budget_asta = st.number_input(
-            "Budget Asta Lega",
-            min_value=100,
-            max_value=2000,
-            value=int(default_budget) if default_budget > 0 else 500,
-            step=50,
-            help="Scala dinamicamente Prezzo Asta (PCA Classic) e Max Bid (+15%).",
-            key="listone_budget_asta",
+            key="listone_sort_by",
+            help="Under/Over-perf ordina dal valore più basso (migliori Buy-Low in cima).",
         )
 
-    # Pre-calcolo prezzi scalati per lo slider fascia prezzo
-    work_df = scale_auction_prices(work_df, budget_asta=int(budget_asta), base_budget=500)
-    max_pca_scaled = max(10, int(round(float(work_df["Prezzo Asta (cr)"].max() or 100))))
-
-    # Riga 2: Stato Lega, Tag Rapidi e Fascia Prezzo PCA
-    f1, f2, f3 = st.columns([1.15, 1.85, 1.25])
+    f1, f2, f3, f4 = st.columns([1.0, 1.0, 1.25, 1.2])
     with f1:
+        stat_1_choice = st.selectbox(
+            "Stat 1",
+            options=list(SCOUT_STAT_CHOICES),
+            index=0,  # FM
+            key="scout_stat_1",
+        )
+    with f2:
+        stat_2_choice = st.selectbox(
+            "Stat 2",
+            options=list(SCOUT_STAT_CHOICES),
+            index=1,  # Gol/Ass
+            key="scout_stat_2",
+        )
+    with f3:
         league_status = st.selectbox(
             "Stato Lega",
             options=["Tutti", "🟢 Solo Svincolati", "🔒 Già nelle Rose"],
@@ -420,23 +690,63 @@ def render_tab_listone(
             disabled=not bool(all_rostered_names),
             key="listone_league_status",
         )
-    with f2:
-        quick_tags = st.multiselect(
-            "Tag Rapidi",
-            options=list(QUICK_TAG_OPTIONS),
-            default=[],
-            placeholder="Filtra per Rigoristi, Bug di Listone, Occasioni...",
-            key="listone_quick_tags",
+    with f4:
+        teams_list = ["Tutte"] + sorted(work_df["Squadra"].dropna().astype(str).unique().tolist())
+        team_filter = st.selectbox(
+            "Squadra",
+            options=teams_list,
+            index=0,
+            key="listone_team_filter",
         )
-    with f3:
-        price_range = st.slider(
-            "Fascia Prezzo (PCA cr)",
-            min_value=0,
-            max_value=max_pca_scaled,
-            value=(0, max_pca_scaled),
-            step=1,
-            key="listone_price_range",
-        )
+
+    quick_tags = st.multiselect(
+        "Tag Rapidi",
+        options=list(QUICK_TAG_OPTIONS),
+        default=[],
+        placeholder="Filtra per Rigoristi, Bug di Listone, Occasioni, Diffidati...",
+        key="listone_quick_tags",
+    )
+
+    # Pre-calcolo prezzi scalati + filtri numerici in expander compatto
+    default_budget_val = int(default_budget) if default_budget > 0 else 500
+    budget_asta = int(st.session_state.get("listone_budget_asta", default_budget_val))
+    work_df_preview = scale_auction_prices(work_df, budget_asta=budget_asta, base_budget=500)
+    max_pca_scaled = max(10, int(round(float(work_df_preview["Prezzo Asta (cr)"].max() or 100))))
+
+    with st.expander("Filtri avanzati (PV minime, Budget Asta, Fascia Prezzo)", expanded=False):
+        a1, a2, a3 = st.columns([1.0, 1.0, 1.5])
+        with a1:
+            max_pv = int(work_df["PV"].max()) if not work_df.empty else 13
+            min_pv = st.slider(
+                "PV minime",
+                min_value=0,
+                max_value=max(max_pv, 1),
+                value=0,
+                key="listone_min_pv",
+            )
+        with a2:
+            budget_asta = int(
+                st.number_input(
+                    "Budget Asta Lega",
+                    min_value=100,
+                    max_value=2000,
+                    value=default_budget_val,
+                    step=50,
+                    help="Scala dinamicamente Prezzo Asta (PCA Classic) e Max Bid (+15%).",
+                    key="listone_budget_asta",
+                )
+            )
+        with a3:
+            price_range = st.slider(
+                "Fascia Prezzo (PCA cr)",
+                min_value=0,
+                max_value=max_pca_scaled,
+                value=(0, max_pca_scaled),
+                step=1,
+                key="listone_price_range",
+            )
+
+    work_df = scale_auction_prices(work_df, budget_asta=int(budget_asta), base_budget=500)
 
     # Applicazione filtri
     filtered = work_df.copy()
@@ -473,7 +783,7 @@ def render_tab_listone(
             for st_i, sp_i in zip(filtered["stato_infermeria"], stops_s)
         ]
     else:
-        filtered["Infermeria"] = "✅"
+        filtered["Infermeria"] = "OK"
     filtered["Titolarità"] = (
         filtered["titolarita_tag"].astype(str)
         if "titolarita_tag" in filtered.columns
@@ -486,12 +796,11 @@ def render_tab_listone(
     )
     filtered["Badge"] = filtered["bug_badge"].fillna("").astype(str)
     filtered["Diff."] = (
-        filtered["diffidato"].astype(bool).map(lambda d: "🟨" if d else "")
+        filtered["diffidato"].astype(bool).map(lambda d: "DIFF" if d else "")
         if "diffidato" in filtered.columns
         else ""
     )
 
-    # Filtro Tag Rapidi (logica OR tra tag selezionati per esplorazione agile)
     if quick_tags and not filtered.empty:
         tag_mask = pd.Series(False, index=filtered.index)
         if "🎯 Rigoristi" in quick_tags:
@@ -512,60 +821,43 @@ def render_tab_listone(
             tag_mask = tag_mask | (filtered["stato_infermeria"].astype(str) != STATO_DISPONIBILE)
         filtered = filtered[tag_mask]
 
-    filtered = filtered.sort_values(by=["Overall", "xFM"], ascending=[False, False]).reset_index(drop=True)
+    sort_col, sort_asc, main_lbl = SORT_OPTIONS[sort_choice]
+    if sort_col not in filtered.columns:
+        sort_col, sort_asc, main_lbl = "Overall", False, "OVERALL"
+    filtered = filtered.sort_values(
+        by=[sort_col, "Overall"] if sort_col != "Overall" else ["Overall", "xFM"],
+        ascending=[sort_asc, False] if sort_col != "Overall" else [False, False],
+        na_position="last",
+    ).reset_index(drop=True)
 
-    # KPI riepilogativi
+    # KPI riepilogativi OLED
     pen_cnt = int((filtered["Rigorista"].astype(str).str.strip() != "").sum()) if not filtered.empty else 0
     bug_cnt = int(filtered["Badge"].astype(str).str.contains("⚡ Bug", regex=False).sum()) if not filtered.empty else 0
     val_cnt = int(filtered["Badge"].astype(str).str.contains("💎", regex=False).sum()) if not filtered.empty else 0
-    inj_cnt = (
-        int((filtered["stato_infermeria"].astype(str) != STATO_DISPONIBILE).sum())
-        if (not filtered.empty and "stato_infermeria" in filtered.columns)
-        else 0
-    )
     if not filtered.empty:
-        top_ov = filtered.iloc[0]
+        top_ov = filtered.sort_values("Overall", ascending=False).iloc[0]
         top_xfm = filtered.sort_values("xFM", ascending=False).iloc[0]
         top_ov_val = f"{float(top_ov['Overall']):.1f}"
-        top_ov_delta = f"{top_ov['Nome']} ({top_ov['Squadra']})"
+        top_ov_sub = f"{top_ov['Nome']} ({top_ov['Squadra']})"
         top_xfm_val = f"{float(top_xfm['xFM']):.2f}"
-        top_xfm_delta = f"{top_xfm['Nome']} ({top_xfm['Squadra']})"
+        top_xfm_sub = f"{top_xfm['Nome']} ({top_xfm['Squadra']})"
     else:
-        top_ov_val, top_ov_delta = "—", "Nessun giocatore"
-        top_xfm_val, top_xfm_delta = "—", "Nessun giocatore"
+        top_ov_val, top_ov_sub = "—", "Nessun giocatore"
+        top_xfm_val, top_xfm_sub = "—", "Nessun giocatore"
 
-    render_kpi_row(
+    render_oled_kpi_grid(
         [
-            {
-                "label": "Giocatori Filtrati",
-                "value": f"{len(filtered)} / {len(master_df)}",
-                "delta": f"{league_status} · Budget {int(budget_asta)} cr",
-                "accent": "cyan",
-            },
-            {
-                "label": "Top Overall",
-                "value": top_ov_val,
-                "delta": top_ov_delta,
-                "accent": "emerald",
-            },
-            {
-                "label": "Top xFM",
-                "value": top_xfm_val,
-                "delta": top_xfm_delta,
-                "accent": "amber",
-            },
-            {
-                "label": "Bug & Segnali",
-                "value": f"⚡ {bug_cnt} · 💎 {val_cnt}",
-                "delta": f"🎯 {pen_cnt} rig. · 🏥 {inj_cnt} indisp.",
-                "accent": "emerald" if (bug_cnt + val_cnt) > 0 else "slate",
-            },
-        ]
+            {"label": "Giocatori Filtrati", "value": f"{len(filtered)}", "sub": f"su {len(master_df)} · Budget {budget_asta} cr"},
+            {"label": "Top Overall", "value": top_ov_val, "sub": top_ov_sub},
+            {"label": "Top xFM", "value": top_xfm_val, "sub": top_xfm_sub},
+            {"label": "Bug / Valore", "value": f"{bug_cnt} / {val_cnt}", "sub": f"{pen_cnt} rigoristi"},
+        ],
+        cols=4,
     )
 
     if filtered.empty:
         render_empty_state(
-            "🔍",
+            "",
             "Nessun giocatore trovato",
             "Prova ad allargare i filtri su ruolo, stato lega, tag rapidi o fascia prezzo.",
         )
@@ -578,21 +870,29 @@ def render_tab_listone(
         export_df = filtered[available_cols].copy()
         csv_bytes = export_df.to_csv(index=False).encode("utf-8")
 
-        cap_col, tog_col, exp_col = st.columns([2.25, 1.15, 1.05])
-        with cap_col:
-            st.caption(
-                "⚡ **Bug** (D/C offensivi) · 💎 **Valore** (Buy-Low `OV ≥ 70`) · 🎯 Rig. · 🟨 Diff. · 🏥 Inferm."
+        mode_col, extra_col, exp_col = st.columns([1.85, 1.15, 0.95])
+        with mode_col:
+            display_mode = st.radio(
+                "Modalità visualizzazione",
+                options=["Vista Card Scout", "Vista Tabella"],
+                index=0,
+                horizontal=True,
+                key="listone_display_mode",
+                label_visibility="collapsed",
             )
-        with tog_col:
-            show_all_cols = st.toggle(
-                "Tutte le colonne",
-                value=False,
-                key="listone_show_all_cols",
-                help="Attiva per visualizzare anche MV, xMV, xPV, Forma, Trend, FIA, storico e PMA.",
-            )
+        with extra_col:
+            show_all_cols = False
+            if display_mode == "Vista Tabella":
+                show_all_cols = st.toggle(
+                    "Tutte le colonne",
+                    value=False,
+                    key="listone_show_all_cols",
+                )
+            else:
+                st.caption(f"Ordinato per **{sort_choice}** · {SCOUT_PAGE_SIZE} per pagina")
         with exp_col:
             st.download_button(
-                "📥 Esporta CSV",
+                "Esporta CSV",
                 data=csv_bytes,
                 file_name="listone_filtrato.csv",
                 mime="text/csv",
@@ -600,123 +900,144 @@ def render_tab_listone(
                 width="stretch",
             )
 
-        compact_cols = [c for c in LISTONE_COMPACT_COLS if c in filtered.columns]
-        if role_filter == "P":
-            compact_cols = ["Gs" if c == "Gol" else c for c in compact_cols if c != "Ass"]
-            compact_cols = [c for c in compact_cols if c in filtered.columns]
-        table_source_cols = available_cols if show_all_cols else compact_cols
-        table_df = filtered[table_source_cols].copy()
-        if "R" in table_df.columns:
-            table_df["R"] = table_df["R"].astype(str).map(lambda r: ROLE_PILL_LABELS.get(r, r))
+        if display_mode == "Vista Card Scout":
+            total_rows = len(filtered)
+            total_pages = max(1, math.ceil(total_rows / SCOUT_PAGE_SIZE))
+            cur_page = int(st.session_state.get("scout_page_num", 1))
+            if cur_page < 1 or cur_page > total_pages:
+                cur_page = 1
+                st.session_state["scout_page_num"] = 1
 
-        style_format_all = {
-            "Prezzo Asta (cr)": "{:.1f}",
-            "Max Bid (+15%)": "{:.1f}",
-            "xFM": "{:.2f}",
-            "FM": "{:.2f}",
-            "Under/Over": "{:+.2f}",
-            "xMV": "{:.2f}",
-            "MV": "{:.2f}",
-            "xPV": "{:.1f}",
-            "Trend": "{:+.2f}",
-            "FIA": "{:+.2f}",
-            "hMV": "{:.2f}",
-            "hFM": "{:.2f}",
-            "PMA Classic": "{:.1f}",
-        }
-        style_fmt = {k: v for k, v in style_format_all.items() if k in table_df.columns}
-        styled = table_df.style
-        if "Under/Over" in table_df.columns:
-            styled = styled.map(_style_under_over, subset=["Under/Over"])
-        if "Trend" in table_df.columns:
-            styled = styled.map(_style_trend, subset=["Trend"])
-        styled = styled.format(style_fmt, na_rep="-")
+            start_idx = (cur_page - 1) * SCOUT_PAGE_SIZE
+            end_idx = min(start_idx + SCOUT_PAGE_SIZE, total_rows)
+            page_df = filtered.iloc[start_idx:end_idx]
 
-        st.dataframe(
-            styled,
-            hide_index=True,
-            height=450,
-            width="stretch",
-            column_config={
-                "R": st.column_config.TextColumn("Ruolo", width="small"),
-                "Badge": st.column_config.TextColumn("Segnale", help="⚡ Bug di Listone / 💎 Valore"),
-                "Overall": st.column_config.ProgressColumn(
-                    "Overall",
-                    min_value=40.0,
-                    max_value=99.0,
-                    format="%.1f",
-                    help="Indice Algo Classic 40–99",
-                ),
-                "Prezzo Asta (cr)": st.column_config.NumberColumn(
-                    "Prezzo Asta",
-                    help=f"PCA Classic scalato su budget {int(budget_asta)} crediti",
-                ),
-                "Max Bid (+15%)": st.column_config.NumberColumn(
-                    "Max Bid",
-                    help="Tetto massimo consigliato (+15% sopra Prezzo Asta)",
-                ),
-                "Under/Over": st.column_config.NumberColumn("Buy/Sell Δ", help="FM - xFM (negativo = Buy-Low)"),
-                "PV/G": st.column_config.TextColumn("PV", help="Partite a voto / giornate giocate"),
-                "Tit%": st.column_config.NumberColumn("Tit%", format="%.0f%%", help="Percentuale titolarità stimata"),
-                "Gol": st.column_config.NumberColumn("Gol", format="%d", help="Gol segnati (Gf)"),
-                "Ass": st.column_config.NumberColumn("Ass", format="%d", help="Assist"),
-                "Amm": st.column_config.NumberColumn("Amm", format="%d", help="Ammonizioni"),
-                "Esp": st.column_config.NumberColumn("Esp", format="%d", help="Espulsioni"),
-                "Gs": st.column_config.NumberColumn("Gs", format="%d", help="Gol subiti (portieri)"),
-                "xPV": st.column_config.NumberColumn("Pres. Attese", help="Presenze attese su 38 giornate"),
-                "Forma": st.column_config.ProgressColumn(
-                    "Forma",
-                    min_value=0.0,
-                    max_value=100.0,
-                    format="%.1f",
-                    help="EMA ultime 5 partite (0–100 intra-ruolo)",
-                ),
-                "FIA": st.column_config.NumberColumn("Impatto Allen.", help="Fattore Impatto Allenatore"),
-                "hMV": st.column_config.NumberColumn("Storico MV"),
-                "hFM": st.column_config.NumberColumn("Storico FM"),
-                "PMA Classic": st.column_config.NumberColumn("PMA", help="Prezzo Medio Aste"),
-            },
-        )
+            selected_focus = str(st.session_state.get("listone_trend_player", "") or "")
+            rows_html: list[str] = []
+            for rec in page_df.to_dict(orient="records"):
+                s1_lbl, s1_val = _format_scout_stat(rec, stat_1_choice)
+                s2_lbl, s2_val = _format_scout_stat(rec, stat_2_choice)
+                m_val, m_lbl = _format_main_metric(rec, sort_col, main_lbl)
+                rows_html.append(
+                    build_scout_player_row_html(
+                        nome=str(rec.get("Nome", "—")),
+                        ruolo=str(rec.get("R", "")),
+                        squadra=str(rec.get("Squadra", "—")),
+                        stat1_label=s1_lbl,
+                        stat1_val=s1_val,
+                        stat2_label=s2_lbl,
+                        stat2_val=s2_val,
+                        main_val=m_val,
+                        main_label=m_lbl,
+                        badges=_row_mini_badges(rec),
+                        is_selected=(str(rec.get("Nome", "")) == selected_focus),
+                    )
+                )
+            render_scout_player_list(rows_html)
+
+            if total_pages > 1:
+                p_prev, p_info, p_next = st.columns([0.95, 2.1, 0.95])
+                with p_prev:
+                    if st.button("← Prec.", key="scout_prev_page", disabled=(cur_page <= 1), width="stretch"):
+                        st.session_state["scout_page_num"] = cur_page - 1
+                        st.rerun()
+                with p_info:
+                    st.markdown(
+                        f'<div style="text-align:center; font-size:0.78rem; color:#8B92A0; padding-top:0.45rem;">'
+                        f"Pagina <strong style='color:#FFFFFF;'>{cur_page}</strong> / {total_pages} "
+                        f"({start_idx + 1}–{end_idx} di {total_rows})"
+                        f"</div>",
+                        unsafe_allow_html=True,
+                    )
+                with p_next:
+                    if st.button("Succ. →", key="scout_next_page", disabled=(cur_page >= total_pages), width="stretch"):
+                        st.session_state["scout_page_num"] = cur_page + 1
+                        st.rerun()
+        else:
+            compact_cols = [c for c in LISTONE_COMPACT_COLS if c in filtered.columns]
+            if role_filter == "P":
+                compact_cols = ["Gs" if c == "Gol" else c for c in compact_cols if c != "Ass"]
+                compact_cols = [c for c in compact_cols if c in filtered.columns]
+            table_source_cols = available_cols if show_all_cols else compact_cols
+            table_df = filtered[table_source_cols].copy()
+
+            style_format_all = {
+                "Prezzo Asta (cr)": "{:.1f}",
+                "Max Bid (+15%)": "{:.1f}",
+                "xFM": "{:.2f}",
+                "FM": "{:.2f}",
+                "Under/Over": "{:+.2f}",
+                "xMV": "{:.2f}",
+                "MV": "{:.2f}",
+                "xPV": "{:.1f}",
+                "Trend": "{:+.2f}",
+                "FIA": "{:+.2f}",
+                "hMV": "{:.2f}",
+                "hFM": "{:.2f}",
+                "PMA Classic": "{:.1f}",
+            }
+            style_fmt = {k: v for k, v in style_format_all.items() if k in table_df.columns}
+            styled = table_df.style
+            if "Under/Over" in table_df.columns:
+                styled = styled.map(_style_under_over, subset=["Under/Over"])
+            if "Trend" in table_df.columns:
+                styled = styled.map(_style_trend, subset=["Trend"])
+            styled = styled.format(style_fmt, na_rep="-")
+
+            st.dataframe(
+                styled,
+                hide_index=True,
+                height=460,
+                width="stretch",
+                column_config={
+                    "R": st.column_config.TextColumn("R", width="small"),
+                    "Badge": st.column_config.TextColumn("Segnale"),
+                    "Overall": st.column_config.ProgressColumn("Overall", min_value=40.0, max_value=99.0, format="%.1f"),
+                    "Prezzo Asta (cr)": st.column_config.NumberColumn("Prezzo Asta"),
+                    "Max Bid (+15%)": st.column_config.NumberColumn("Max Bid"),
+                    "Under/Over": st.column_config.NumberColumn("Buy/Sell Δ"),
+                    "PV/G": st.column_config.TextColumn("PV"),
+                    "Tit%": st.column_config.NumberColumn("Tit%", format="%.0f%%"),
+                    "Gol": st.column_config.NumberColumn("Gol", format="%d"),
+                    "Ass": st.column_config.NumberColumn("Ass", format="%d"),
+                    "Amm": st.column_config.NumberColumn("Amm", format="%d"),
+                    "Esp": st.column_config.NumberColumn("Esp", format="%d"),
+                    "Gs": st.column_config.NumberColumn("Gs", format="%d"),
+                    "xPV": st.column_config.NumberColumn("Pres. Attese"),
+                    "Forma": st.column_config.ProgressColumn("Forma", min_value=0.0, max_value=100.0, format="%.1f"),
+                    "FIA": st.column_config.NumberColumn("Impatto Allen."),
+                    "hMV": st.column_config.NumberColumn("Storico MV"),
+                    "hFM": st.column_config.NumberColumn("Storico FM"),
+                    "PMA Classic": st.column_config.NumberColumn("PMA"),
+                },
+            )
 
         # ------------------------------------------------------------------
-        # Scheda Trend Stagionale Giocatore + Ranking di Ruolo
+        # Player Card OLED + Trend Stagionale Giocatore & Ranking di Ruolo
         # ------------------------------------------------------------------
         st.divider()
-        st.markdown("### 📈 Trend Stagionale Giocatore & Ranking di Ruolo")
+        st.markdown("### Trend Stagionale Giocatore & Ranking di Ruolo")
         trend_opts = filtered["Nome"].astype(str).tolist()
-        t_sel_col, t_info_col = st.columns([1.4, 2.2])
+        if st.session_state.get("listone_trend_player") not in trend_opts:
+            st.session_state["listone_trend_player"] = trend_opts[0]
+        t_sel_col, t_info_col = st.columns([1.35, 2.25])
         with t_sel_col:
             selected_player_nm = st.selectbox(
-                "Seleziona giocatore",
+                "Apri scheda giocatore",
                 options=trend_opts,
-                index=0,
                 key="listone_trend_player",
             )
         sel_row = filtered[filtered["Nome"].astype(str) == selected_player_nm].iloc[0]
         rank_pos, rank_tot, role_plural = compute_player_role_rank(work_df, selected_player_nm)
 
         with t_info_col:
-            render_kpi_row(
+            render_oled_kpi_grid(
                 [
-                    {
-                        "label": "Ranking di Ruolo",
-                        "value": f"#{rank_pos} / {rank_tot}",
-                        "delta": role_plural,
-                        "accent": "emerald",
-                    },
-                    {
-                        "label": "Overall / xFM",
-                        "value": f"{float(sel_row['Overall']):.1f} · {float(sel_row['xFM']):.2f}",
-                        "delta": f"FM reale: {float(sel_row['FM']):.2f} ({sel_row['Squadra']})",
-                        "accent": "cyan",
-                    },
-                    {
-                        "label": "Trend / Segnale",
-                        "value": f"{float(sel_row.get('Trend', 0.0)):+.2f}",
-                        "delta": str(sel_row.get("Badge") or sel_row.get("Titolarità") or "—"),
-                        "accent": "amber" if float(sel_row.get("Trend", 0.0)) >= 0 else "rose",
-                    },
-                ]
+                    {"label": "Ranking di Ruolo", "value": f"#{rank_pos}/{rank_tot}", "sub": role_plural},
+                    {"label": "Overall", "value": f"{float(sel_row['Overall']):.1f}", "sub": f"xFM {float(sel_row['xFM']):.2f} · FM {float(sel_row['FM']):.2f}"},
+                    {"label": "Trend", "value": f"{float(sel_row.get('Trend', 0.0)):+.2f}", "sub": str(sel_row.get("Titolarità") or "—")},
+                ],
+                cols=3,
             )
 
         voti_df = (
@@ -732,7 +1053,7 @@ def render_tab_listone(
         )
         if trend_df.empty:
             render_empty_state(
-                "📈",
+                "",
                 f"Nessuna presenza a voto per {selected_player_nm}",
                 "Il giocatore ha 0 presenze a voto nella stagione corrente.",
             )
@@ -744,8 +1065,8 @@ def render_tab_listone(
                     y=trend_df["Voto"],
                     mode="lines+markers",
                     name="Voto Puro",
-                    line={"color": "#06B6D4", "width": 2.4},
-                    marker={"size": 7, "color": "#06B6D4"},
+                    line={"color": "#3B82F6", "width": 2.4},
+                    marker={"size": 7, "color": "#3B82F6"},
                 )
             )
             fig_trend.add_trace(
@@ -754,24 +1075,24 @@ def render_tab_listone(
                     y=trend_df["Fantavoto"],
                     mode="lines+markers",
                     name="Fantavoto",
-                    line={"color": "#10B981", "width": 2.8},
-                    marker={"size": 8, "color": "#10B981"},
+                    line={"color": "#22C55E", "width": 2.6},
+                    marker={"size": 7, "color": "#22C55E"},
                 )
             )
             fig_trend.add_hline(
                 y=6.0,
                 line_dash="dot",
-                line_color="rgba(148, 163, 184, 0.45)",
-                annotation_text="Sufficienza (6.0)",
-                annotation_font_color="#94A3B8",
+                line_color="rgba(139, 146, 160, 0.45)",
+                annotation_text="6.0",
+                annotation_font_color="#8B92A0",
             )
             fig_trend.update_layout(
                 xaxis_title="Giornata Serie A",
                 yaxis_title="Voto / Fantavoto",
-                margin={"l": 20, "r": 20, "t": 25, "b": 20},
+                margin={"l": 20, "r": 20, "t": 24, "b": 20},
                 legend={"orientation": "h", "yanchor": "bottom", "y": 1.02, "xanchor": "right", "x": 1},
             )
-            style_plotly_figure(fig_trend, height=310)
+            style_plotly_figure(fig_trend, height=295)
             st.plotly_chart(fig_trend, width="stretch")
             st.caption(
                 "Fonte serie storica: voti reali `voti_giornate/`."
@@ -779,14 +1100,11 @@ def render_tab_listone(
                 else "Fonte serie storica: simulazione coerente con `MV`, `FM`, `Trend` e volatilità (Demo Mode / voti giornata non presenti)."
             )
 
-        # ------------------------------------------------------------------
-        # Grafico Plotly Scatter xFM vs FM con bisettrice FM = xFM (in expander)
-        # ------------------------------------------------------------------
-        with st.expander("📈 Analisi Grafica Buy-Low / Sell-High (xFM vs FM)", expanded=False):
+        with st.expander("Analisi Grafica Buy-Low / Sell-High (xFM vs FM)", expanded=False):
             scatter_df = filtered[filtered["PV"] > 0].copy()
             if scatter_df.empty:
                 render_empty_state(
-                    "📈",
+                    "",
                     "Nessun giocatore con presenze a voto",
                     "Imposta PV minime o filtri differenti per visualizzare lo scatter xFM vs FM.",
                 )
@@ -800,8 +1118,8 @@ def render_tab_listone(
                         x=[min_axis, max_axis],
                         y=[min_axis, max_axis],
                         mode="lines",
-                        name="FM = xFM (Equilibrio)",
-                        line={"color": "#64748B", "dash": "dash", "width": 1.6},
+                        name="FM = xFM",
+                        line={"color": "#525866", "dash": "dash", "width": 1.5},
                         hoverinfo="skip",
                     )
                 )
@@ -820,8 +1138,8 @@ def render_tab_listone(
                             marker={
                                 "size": 9,
                                 "color": ROLE_COLORS[role],
-                                "opacity": 0.88,
-                                "line": {"width": 0.8, "color": "#0B0F19"},
+                                "opacity": 0.90,
+                                "line": {"width": 0.7, "color": "#000000"},
                             },
                             customdata=custom,
                             hovertemplate=(
@@ -837,26 +1155,26 @@ def render_tab_listone(
                 fig.add_annotation(
                     x=max_axis - 0.15,
                     y=min_axis + 0.25,
-                    text="Sotto la bisettrice → BUY-LOW (sfortunati)",
+                    text="BUY-LOW (sfortunati)",
                     showarrow=False,
                     xanchor="right",
-                    font={"color": "#34D399", "size": 12},
+                    font={"color": "#22C55E", "size": 11},
                 )
                 fig.add_annotation(
                     x=min_axis + 0.15,
                     y=max_axis - 0.25,
-                    text="Sopra la bisettrice → SELL-HIGH (overperforming)",
+                    text="SELL-HIGH (overperforming)",
                     showarrow=False,
                     xanchor="left",
-                    font={"color": "#FB7185", "size": 12},
+                    font={"color": "#EF4444", "size": 11},
                 )
                 fig.update_layout(
                     xaxis_title="xFM (FantaMedia Attesa)",
                     yaxis_title="FM (FantaMedia Reale)",
-                    margin={"l": 20, "r": 20, "t": 30, "b": 20},
+                    margin={"l": 20, "r": 20, "t": 28, "b": 20},
                     legend={"orientation": "h", "yanchor": "bottom", "y": 1.02, "xanchor": "right", "x": 1},
                 )
-                style_plotly_figure(fig, height=450)
+                style_plotly_figure(fig, height=430)
                 st.plotly_chart(fig, width="stretch")
 
     # ------------------------------------------------------------------
@@ -864,12 +1182,12 @@ def render_tab_listone(
     # ------------------------------------------------------------------
     st.divider()
     cl_df = load_listone_changelog(changelog_path) if changelog_path is not None else pd.DataFrame()
-    with st.expander(f"📜 Storico Variazioni Listone ({len(cl_df)} eventi)", expanded=False):
+    with st.expander(f"Storico Variazioni Listone ({len(cl_df)} eventi)", expanded=False):
         if cl_df.empty:
             render_empty_state(
-                "📜",
+                "",
                 "Nessuna variazione registrata",
-                "Lo storico si popola automaticamente ad ogni aggiornamento settimanale del listone (`weekly_update.py`).",
+                "Lo storico si popola automaticamente ad ogni aggiornamento settimanale (`weekly_update.py`).",
             )
         else:
             cl_c1, cl_c2 = st.columns([1.4, 1.0])
@@ -910,7 +1228,7 @@ def render_tab_listone(
 
             if cl_view.empty:
                 render_empty_state(
-                    "📜",
+                    "",
                     "Nessuna variazione per i filtri selezionati",
                     "Prova a selezionare 'Tutte' su tipo variazione o data.",
                 )
@@ -924,7 +1242,6 @@ def render_tab_listone(
                         "delta_num": "Delta",
                     }
                 )
-                cl_disp["Ruolo"] = cl_disp["Ruolo"].astype(str).map(lambda r: ROLE_PILL_LABELS.get(r, r))
                 st.dataframe(
                     cl_disp,
                     hide_index=True,
@@ -934,3 +1251,59 @@ def render_tab_listone(
                         "Delta": st.column_config.NumberColumn("Delta", format="%+.2f"),
                     },
                 )
+
+
+def render_tab_listone(
+    master_df: pd.DataFrame,
+    all_rostered_names: set[str],
+    default_budget: int = 500,
+    changelog_path: Path | str | None = DEFAULT_CHANGELOG_PATH,
+    is_demo_mode: bool = False,
+    calendario_path: Path | str = DEFAULT_CALENDARIO_PATH,
+) -> None:
+    """Renderizza la Tab 1 OLED: Calciatori (Card Scout/Tabella), Squadre Serie A, Confronto 1 vs 1."""
+    view_players = "Calciatori"
+    view_teams = "Squadre"
+    view_compare = "Confronto 1 vs 1"
+    selected_view = st.radio(
+        "Vista Listone",
+        options=[view_players, view_teams, view_compare],
+        index=0,
+        horizontal=True,
+        key="listone_view_mode",
+        label_visibility="collapsed",
+    )
+
+    work_df = master_df.copy()
+    current_g = detect_current_matchday(work_df)
+    work_df = enrich_classic_stats_columns(work_df, current_g=current_g)
+    if "bug_badge" not in work_df.columns:
+        work_df["bug_badge"] = compute_listone_bugs(work_df)
+    else:
+        work_df["bug_badge"] = work_df["bug_badge"].fillna("").astype(str)
+
+    view_slug = "cmp" if selected_view == view_compare else ("teams" if selected_view == view_teams else "players")
+    view_slot = st.empty()
+    with view_slot.container(key=f"listone_view_slot_{view_slug}"):
+        if selected_view == view_compare:
+            _render_player_comparison_view(
+                work_df=work_df,
+                current_g=current_g,
+                is_demo_mode=is_demo_mode,
+            )
+        elif selected_view == view_teams:
+            _render_teams_explorer_view(
+                work_df=work_df,
+                calendario_path=calendario_path,
+                is_demo_mode=is_demo_mode,
+            )
+        else:
+            _render_players_view(
+                work_df=work_df,
+                master_df=master_df,
+                all_rostered_names=all_rostered_names,
+                default_budget=default_budget,
+                changelog_path=changelog_path,
+                is_demo_mode=is_demo_mode,
+                current_g=current_g,
+            )

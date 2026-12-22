@@ -179,6 +179,7 @@ from engine.roster_importer import (
 from engine.player_profile import (
     build_player_card_data,
     build_player_matchday_grid,
+    build_serie_a_team_profile,
     compare_two_players,
     enrich_classic_stats_columns,
 )
@@ -327,6 +328,7 @@ __all__ = [
     "enrich_classic_stats_columns",
     "build_player_matchday_grid",
     "build_player_card_data",
+    "build_serie_a_team_profile",
     "compare_two_players",
     "parse_rosters_excel",
     "diff_rosters",
