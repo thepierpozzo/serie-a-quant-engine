@@ -9,10 +9,11 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
-from app.player_card import render_player_card
+from app.player_card import render_player_card, render_player_card_from_data
 from app.ui_theme import (
     ROLE_COLORS,
     ROLE_PILL_LABELS,
+    render_alert_card,
     render_empty_state,
     render_kpi_row,
     style_plotly_figure,
@@ -31,7 +32,7 @@ from engine.listone_changelog import (
     load_listone_changelog,
 )
 from engine.metrics import ROLE_ORDER, compute_listone_bugs, detect_current_matchday
-from engine.player_profile import enrich_classic_stats_columns
+from engine.player_profile import compare_two_players, enrich_classic_stats_columns
 from engine.repair_auction import scale_auction_prices
 
 LISTONE_DISPLAY_COLS: list[str] = [
@@ -113,6 +114,205 @@ def _style_trend(val: Any) -> str:
     return ""
 
 
+def _render_player_comparison_view(
+    work_df: pd.DataFrame,
+    current_g: int,
+    is_demo_mode: bool,
+) -> None:
+    """Renderizza la vista ⚔️ Confronto 1 vs 1 tra due giocatori del listone."""
+    st.subheader("⚔️ Confronto Diretto 1 vs 1")
+
+    if work_df.empty or len(work_df) < 2:
+        render_empty_state(
+            "⚔️",
+            "Giocatori insufficienti per il confronto",
+            "Servono almeno 2 giocatori nel listone per avviare il confronto diretto.",
+        )
+        return
+
+    c_role, c_a, c_b = st.columns([0.85, 1.55, 1.55])
+    with c_role:
+        cmp_role = st.selectbox(
+            "Filtra ruolo (opz.)",
+            options=["Tutti", *ROLE_ORDER],
+            index=0,
+            key="cmp_role_filter",
+        )
+
+    pool_df = work_df.copy()
+    if cmp_role != "Tutti" and "R" in pool_df.columns:
+        pool_df = pool_df[pool_df["R"].astype(str).str.strip().str.upper() == cmp_role]
+    if len(pool_df) < 2:
+        pool_df = work_df.copy()
+        st.info("Meno di 2 giocatori nel ruolo filtrato: mostro l'intero listone.")
+
+    pool_df = pool_df.sort_values(by=["Overall", "xFM"], ascending=[False, False]).reset_index(drop=True)
+    options_names = pool_df["Nome"].astype(str).tolist()
+    labels_by_name: dict[str, str] = {}
+    for rec in pool_df[["Nome", "R", "Squadra", "Overall"]].to_dict(orient="records"):
+        nm = str(rec["Nome"])
+        labels_by_name[nm] = f"[{rec['R']}] {nm} ({rec['Squadra']} · OV {float(rec['Overall']):.1f})"
+
+    if st.session_state.get("cmp_player_a") not in options_names:
+        st.session_state["cmp_player_a"] = options_names[0]
+    if st.session_state.get("cmp_player_b") not in options_names:
+        st.session_state["cmp_player_b"] = options_names[1] if len(options_names) > 1 else options_names[0]
+
+    with c_a:
+        sel_a = st.selectbox(
+            "Giocatore A",
+            options=options_names,
+            format_func=lambda nm: labels_by_name.get(nm, nm),
+            key="cmp_player_a",
+        )
+    with c_b:
+        sel_b = st.selectbox(
+            "Giocatore B",
+            options=options_names,
+            format_func=lambda nm: labels_by_name.get(nm, nm),
+            key="cmp_player_b",
+        )
+
+    voti_df = (
+        pd.DataFrame()
+        if is_demo_mode
+        else _load_voti_giornate_cached(str(DEFAULT_VOTI_DIR))
+    )
+    cmp_res = compare_two_players(work_df, player_a=sel_a, player_b=sel_b, voti_df=voti_df)
+    card_a = cmp_res["player_a"]
+    card_b = cmp_res["player_b"]
+    verdict = cmp_res["verdict"]
+    wins = cmp_res["wins"]
+
+    if not cmp_res["same_role"]:
+        st.info(
+            f"Confronto cross-ruolo (**{card_a['ruolo']}** vs **{card_b['ruolo']}**): "
+            "`Overall` e `Forma` sono normalizzati intra-ruolo; `xFM`, `Gol`, `Assist` e `Gs` riflettono ruoli diversi."
+        )
+
+    # 1. Player Card KPI + Griglie Presenze affiancate
+    col_card_a, col_card_b = st.columns(2)
+    with col_card_a:
+        render_player_card_from_data(card_a)
+    with col_card_b:
+        render_player_card_from_data(card_b)
+
+    # 2. Box Verdetto sintetico
+    render_kpi_row(
+        [
+            {
+                "label": "Titolarità & Sicurezza",
+                "value": str(verdict["safety_winner_name"]),
+                "delta": str(verdict["safety_text"]).replace("**", ""),
+                "accent": "emerald" if verdict["safety_winner"] == "A" else ("cyan" if verdict["safety_winner"] == "B" else "slate"),
+            },
+            {
+                "label": "Upside & Bonus",
+                "value": str(verdict["upside_winner_name"]),
+                "delta": str(verdict["upside_text"]).replace("**", ""),
+                "accent": "emerald" if verdict["upside_winner"] == "A" else ("cyan" if verdict["upside_winner"] == "B" else "slate"),
+            },
+            {
+                "label": "Verdetto Complessivo",
+                "value": str(verdict["overall_winner_name"]),
+                "delta": f"Metriche vinte: {wins['A']} - {wins['B']} ({wins['tie']} pari)",
+                "accent": "emerald" if verdict["overall_winner"] == "A" else ("cyan" if verdict["overall_winner"] == "B" else "amber"),
+            },
+        ]
+    )
+    render_alert_card(
+        severity="🟢" if verdict["overall_winner"] in ("A", "B") else "🟡",
+        title=f"Verdetto 1 vs 1 — {card_a['nome']} vs {card_b['nome']}",
+        detail=str(verdict["summary"]),
+    )
+
+    # 3. Radar Chart comparativo + Tabella Diff
+    col_chart, col_diff = st.columns([1.05, 1.25])
+    with col_chart:
+        st.markdown("#### Profilo Comparativo Normalizzato (0–100)")
+        prof = cmp_res["normalized_profile"]
+        cats = [str(item["axis"]) for item in prof]
+        vals_a = [float(item["a"]) for item in prof]
+        vals_b = [float(item["b"]) for item in prof]
+        cats_closed = cats + [cats[0]]
+
+        fig_cmp = go.Figure()
+        fig_cmp.add_trace(
+            go.Scatterpolar(
+                r=vals_a + [vals_a[0]],
+                theta=cats_closed,
+                fill="toself",
+                name=card_a["nome"],
+                line={"color": "#10B981", "width": 2.8},
+                fillcolor="rgba(16, 185, 129, 0.22)",
+            )
+        )
+        fig_cmp.add_trace(
+            go.Scatterpolar(
+                r=vals_b + [vals_b[0]],
+                theta=cats_closed,
+                fill="toself",
+                name=card_b["nome"],
+                line={"color": "#06B6D4", "width": 2.8},
+                fillcolor="rgba(6, 182, 212, 0.20)",
+            )
+        )
+        fig_cmp.update_layout(
+            polar={"radialaxis": {"visible": True, "range": [0, 100]}},
+            margin={"l": 45, "r": 45, "t": 30, "b": 30},
+            legend={"orientation": "h", "yanchor": "bottom", "y": -0.18, "xanchor": "center", "x": 0.5},
+        )
+        style_plotly_figure(fig_cmp, height=420)
+        st.plotly_chart(fig_cmp, width="stretch")
+
+    with col_diff:
+        st.markdown("#### Tabella Diff Metrica per Metrica")
+        name_a = card_a["nome"]
+        name_b = card_b["nome"]
+        diff_rows = [
+            {
+                "Metrica": m["label"],
+                name_a: m["display_a"],
+                name_b: m["display_b"],
+                "Delta (A−B)": m["delta_display"],
+                "Vincitore": (
+                    f"🟢 {m['winner_name']}"
+                    if m["winner"] == "A"
+                    else (
+                        f"🔵 {m['winner_name']}"
+                        if m["winner"] == "B"
+                        else ("⚪ Pari" if m["winner"] == "tie" else "— N/D")
+                    )
+                ),
+            }
+            for m in cmp_res["metrics"]
+        ]
+        diff_df = pd.DataFrame(diff_rows)
+
+        def _highlight_winner(row: pd.Series) -> list[str]:
+            w = str(row["Vincitore"])
+            styles = [""] * len(row)
+            if w.startswith("🟢"):
+                styles[1] = "background-color: rgba(16, 185, 129, 0.16); color: #6EE7B7; font-weight: 700;"
+                styles[4] = "color: #6EE7B7; font-weight: 700;"
+            elif w.startswith("🔵"):
+                styles[2] = "background-color: rgba(6, 182, 212, 0.16); color: #67E8F9; font-weight: 700;"
+                styles[4] = "color: #67E8F9; font-weight: 700;"
+            return styles
+
+        styled_diff = diff_df.style.apply(_highlight_winner, axis=1)
+        st.dataframe(
+            styled_diff,
+            hide_index=True,
+            height=470,
+            width="stretch",
+        )
+        st.caption(
+            f"Nota: `Volatilità (σ FM)`{', `Gol Subiti (Gs)`' if card_a['ruolo'] == 'P' or card_b['ruolo'] == 'P' else ''} "
+            "premia il valore **più basso** (maggiore costanza / meno gol subiti)."
+        )
+
+
 def render_tab_listone(
     master_df: pd.DataFrame,
     all_rostered_names: set[str],
@@ -120,8 +320,17 @@ def render_tab_listone(
     changelog_path: Path | str | None = DEFAULT_CHANGELOG_PATH,
     is_demo_mode: bool = False,
 ) -> None:
-    """Renderizza la Tab 1: filtri avanzati, Bug di Listone, export CSV, trend giocatore, scatter e changelog."""
-    st.subheader("📊 Listone Dinamico Classic")
+    """Renderizza la Tab 1: Listone dinamico (o vista Confronto 1 vs 1)."""
+    view_listone = "📋 Listone & Analisi"
+    view_compare = "⚔️ Confronto 1 vs 1"
+    selected_view = st.radio(
+        "Vista Listone",
+        options=[view_listone, view_compare],
+        index=0,
+        horizontal=True,
+        key="listone_view_mode",
+        label_visibility="collapsed",
+    )
 
     work_df = master_df.copy()
     current_g = detect_current_matchday(work_df)
@@ -130,6 +339,12 @@ def render_tab_listone(
         work_df["bug_badge"] = compute_listone_bugs(work_df)
     else:
         work_df["bug_badge"] = work_df["bug_badge"].fillna("").astype(str)
+
+    if selected_view == view_compare:
+        _render_player_comparison_view(work_df=work_df, current_g=current_g, is_demo_mode=is_demo_mode)
+        return
+
+    st.subheader("📊 Listone Dinamico Classic")
 
     # Riga 1: filtri principali + Budget Asta
     c1, c2, c3, c4, c5 = st.columns([0.85, 1.15, 1.45, 1.05, 1.05])

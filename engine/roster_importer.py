@@ -1171,3 +1171,142 @@ def set_team_untouchables(
     updated["intoccabili"] = untouch_map
     updated["source_updated_at"] = round(time.time(), 3)
     return updated
+
+
+def apply_trade_to_rosters(
+    rosters_data: dict[str, Any],
+    team_a: str,
+    players_from_a: list[str],
+    team_b: str,
+    players_from_b: list[str],
+    credits_a_to_b: int = 0,
+) -> dict[str, Any]:
+    """Applica uno scambio tra due squadre lavorando su deep copy (nessuna mutazione parziale).
+
+    - Verifica esistenza di entrambe le squadre e che siano distinte.
+    - Verifica che `players_from_a` e `players_from_b` siano non vuote, senza duplicati
+      interni e interamente presenti nelle rispettive rose.
+    - Verifica che i crediti residui di nessuna squadra scendano sotto zero
+      (`credits_a_to_b > 0`: `team_a` versa a `team_b`; `< 0`: `team_b` versa a `team_a`).
+    - Sposta gli entry completi preservando tutti i metadati (costo, ruolo, id, squadra_serie_a).
+    - Rimuove eventuali giocatori ceduti anche dalla lista `"intoccabili"` della squadra cedente.
+    - Aggiorna `source_updated_at` al timestamp ISO UTC corrente.
+    """
+    if not isinstance(rosters_data, dict):
+        raise ValueError("I dati delle rose devono essere un dizionario valido.")
+
+    updated = copy.deepcopy(rosters_data)
+    rose = updated.get("rose")
+    if not isinstance(rose, dict):
+        raise ValueError("Struttura 'rose' non valida nella lega.")
+    if team_a not in rose:
+        raise ValueError(f"Squadra '{team_a}' non trovata nella lega.")
+    if team_b not in rose:
+        raise ValueError(f"Squadra '{team_b}' non trovata nella lega.")
+    if team_a == team_b:
+        raise ValueError("Le due squadre coinvolte nello scambio devono essere diverse.")
+
+    entries_a = rose[team_a]
+    entries_b = rose[team_b]
+    if not isinstance(entries_a, list) or not isinstance(entries_b, list):
+        raise ValueError("Le rose di entrambe le squadre devono essere liste valide.")
+
+    def _clean_player_list(raw_list: Sequence[str], label: str) -> list[str]:
+        cleaned: list[str] = []
+        seen_low: set[str] = set()
+        for p in raw_list:
+            nm = str(p or "").strip()
+            if not nm:
+                continue
+            low = nm.lower()
+            if low in seen_low:
+                raise ValueError(f"Giocatore duplicato '{nm}' nella lista di uscita di '{label}'.")
+            seen_low.add(low)
+            cleaned.append(nm)
+        if not cleaned:
+            raise ValueError(f"Seleziona almeno un giocatore in uscita per '{label}'.")
+        return cleaned
+
+    out_a = _clean_player_list(players_from_a, team_a)
+    out_b = _clean_player_list(players_from_b, team_b)
+
+    def _entry_name(item: Any) -> str:
+        return str(item.get("nome", "")).strip() if isinstance(item, dict) else str(item).strip()
+
+    idx_map_a: dict[str, int] = {}
+    for idx, item in enumerate(entries_a):
+        nm_low = _entry_name(item).lower()
+        if nm_low and nm_low not in idx_map_a:
+            idx_map_a[nm_low] = idx
+
+    idx_map_b: dict[str, int] = {}
+    for idx, item in enumerate(entries_b):
+        nm_low = _entry_name(item).lower()
+        if nm_low and nm_low not in idx_map_b:
+            idx_map_b[nm_low] = idx
+
+    out_a_low = [nm.lower() for nm in out_a]
+    out_b_low = [nm.lower() for nm in out_b]
+
+    for nm, low in zip(out_a, out_a_low):
+        if low not in idx_map_a:
+            raise ValueError(f"Giocatore '{nm}' non trovato nella rosa di '{team_a}'.")
+    for nm, low in zip(out_b, out_b_low):
+        if low not in idx_map_b:
+            raise ValueError(f"Giocatore '{nm}' non trovato nella rosa di '{team_b}'.")
+
+    out_a_set = set(out_a_low)
+    out_b_set = set(out_b_low)
+
+    # Guardia anti-duplicato sulle quote rimanenti delle rose riceventi
+    rem_a_low = {_entry_name(item).lower() for item in entries_a if _entry_name(item).lower() not in out_a_set}
+    rem_b_low = {_entry_name(item).lower() for item in entries_b if _entry_name(item).lower() not in out_b_set}
+    for nm, low in zip(out_b, out_b_low):
+        if low in rem_a_low:
+            raise ValueError(f"Giocatore '{nm}' è già presente nella rosa di '{team_a}'.")
+    for nm, low in zip(out_a, out_a_low):
+        if low in rem_b_low:
+            raise ValueError(f"Giocatore '{nm}' è già presente nella rosa di '{team_b}'.")
+
+    # Validazione e calcolo crediti PRIMA di mutare le liste giocatori
+    cash = int(credits_a_to_b)
+    if cash != 0:
+        cur_a = _resolve_team_raw_credits(updated, team_a)
+        cur_b = _resolve_team_raw_credits(updated, team_b)
+        new_a = cur_a - cash
+        new_b = cur_b + cash
+        if new_a < 0:
+            raise ValueError(
+                f"Crediti insufficienti per '{team_a}': disponibili {cur_a} cr, conguaglio richiesto {cash} cr."
+            )
+        if new_b < 0:
+            raise ValueError(
+                f"Crediti insufficienti per '{team_b}': disponibili {cur_b} cr, conguaglio richiesto {-cash} cr."
+            )
+        if not isinstance(updated.get("crediti_residui"), dict):
+            updated["crediti_residui"] = _extract_credits_map(updated)
+        updated["crediti_residui"][team_a] = new_a
+        updated["crediti_residui"][team_b] = new_b
+
+    # Spostamento giocatori preservando i metadati completi
+    moved_from_a = [copy.deepcopy(entries_a[idx_map_a[low]]) for low in out_a_low]
+    moved_from_b = [copy.deepcopy(entries_b[idx_map_b[low]]) for low in out_b_low]
+
+    new_entries_a = [item for item in entries_a if _entry_name(item).lower() not in out_a_set] + moved_from_b
+    new_entries_b = [item for item in entries_b if _entry_name(item).lower() not in out_b_set] + moved_from_a
+
+    rose[team_a] = new_entries_a
+    rose[team_b] = new_entries_b
+
+    # Rimozione giocatori ceduti dagli intoccabili della rispettiva squadra cedente
+    raw_untouch = updated.get("intoccabili")
+    if isinstance(raw_untouch, dict):
+        for tm_key, ceded_low in ((team_a, out_a_set), (team_b, out_b_set)):
+            tm_list = raw_untouch.get(tm_key)
+            if isinstance(tm_list, list):
+                raw_untouch[tm_key] = [
+                    u for u in tm_list if str(u).strip().lower() not in ceded_low
+                ]
+
+    updated["source_updated_at"] = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
+    return updated

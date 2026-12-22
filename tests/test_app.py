@@ -233,3 +233,64 @@ class TestStreamlitAppSmoke:
         assert not at.exception, f"Eccezione in salvataggio lega Demo: {at.exception}"
         assert at.session_state["demo_roster_override"] is not None
         assert at.session_state["demo_roster_override"]["source_filename"] == "manual_builder"
+
+        # Test Modifica Rapida Rosa Esistente in Tab 2 (Demo Mode)
+        at.button(key="quick_edit_active_league_btn").click()
+        at.run()
+        assert not at.exception, f"Eccezione in modifica rapida lega Demo: {at.exception}"
+        assert at.session_state["rosters_view_mode"] == "🛠️ Componi Lega Manualmente"
+        assert at.session_state["manual_league_draft"] is not None
+        assert at.session_state["mb_active_team"] in at.session_state["manual_league_draft"]["rose"]
+        assert any("Step 2 — Composizione Rose" in md.value for md in at.markdown)
+
+        # Test Confronto Diretto 1 vs 1 in Tab 1 (Demo Mode)
+        at.radio(key="listone_view_mode").set_value("⚔️ Confronto 1 vs 1")
+        at.run()
+        assert not at.exception, f"Eccezione in Confronto 1 vs 1 (Demo Mode): {at.exception}"
+        assert any("Confronto Diretto 1 vs 1" in sh.value for sh in at.subheader)
+        assert any("Verdetto 1 vs 1" in md.value for md in at.markdown)
+
+        # Test Flusso 2-clic Conferma & Applica Scambio in Tab 4 (Demo Mode)
+        # Re-inizializza un'app pulita in Demo Mode con le rose complete
+        at_trade = AppTest.from_file(app_path, default_timeout=25)
+        at_trade.run()
+        assert not at_trade.exception
+
+        demo_rosters_now = load_roster_file(roster_files[0])
+        teams_t = list(demo_rosters_now["rose"].keys())
+        t_a, t_b = teams_t[0], teams_t[1]
+        by_name_demo = demo_df.set_index("Nome")
+
+        def _pick_role(team_key: str, role: str) -> str:
+            for item in demo_rosters_now["rose"][team_key]:
+                nm = item["nome"] if isinstance(item, dict) else str(item)
+                if nm in by_name_demo.index and str(by_name_demo.loc[nm, "R"]) == role:
+                    return nm
+            raise AssertionError(f"Nessun {role} trovato in {team_key}")
+
+        p_out = _pick_role(t_a, "C")
+        p_in = _pick_role(t_b, "C")
+
+        at_trade.selectbox(key="manual_trade_opp").select(t_b)
+        at_trade.multiselect(key="manual_trade_out").select(p_out)
+        at_trade.multiselect(key="manual_trade_in").select(p_in)
+        at_trade.button(key="eval_manual_trade_btn").click()
+        at_trade.run()
+        assert not at_trade.exception, f"Eccezione in valutazione scambio manuale: {at_trade.exception}"
+
+        # Clic 1: arma preview conferma
+        at_trade.button(key="trade_arm_apply_manual").click()
+        at_trade.run()
+        assert not at_trade.exception, f"Eccezione al clic 1 applicazione scambio: {at_trade.exception}"
+        assert any("Conferma definitiva scambio" in w.value for w in at_trade.warning)
+
+        # Clic 2: conferma definitiva in Demo Mode (nessuna scrittura su disco)
+        at_trade.button(key="trade_commit_apply_manual").click()
+        at_trade.run()
+        assert not at_trade.exception, f"Eccezione al clic 2 conferma scambio: {at_trade.exception}"
+        overridden = at_trade.session_state["demo_roster_override"]
+        assert overridden is not None
+        names_a = [p["nome"] for p in overridden["rose"][t_a]]
+        names_b = [p["nome"] for p in overridden["rose"][t_b]]
+        assert p_in in names_a and p_out not in names_a
+        assert p_out in names_b and p_in not in names_b

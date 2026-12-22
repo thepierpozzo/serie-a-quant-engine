@@ -15,6 +15,7 @@ from engine.lineup_optimizer import extract_team_player_names
 from engine.matchup import DEFAULT_CALENDARIO_PATH
 from engine.metrics import ROLE_ORDER
 from engine.roster_importer import (
+    apply_trade_to_rosters,
     get_team_untouchables,
     save_rosters_with_backup,
     set_team_untouchables,
@@ -235,6 +236,135 @@ def _render_trade_card_body(
         _format_trade_lineup_compare(
             tr["avversario"], tr["titolari_avversario_prima"], tr["titolari_avversario_dopo"]
         )
+
+
+def _render_apply_trade_flow(
+    trade_id: str,
+    roster_data: dict[str, Any],
+    team_a: str,
+    players_from_a: list[str],
+    team_b: str,
+    players_from_b: list[str],
+    credit_delta: int,
+    roster_path: Path | str | None,
+    is_demo_mode: bool,
+    on_rosters_changed: Callable[[], None] | None,
+    demo_untouch_key: str,
+    widget_untouch_key: str,
+) -> None:
+    """Flusso esplicito a 2 clic anti-errore per applicare uno scambio alle rose."""
+    confirm_state_key = "pending_trade_apply_id"
+    pending_id = st.session_state.get(confirm_state_key)
+    credits_a_to_b = -int(credit_delta)  # trade_engine: <0 utente paga | apply_trade: >0 team_a versa a team_b
+
+    st.markdown("<div style='height: 6px;'></div>", unsafe_allow_html=True)
+    if pending_id != trade_id:
+        if st.button(
+            "🤝 Conferma e Applica alle Rose",
+            key=f"trade_arm_apply_{trade_id}",
+            width="stretch",
+        ):
+            st.session_state[confirm_state_key] = trade_id
+            st.rerun()
+        return
+
+    cur_a = compute_team_remaining_credits(roster_data, team_a)
+    cur_b = compute_team_remaining_credits(roster_data, team_b)
+    new_a = cur_a - credits_a_to_b
+    new_b = cur_b + credits_a_to_b
+
+    if credits_a_to_b > 0:
+        credit_line = (
+            f"💰 **Conguaglio crediti**: `{team_a}` versa **`{credits_a_to_b} cr`** a `{team_b}` "
+            f"(`{team_a}`: {cur_a} → **{new_a} cr** · `{team_b}`: {cur_b} → **{new_b} cr**)"
+        )
+    elif credits_a_to_b < 0:
+        amt = -credits_a_to_b
+        credit_line = (
+            f"💰 **Conguaglio crediti**: `{team_b}` versa **`{amt} cr`** a `{team_a}` "
+            f"(`{team_a}`: {cur_a} → **{new_a} cr** · `{team_b}`: {cur_b} → **{new_b} cr**)"
+        )
+    else:
+        credit_line = "💰 **Conguaglio crediti**: nessun trasferimento crediti."
+
+    dest_note = (
+        "🧪 **Demo Mode**: la modifica aggiorna solo la sessione corrente (`demo_roster_override`), senza scrivere su disco."
+        if is_demo_mode
+        else f"💾 **Live Mode**: la modifica verrà salvata su `{Path(roster_path).name if roster_path else 'file lega'}` con backup `.bak` automatico."
+    )
+
+    with st.container(border=True):
+        st.warning(
+            "**Conferma definitiva scambio** — Verifica con attenzione prima di applicare:\n\n"
+            f"- 🔴 **Esce da `{team_a}` → `{team_b}`**: {', '.join(players_from_a)}\n"
+            f"- 🟢 **Esce da `{team_b}` → `{team_a}`**: {', '.join(players_from_b)}\n"
+            f"- {credit_line}\n\n"
+            f"{dest_note}"
+        )
+        c_ok, c_cancel = st.columns([1.4, 1.0])
+        with c_ok:
+            if st.button(
+                "✅ Conferma Definitiva Scambio",
+                type="primary",
+                key=f"trade_commit_apply_{trade_id}",
+                width="stretch",
+            ):
+                try:
+                    updated_rosters = apply_trade_to_rosters(
+                        rosters_data=roster_data,
+                        team_a=team_a,
+                        players_from_a=players_from_a,
+                        team_b=team_b,
+                        players_from_b=players_from_b,
+                        credits_a_to_b=credits_a_to_b,
+                    )
+                except ValueError as exc:
+                    st.error(f"Impossibile applicare lo scambio: {exc}")
+                    return
+
+                if is_demo_mode:
+                    st.session_state["demo_roster_override"] = updated_rosters
+                    if demo_untouch_key in st.session_state:
+                        ceded_low = {nm.strip().lower() for nm in players_from_a}
+                        st.session_state[demo_untouch_key] = [
+                            nm
+                            for nm in st.session_state[demo_untouch_key]
+                            if str(nm).strip().lower() not in ceded_low
+                        ]
+                    toast_msg = (
+                        f"🧪 Scambio applicato in Demo Mode: "
+                        f"{', '.join(players_from_a)} ⇄ {', '.join(players_from_b)}!"
+                    )
+                else:
+                    if roster_path is None:
+                        st.error("Percorso file lega non disponibile per il salvataggio.")
+                        return
+                    _, bak_path = save_rosters_with_backup(updated_rosters, target_path=roster_path)
+                    if on_rosters_changed is not None:
+                        on_rosters_changed()
+                    bak_suffix = f" (backup: {bak_path.name})" if bak_path is not None else ""
+                    toast_msg = (
+                        f"✅ Scambio salvato in {Path(roster_path).name}{bak_suffix}: "
+                        f"{', '.join(players_from_a)} ⇄ {', '.join(players_from_b)}!"
+                    )
+
+                st.session_state.pop(widget_untouch_key, None)
+                st.session_state.pop(confirm_state_key, None)
+                st.session_state.pop(f"trade_results_{team_a}", None)
+                st.session_state.pop(f"counter_offers_{team_a}", None)
+                st.session_state.pop(f"manual_trade_sim_{team_a}", None)
+                st.session_state.pop("manual_trade_out", None)
+                st.session_state.pop("manual_trade_in", None)
+                st.session_state["pending_league_toast"] = toast_msg
+                st.rerun()
+        with c_cancel:
+            if st.button(
+                "❌ Annulla",
+                key=f"trade_cancel_apply_{trade_id}",
+                width="stretch",
+            ):
+                st.session_state.pop(confirm_state_key, None)
+                st.rerun()
 
 
 def render_tab_trades(
@@ -550,6 +680,20 @@ def render_tab_trades(
                 )
                 with st.expander(header, expanded=(idx == 1)):
                     _render_trade_card_body(tr, active_team=active_team)
+                    _render_apply_trade_flow(
+                        trade_id=f"auto_{idx}",
+                        roster_data=roster_data,
+                        team_a=active_team,
+                        players_from_a=[str(p["nome"]) for p in tr["ceduti"]],
+                        team_b=str(tr["avversario"]),
+                        players_from_b=[str(p["nome"]) for p in tr["ricevuti"]],
+                        credit_delta=int(tr.get("credit_delta", 0) or 0),
+                        roster_path=roster_path,
+                        is_demo_mode=is_demo_mode,
+                        on_rosters_changed=on_rosters_changed,
+                        demo_untouch_key=demo_untouch_key,
+                        widget_untouch_key=widget_untouch_key,
+                    )
 
     else:
         # Modalità 2: Suggeritore Controproposte
@@ -667,6 +811,20 @@ def render_tab_trades(
                     )
                     with st.expander(header, expanded=(idx == 1)):
                         _render_trade_card_body(tr, active_team=active_team)
+                        _render_apply_trade_flow(
+                            trade_id=f"counter_{idx}",
+                            roster_data=roster_data,
+                            team_a=active_team,
+                            players_from_a=[str(p["nome"]) for p in tr["ceduti"]],
+                            team_b=str(tr["avversario"]),
+                            players_from_b=[str(p["nome"]) for p in tr["ricevuti"]],
+                            credit_delta=int(tr.get("credit_delta", 0) or 0),
+                            roster_path=roster_path,
+                            is_demo_mode=is_demo_mode,
+                            on_rosters_changed=on_rosters_changed,
+                            demo_untouch_key=demo_untouch_key,
+                            widget_untouch_key=widget_untouch_key,
+                        )
 
     # ------------------------------------------------------------------
     # Sezione 3 — Simula Scambio Manuale (con Conguaglio Crediti)
@@ -732,6 +890,15 @@ def render_tab_trades(
             key="manual_trade_in",
         )
 
+    manual_sim_key = f"manual_trade_sim_{active_team}"
+    manual_signature = (
+        active_team,
+        manual_opp,
+        tuple(ceduti_sel),
+        tuple(ricevuti_sel),
+        int(manual_credit_delta),
+    )
+
     if st.button("Valuta Scambio Manuale", key="eval_manual_trade_btn"):
         sim = evaluate_trade(
             listone_df=master_df,
@@ -744,12 +911,36 @@ def render_tab_trades(
             credit_delta=int(manual_credit_delta),
             calendario_path=calendario_path,
         )
-        if not sim["valido"]:
-            st.error(sim["errore"])
-        else:
-            if not sim.get("anchor_gap_ok", True):
-                st.warning(
-                    f"⚠️ **Protezione Top Player**: gap Overall tra i migliori giocatori del pacchetto = "
-                    f"`{sim['anchor_gap']:.1f}` (> `{DEFAULT_MAX_ANCHOR_GAP:.1f}`). Proposta difficilmente accettabile."
+        st.session_state[manual_sim_key] = (manual_signature, sim)
+        if st.session_state.get("pending_trade_apply_id") == "manual":
+            st.session_state.pop("pending_trade_apply_id", None)
+
+    stored_manual = st.session_state.get(manual_sim_key)
+    if stored_manual is not None:
+        stored_sig, sim = stored_manual
+        if stored_sig == manual_signature:
+            if not sim["valido"]:
+                st.error(sim["errore"])
+            else:
+                if not sim.get("anchor_gap_ok", True):
+                    st.warning(
+                        f"⚠️ **Protezione Top Player**: gap Overall tra i migliori giocatori del pacchetto = "
+                        f"`{sim['anchor_gap']:.1f}` (> `{DEFAULT_MAX_ANCHOR_GAP:.1f}`). Proposta difficilmente accettabile."
+                    )
+                _render_trade_card_body(sim, active_team=active_team)
+                _render_apply_trade_flow(
+                    trade_id="manual",
+                    roster_data=roster_data,
+                    team_a=active_team,
+                    players_from_a=[str(p["nome"]) for p in sim["ceduti"]],
+                    team_b=str(sim["avversario"]),
+                    players_from_b=[str(p["nome"]) for p in sim["ricevuti"]],
+                    credit_delta=int(sim.get("credit_delta", 0) or 0),
+                    roster_path=roster_path,
+                    is_demo_mode=is_demo_mode,
+                    on_rosters_changed=on_rosters_changed,
+                    demo_untouch_key=demo_untouch_key,
+                    widget_untouch_key=widget_untouch_key,
                 )
-            _render_trade_card_body(sim, active_team=active_team)
+        elif st.session_state.get("pending_trade_apply_id") == "manual":
+            st.session_state.pop("pending_trade_apply_id", None)

@@ -165,6 +165,11 @@ def build_player_card_html(card_data: dict[str, Any]) -> str:
     )
 
 
+def render_player_card_from_data(card_data: dict[str, Any]) -> None:
+    """Renderizza una scheda giocatore partendo da `card_data` già calcolato."""
+    st.markdown(build_player_card_html(card_data), unsafe_allow_html=True)
+
+
 def render_player_card(
     player_row: Mapping[str, Any] | pd.Series,
     voti_giornate_df: pd.DataFrame | None = None,
@@ -176,5 +181,5 @@ def render_player_card(
         voti_giornate_df=voti_giornate_df,
         current_g=current_g,
     )
-    st.markdown(build_player_card_html(card_data), unsafe_allow_html=True)
+    render_player_card_from_data(card_data)
     return card_data

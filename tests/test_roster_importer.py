@@ -18,6 +18,7 @@ import engine.ingestion as ing_mod
 from engine.roster_importer import (
     DEFAULT_CLASSIC_SLOTS,
     add_player_to_roster,
+    apply_trade_to_rosters,
     create_empty_league,
     diff_rosters,
     get_team_untouchables,
@@ -522,3 +523,148 @@ class TestRosterImporter:
             existing_rosters=updated,
         )
         assert get_team_untouchables(parsed, "Alpha FC") == ["Moretti", "Conti"]
+
+    def test_apply_trade_to_rosters_1x1_2x2_credits_untouchables_and_iso_timestamp(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import datetime as dt
+
+        assert hasattr(engine, "apply_trade_to_rosters")
+
+        base = create_empty_league("Lega Scambi", ["Alpha FC", "Beta FC"], initial_budget=200)
+        base = add_player_to_roster(base, "Alpha FC", "Moretti", "P", price=25, id_fantacalcio=101, squadra_serie_a="Inter")
+        base = add_player_to_roster(base, "Alpha FC", "Conti", "D", price=18, id_fantacalcio=102, squadra_serie_a="Milan")
+        base = add_player_to_roster(base, "Alpha FC", "Rinaldi", "C", price=42, id_fantacalcio=103, squadra_serie_a="Napoli")
+        base = add_player_to_roster(base, "Alpha FC", "Esposito", "A", price=80, id_fantacalcio=104, squadra_serie_a="Roma")
+
+        base = add_player_to_roster(base, "Beta FC", "Marchetti", "P", price=20, id_fantacalcio=105, squadra_serie_a="Juventus")
+        base = add_player_to_roster(base, "Beta FC", "Fontana", "D", price=15, id_fantacalcio=106, squadra_serie_a="Atalanta")
+        base = add_player_to_roster(base, "Beta FC", "Santoro", "C", price=38, id_fantacalcio=107, squadra_serie_a="Lazio")
+        base = add_player_to_roster(base, "Beta FC", "Lombardi", "A", price=100, id_fantacalcio=108, squadra_serie_a="Fiorentina")
+
+        # Crediti residui: Alpha FC = 35, Beta FC = 27
+        assert base["crediti_residui"] == {"Alpha FC": 35, "Beta FC": 27}
+        base = set_team_untouchables(base, "Alpha FC", ["Rinaldi", "Esposito"])
+        base = set_team_untouchables(base, "Beta FC", ["Santoro", "Lombardi"])
+        base_snapshot = json.dumps(base, sort_keys=True)
+
+        # 1. Scambio 1x1 senza conguaglio: preserva metadati completi e rimuove ceduti dagli intoccabili
+        tr1 = apply_trade_to_rosters(
+            base,
+            team_a="Alpha FC",
+            players_from_a=["Rinaldi"],
+            team_b="Beta FC",
+            players_from_b=["Santoro"],
+            credits_a_to_b=0,
+        )
+        # Input originale immutato
+        assert json.dumps(base, sort_keys=True) == base_snapshot
+
+        alpha_by_name = {p["nome"]: p for p in tr1["rose"]["Alpha FC"]}
+        beta_by_name = {p["nome"]: p for p in tr1["rose"]["Beta FC"]}
+        assert "Santoro" in alpha_by_name and "Rinaldi" not in alpha_by_name
+        assert "Rinaldi" in beta_by_name and "Santoro" not in beta_by_name
+        assert alpha_by_name["Santoro"] == {
+            "nome": "Santoro",
+            "costo": 38,
+            "id_fantacalcio": 107,
+            "ruolo": "C",
+            "squadra_serie_a": "Lazio",
+        }
+        assert beta_by_name["Rinaldi"] == {
+            "nome": "Rinaldi",
+            "costo": 42,
+            "id_fantacalcio": 103,
+            "ruolo": "C",
+            "squadra_serie_a": "Napoli",
+        }
+        assert tr1["crediti_residui"] == {"Alpha FC": 35, "Beta FC": 27}
+        assert get_team_untouchables(tr1, "Alpha FC") == ["Esposito"]
+        assert get_team_untouchables(tr1, "Beta FC") == ["Lombardi"]
+
+        # source_updated_at è stringa ISO valida
+        assert isinstance(tr1["source_updated_at"], str)
+        parsed_ts = dt.datetime.fromisoformat(tr1["source_updated_at"])
+        assert parsed_ts.tzinfo is not None
+
+        # 2. Scambio 2x2 con conguaglio positivo (Alpha versa 20 cr a Beta)
+        tr2_pos = apply_trade_to_rosters(
+            base,
+            team_a="Alpha FC",
+            players_from_a=["Conti", "Rinaldi"],
+            team_b="Beta FC",
+            players_from_b=["Fontana", "Santoro"],
+            credits_a_to_b=20,
+        )
+        assert tr2_pos["crediti_residui"] == {"Alpha FC": 15, "Beta FC": 47}
+        assert {"Fontana", "Santoro"}.issubset({p["nome"] for p in tr2_pos["rose"]["Alpha FC"]})
+        assert {"Conti", "Rinaldi"}.issubset({p["nome"] for p in tr2_pos["rose"]["Beta FC"]})
+
+        # 3. Scambio 2x2 con conguaglio negativo (Beta versa 15 cr a Alpha)
+        tr2_neg = apply_trade_to_rosters(
+            base,
+            team_a="Alpha FC",
+            players_from_a=["Conti", "Esposito"],
+            team_b="Beta FC",
+            players_from_b=["Fontana", "Lombardi"],
+            credits_a_to_b=-15,
+        )
+        assert tr2_neg["crediti_residui"] == {"Alpha FC": 50, "Beta FC": 12}
+
+        # 4. Protezione anti-sovrascrittura in sync_newer_roster_excels e run_ingestion con timestamp ISO
+        rosters_dir = tmp_path / "rosters_iso"
+        rosters_dir.mkdir()
+        old_xls = rosters_dir / "league.xlsx"
+        old_xls.write_bytes(_build_horizontal_excel_bytes().getvalue())
+        t0 = time.time() - 300.0
+        os.utime(old_xls, (t0, t0))
+
+        target_json = rosters_dir / "league.json"
+        save_rosters_with_backup(tr1, target_json)
+        assert sync_newer_roster_excels(rosters_dir=rosters_dir, master_df=_synthetic_master_df()) == []
+
+        raw_old_xls = tmp_path / "rose_lega.xlsx"
+        raw_old_xls.write_bytes(_build_horizontal_excel_bytes().getvalue())
+        os.utime(raw_old_xls, (t0, t0))
+        monkeypatch.setattr(ing_mod, "DEFAULT_ROSTER_JSON_PATH", target_json)
+        monkeypatch.setattr(ing_mod, "DEFAULT_ROSE_PATH", raw_old_xls)
+        monkeypatch.setattr(ing_mod, "load_listone", lambda: _synthetic_master_df().assign(Pv=10, Mv=6.2, Fm=6.5))
+        monkeypatch.setattr(ing_mod, "load_storico", lambda: pd.DataFrame())
+        monkeypatch.setattr(ing_mod, "load_voti_giornate", lambda: pd.DataFrame())
+        monkeypatch.setattr(ing_mod, "load_advanced_stats", lambda **kw: (pd.DataFrame(), "fallback"))
+        monkeypatch.setattr(ing_mod, "merge_understat_stats", lambda df, adv, **kw: (df.assign(understat_id=None), {}))
+        res_ing = ing_mod.run_ingestion(verbose=False)
+        assert "Santoro" in [p["nome"] for p in res_ing["rosters"]["rose"]["Alpha FC"]]
+
+    def test_apply_trade_to_rosters_validation_errors_no_partial_mutation(self) -> None:
+        base = create_empty_league("Lega Errori", ["Alpha FC", "Beta FC"], initial_budget=100)
+        base = add_player_to_roster(base, "Alpha FC", "Rinaldi", "C", price=60, id_fantacalcio=103, squadra_serie_a="Napoli")
+        base = add_player_to_roster(base, "Alpha FC", "Esposito", "A", price=30, id_fantacalcio=104, squadra_serie_a="Roma")
+        base = add_player_to_roster(base, "Beta FC", "Santoro", "C", price=80, id_fantacalcio=107, squadra_serie_a="Lazio")
+        # Alpha residui = 10, Beta residui = 20
+        before = json.dumps(base, sort_keys=True)
+
+        # Squadra inesistente
+        with pytest.raises(ValueError, match="non trovata"):
+            apply_trade_to_rosters(base, "Gamma FC", ["Rinaldi"], "Beta FC", ["Santoro"])
+        # Stessa squadra
+        with pytest.raises(ValueError, match="diverse"):
+            apply_trade_to_rosters(base, "Alpha FC", ["Rinaldi"], "Alpha FC", ["Esposito"])
+        # Lista vuota
+        with pytest.raises(ValueError, match="almeno un giocatore"):
+            apply_trade_to_rosters(base, "Alpha FC", [], "Beta FC", ["Santoro"])
+        # Duplicati nella lista
+        with pytest.raises(ValueError, match="duplicato"):
+            apply_trade_to_rosters(base, "Alpha FC", ["Rinaldi", "rinaldi"], "Beta FC", ["Santoro"])
+        # Giocatore mancante nella squadra cedente
+        with pytest.raises(ValueError, match="non trovato"):
+            apply_trade_to_rosters(base, "Alpha FC", ["Inesistente"], "Beta FC", ["Santoro"])
+        # Crediti insufficienti per Alpha (credits_a_to_b = +15 > 10)
+        with pytest.raises(ValueError, match="Crediti insufficienti"):
+            apply_trade_to_rosters(base, "Alpha FC", ["Rinaldi"], "Beta FC", ["Santoro"], credits_a_to_b=15)
+        # Crediti insufficienti per Beta (credits_a_to_b = -25 -> Beta paga 25 > 20)
+        with pytest.raises(ValueError, match="Crediti insufficienti"):
+            apply_trade_to_rosters(base, "Alpha FC", ["Rinaldi"], "Beta FC", ["Santoro"], credits_a_to_b=-25)
+
+        # Nessuna mutazione parziale su base
+        assert json.dumps(base, sort_keys=True) == before

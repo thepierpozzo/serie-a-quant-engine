@@ -97,198 +97,238 @@ def _render_manual_league_builder(
     on_rosters_changed: Any,
     is_demo_mode: bool,
     all_roster_files: list[Path] | None,
+    active_roster_path: Path | None = None,
 ) -> None:
     """Renderizza il compositore guidato per creare o modificare una lega Classic."""
     rev = int(st.session_state.get("manual_builder_rev", 0))
     draft: dict[str, Any] | None = st.session_state.get("manual_league_draft")
+    quick_edit_mode = bool(draft is not None and st.session_state.get("mb_quick_edit_mode", False))
 
     st.markdown("### 🛠️ Componi Lega Manualmente")
-    st.caption(
-        "Crea da zero una lega Fantacalcio Classic o carica una lega esistente come base. "
-        "La bozza resta salvata nella sessione finché non premi **Salva e Attiva Lega**."
-    )
+    if quick_edit_mode and draft is not None:
+        focus_team = str(st.session_state.get("mb_active_team") or draft.get("squadra_utente") or "")
+        st.info(
+            f"✏️ **Modifica rapida attiva** — Lega: **{draft.get('nome_lega', 'Lega')}** · "
+            f"Squadra: **{focus_team}**. Aggiungi o svincola giocatori, aggiorna i crediti qui sotto e poi premi "
+            "**💾 Salva e Attiva Lega**."
+        )
+    else:
+        st.caption(
+            "Crea da zero una lega Fantacalcio Classic o carica una lega esistente come base. "
+            "La bozza resta salvata nella sessione finché non premi **Salva e Attiva Lega**."
+        )
 
     # ---- Step 1: Impostazioni Lega ----
-    st.markdown("#### Step 1 — Impostazioni Lega")
+    def _render_step1_body() -> None:
+        base_options: dict[str, dict[str, Any] | Path] = {"Lega attiva corrente": active_roster_data}
+        if all_roster_files:
+            for fpath in all_roster_files:
+                base_options[f"{fpath.stem} ({fpath.name})"] = fpath
 
-    base_options: dict[str, dict[str, Any] | Path] = {"Lega attiva corrente": active_roster_data}
-    if all_roster_files:
-        for fpath in all_roster_files:
-            base_options[f"{fpath.stem} ({fpath.name})"] = fpath
-
-    col_base_sel, col_base_btn, col_reset_btn = st.columns([2.2, 1.1, 0.9])
-    with col_base_sel:
-        selected_base_label = st.selectbox(
-            "Carica lega esistente come base (opzionale)",
-            options=list(base_options.keys()),
-            key=f"mb_base_select_{rev}",
-        )
-    with col_base_btn:
-        st.markdown("<div style='height: 28px;'></div>", unsafe_allow_html=True)
-        if st.button("📂 Carica come base", key="mb_load_base_btn", width="stretch"):
-            source = base_options[selected_base_label]
-            try:
-                loaded_raw = load_roster_file(source) if isinstance(source, Path) else source
-                st.session_state["manual_league_draft"] = _normalize_loaded_draft(loaded_raw)
+        col_base_sel, col_base_btn, col_reset_btn = st.columns([2.2, 1.1, 0.9])
+        with col_base_sel:
+            selected_base_label = st.selectbox(
+                "Carica lega esistente come base (opzionale)",
+                options=list(base_options.keys()),
+                key=f"mb_base_select_{rev}",
+            )
+        with col_base_btn:
+            st.markdown("<div style='height: 28px;'></div>", unsafe_allow_html=True)
+            if st.button("📂 Carica come base", key="mb_load_base_btn", width="stretch"):
+                source = base_options[selected_base_label]
+                try:
+                    loaded_raw = load_roster_file(source) if isinstance(source, Path) else source
+                    loaded_draft = _normalize_loaded_draft(loaded_raw)
+                    st.session_state["manual_league_draft"] = loaded_draft
+                    src_path = source if isinstance(source, Path) else active_roster_path
+                    if src_path is not None:
+                        st.session_state["mb_source_roster_path"] = str(src_path)
+                        st.session_state["mb_source_league_name"] = str(loaded_draft.get("nome_lega") or "")
+                    else:
+                        st.session_state.pop("mb_source_roster_path", None)
+                        st.session_state.pop("mb_source_league_name", None)
+                    st.session_state.pop("mb_quick_edit_mode", None)
+                    st.session_state.pop("mb_last_player", None)
+                    st.session_state.pop("mb_credits_sync", None)
+                    _bump_builder_rev()
+                    st.toast("Lega caricata nella bozza!")
+                    st.rerun()
+                except Exception as exc:
+                    st.error(f"Impossibile caricare la lega base: {exc}")
+        with col_reset_btn:
+            st.markdown("<div style='height: 28px;'></div>", unsafe_allow_html=True)
+            if draft is not None and st.button("🗑️ Nuova Bozza", key="mb_reset_draft_btn", width="stretch"):
+                st.session_state.pop("manual_league_draft", None)
+                st.session_state.pop("mb_quick_edit_mode", None)
+                st.session_state.pop("mb_source_roster_path", None)
+                st.session_state.pop("mb_source_league_name", None)
                 st.session_state.pop("mb_last_player", None)
                 st.session_state.pop("mb_credits_sync", None)
                 _bump_builder_rev()
-                st.toast("Lega caricata nella bozza!")
                 st.rerun()
-            except Exception as exc:
-                st.error(f"Impossibile caricare la lega base: {exc}")
-    with col_reset_btn:
-        st.markdown("<div style='height: 28px;'></div>", unsafe_allow_html=True)
-        if draft is not None and st.button("🗑️ Nuova Bozza", key="mb_reset_draft_btn", width="stretch"):
-            st.session_state.pop("manual_league_draft", None)
-            st.session_state.pop("mb_last_player", None)
-            st.session_state.pop("mb_credits_sync", None)
-            _bump_builder_rev()
-            st.rerun()
 
-    default_league_name = (
-        str(draft.get("nome_lega") or draft.get("league_name") or "Nuova Lega Classic")
-        if draft is not None
-        else ""
-    )
-    default_budget = int(draft.get("budget_asta", 500)) if draft is not None else 500
-    default_mod = bool(draft.get("modificatore_difesa", True)) if draft is not None else True
-    existing_teams = list(draft.get("rose", {}).keys()) if draft is not None else []
-    base_team_counts = [6, 8, 10, 12]
-    if len(existing_teams) in base_team_counts:
-        count_options = base_team_counts
-        default_count_idx = base_team_counts.index(len(existing_teams))
-    elif existing_teams:
-        count_options = sorted(set(base_team_counts + [len(existing_teams)]))
-        default_count_idx = count_options.index(len(existing_teams))
-    else:
-        count_options = base_team_counts
-        default_count_idx = 1  # default 8 squadre
+        default_league_name = (
+            str(draft.get("nome_lega") or draft.get("league_name") or "Nuova Lega Classic")
+            if draft is not None
+            else ""
+        )
+        default_budget = int(draft.get("budget_asta", 500)) if draft is not None else 500
+        default_mod = bool(draft.get("modificatore_difesa", True)) if draft is not None else True
+        existing_teams = list(draft.get("rose", {}).keys()) if draft is not None else []
+        base_team_counts = [6, 8, 10, 12]
+        if len(existing_teams) in base_team_counts:
+            count_options = base_team_counts
+            default_count_idx = base_team_counts.index(len(existing_teams))
+        elif existing_teams:
+            count_options = sorted(set(base_team_counts + [len(existing_teams)]))
+            default_count_idx = count_options.index(len(existing_teams))
+        else:
+            count_options = base_team_counts
+            default_count_idx = 1  # default 8 squadre
 
-    c_name, c_budget, c_count, c_mod = st.columns([2.0, 1.0, 0.9, 1.0])
-    with c_name:
-        input_league_name = st.text_input(
-            "Nome lega",
-            value=default_league_name,
-            placeholder="Es. Lega Amici 2026",
-            key=f"mb_league_name_{rev}",
-        )
-    with c_budget:
-        input_budget = st.number_input(
-            "Budget iniziale (cr)",
-            min_value=50,
-            max_value=5000,
-            value=max(50, default_budget),
-            step=50,
-            key=f"mb_budget_{rev}",
-        )
-    with c_count:
-        input_num_teams = st.selectbox(
-            "Numero squadre",
-            options=count_options,
-            index=default_count_idx,
-            key=f"mb_num_teams_{rev}",
-        )
-    with c_mod:
-        st.markdown("<div style='height: 28px;'></div>", unsafe_allow_html=True)
-        input_mod = st.checkbox(
-            "Mod. Difesa",
-            value=default_mod,
-            key=f"mb_mod_difesa_{rev}",
-        )
-
-    preview_slug = slugify_league_name(input_league_name or "nuova_lega")
-    if is_demo_mode:
-        st.caption("Modalità Demo attiva: la lega verrà salvata nella sessione corrente (`st.session_state`), senza scrivere su disco.")
-    else:
-        st.caption(f"File destinazione: `data/rosters/{preview_slug}.json`")
-
-    st.markdown("**Nomi delle squadre**")
-    team_name_inputs: list[str] = []
-    t_cols = st.columns(2)
-    for i in range(int(input_num_teams)):
-        default_t = existing_teams[i] if i < len(existing_teams) else f"Squadra {i + 1}"
-        with t_cols[i % 2]:
-            val_t = st.text_input(
-                f"Squadra {i + 1}",
-                value=default_t,
-                key=f"mb_team_name_{rev}_{i}",
-                label_visibility="collapsed",
-                placeholder=f"Nome Squadra {i + 1}",
+        c_name, c_budget, c_count, c_mod = st.columns([2.0, 1.0, 0.9, 1.0])
+        with c_name:
+            input_league_name = st.text_input(
+                "Nome lega",
+                value=default_league_name,
+                placeholder="Es. Lega Amici 2026",
+                key=f"mb_league_name_{rev}",
             )
-            team_name_inputs.append(val_t)
+        with c_budget:
+            input_budget = st.number_input(
+                "Budget iniziale (cr)",
+                min_value=50,
+                max_value=5000,
+                value=max(50, default_budget),
+                step=50,
+                key=f"mb_budget_{rev}",
+            )
+        with c_count:
+            input_num_teams = st.selectbox(
+                "Numero squadre",
+                options=count_options,
+                index=default_count_idx,
+                key=f"mb_num_teams_{rev}",
+            )
+        with c_mod:
+            st.markdown("<div style='height: 28px;'></div>", unsafe_allow_html=True)
+            input_mod = st.checkbox(
+                "Mod. Difesa",
+                value=default_mod,
+                key=f"mb_mod_difesa_{rev}",
+            )
 
-    step1_label = (
-        "✅ Aggiorna Impostazioni e Nomi Squadre"
-        if draft is not None
-        else "🚀 Inizializza Bozza Lega"
-    )
-    if st.button(step1_label, type="primary" if draft is None else "secondary", key="mb_apply_step1_btn"):
-        try:
-            if draft is None:
-                clean_name = input_league_name.strip() or "Nuova Lega Classic"
-                new_draft = create_empty_league(
-                    league_name=clean_name,
-                    team_names=team_name_inputs,
-                    initial_budget=int(input_budget),
-                    modificatore_difesa=bool(input_mod),
-                )
-                st.session_state["manual_league_draft"] = new_draft
-                _bump_builder_rev()
-                st.toast(f"Bozza '{clean_name}' creata con {len(new_draft['rose'])} squadre!")
-                st.rerun()
+        preview_slug = slugify_league_name(input_league_name or "nuova_lega")
+        if is_demo_mode:
+            st.caption("Modalità Demo attiva: la lega verrà salvata nella sessione corrente (`st.session_state`), senza scrivere su disco.")
+        else:
+            src_path_str = st.session_state.get("mb_source_roster_path")
+            src_league_name = str(st.session_state.get("mb_source_league_name") or "")
+            if (
+                src_path_str
+                and input_league_name.strip().lower() == src_league_name.strip().lower()
+                and Path(src_path_str).parent.resolve() == DATA_ROSTERS_DIR.resolve()
+            ):
+                st.caption(f"File destinazione: `data/rosters/{Path(src_path_str).name}` (aggiornamento con backup `.bak`)")
             else:
-                clean_name = input_league_name.strip()
-                if not clean_name:
-                    raise ValueError("Il nome della lega non può essere vuoto.")
-                cleaned_teams: list[str] = []
-                seen_low: set[str] = set()
-                for t_raw in team_name_inputs:
-                    tc = str(t_raw or "").strip()
-                    if not tc:
-                        raise ValueError("I nomi delle squadre non possono essere vuoti.")
-                    if tc.lower() in seen_low:
-                        raise ValueError(f"Nome squadra duplicato: '{tc}'.")
-                    seen_low.add(tc.lower())
-                    cleaned_teams.append(tc)
+                st.caption(f"File destinazione: `data/rosters/{preview_slug}.json`")
 
-                old_teams = list(draft.get("rose", {}).keys())
-                old_rose = draft.get("rose", {})
-                old_credits = draft.get("crediti_residui", {})
-                old_user = draft.get("squadra_utente")
-
-                new_rose: dict[str, list[dict[str, Any]]] = {}
-                new_credits: dict[str, int] = {}
-                new_user: str | None = None
-                for idx, new_t in enumerate(cleaned_teams):
-                    if idx < len(old_teams):
-                        old_t = old_teams[idx]
-                        new_rose[new_t] = copy.deepcopy(old_rose.get(old_t, []))
-                        new_credits[new_t] = int(old_credits.get(old_t, int(input_budget)))
-                        if old_t == old_user:
-                            new_user = new_t
-                    else:
-                        new_rose[new_t] = []
-                        new_credits[new_t] = int(input_budget)
-
-                updated_draft = copy.deepcopy(draft)
-                updated_draft["nome_lega"] = clean_name
-                updated_draft["league_name"] = clean_name
-                updated_draft["budget_asta"] = int(input_budget)
-                updated_draft["modificatore_difesa"] = bool(input_mod)
-                updated_draft["rose"] = new_rose
-                updated_draft["crediti_residui"] = new_credits
-                updated_draft["squadra_utente"] = (
-                    new_user if new_user in new_rose else cleaned_teams[0]
+        st.markdown("**Nomi delle squadre**")
+        team_name_inputs: list[str] = []
+        t_cols = st.columns(2)
+        for i in range(int(input_num_teams)):
+            default_t = existing_teams[i] if i < len(existing_teams) else f"Squadra {i + 1}"
+            with t_cols[i % 2]:
+                val_t = st.text_input(
+                    f"Squadra {i + 1}",
+                    value=default_t,
+                    key=f"mb_team_name_{rev}_{i}",
+                    label_visibility="collapsed",
+                    placeholder=f"Nome Squadra {i + 1}",
                 )
-                updated_draft["source_updated_at"] = round(time.time(), 3)
-                updated_draft["source_filename"] = "manual_builder"
-                st.session_state["manual_league_draft"] = updated_draft
-                _bump_builder_rev()
-                st.toast("Impostazioni e nomi squadre aggiornati!")
-                st.rerun()
-        except ValueError as exc:
-            st.error(str(exc))
+                team_name_inputs.append(val_t)
+
+        step1_label = (
+            "✅ Aggiorna Impostazioni e Nomi Squadre"
+            if draft is not None
+            else "🚀 Inizializza Bozza Lega"
+        )
+        if st.button(step1_label, type="primary" if draft is None else "secondary", key="mb_apply_step1_btn"):
+            try:
+                if draft is None:
+                    clean_name = input_league_name.strip() or "Nuova Lega Classic"
+                    new_draft = create_empty_league(
+                        league_name=clean_name,
+                        team_names=team_name_inputs,
+                        initial_budget=int(input_budget),
+                        modificatore_difesa=bool(input_mod),
+                    )
+                    st.session_state["manual_league_draft"] = new_draft
+                    st.session_state.pop("mb_source_roster_path", None)
+                    st.session_state.pop("mb_source_league_name", None)
+                    st.session_state.pop("mb_quick_edit_mode", None)
+                    _bump_builder_rev()
+                    st.toast(f"Bozza '{clean_name}' creata con {len(new_draft['rose'])} squadre!")
+                    st.rerun()
+                else:
+                    clean_name = input_league_name.strip()
+                    if not clean_name:
+                        raise ValueError("Il nome della lega non può essere vuoto.")
+                    cleaned_teams: list[str] = []
+                    seen_low: set[str] = set()
+                    for t_raw in team_name_inputs:
+                        tc = str(t_raw or "").strip()
+                        if not tc:
+                            raise ValueError("I nomi delle squadre non possono essere vuoti.")
+                        if tc.lower() in seen_low:
+                            raise ValueError(f"Nome squadra duplicato: '{tc}'.")
+                        seen_low.add(tc.lower())
+                        cleaned_teams.append(tc)
+
+                    old_teams = list(draft.get("rose", {}).keys())
+                    old_rose = draft.get("rose", {})
+                    old_credits = draft.get("crediti_residui", {})
+                    old_user = draft.get("squadra_utente")
+
+                    new_rose: dict[str, list[dict[str, Any]]] = {}
+                    new_credits: dict[str, int] = {}
+                    new_user: str | None = None
+                    for idx, new_t in enumerate(cleaned_teams):
+                        if idx < len(old_teams):
+                            old_t = old_teams[idx]
+                            new_rose[new_t] = copy.deepcopy(old_rose.get(old_t, []))
+                            new_credits[new_t] = int(old_credits.get(old_t, int(input_budget)))
+                            if old_t == old_user:
+                                new_user = new_t
+                        else:
+                            new_rose[new_t] = []
+                            new_credits[new_t] = int(input_budget)
+
+                    updated_draft = copy.deepcopy(draft)
+                    updated_draft["nome_lega"] = clean_name
+                    updated_draft["league_name"] = clean_name
+                    updated_draft["budget_asta"] = int(input_budget)
+                    updated_draft["modificatore_difesa"] = bool(input_mod)
+                    updated_draft["rose"] = new_rose
+                    updated_draft["crediti_residui"] = new_credits
+                    updated_draft["squadra_utente"] = (
+                        new_user if new_user in new_rose else cleaned_teams[0]
+                    )
+                    updated_draft["source_updated_at"] = round(time.time(), 3)
+                    updated_draft["source_filename"] = "manual_builder"
+                    st.session_state["manual_league_draft"] = updated_draft
+                    _bump_builder_rev()
+                    st.toast("Impostazioni e nomi squadre aggiornati!")
+                    st.rerun()
+            except ValueError as exc:
+                st.error(str(exc))
+
+    if quick_edit_mode:
+        with st.expander("⚙️ Step 1 — Impostazioni Lega & Nomi Squadre (opzionale)", expanded=False):
+            _render_step1_body()
+    else:
+        st.markdown("#### Step 1 — Impostazioni Lega")
+        _render_step1_body()
 
     if draft is None:
         st.info("Compila i dati qui sopra e premi **🚀 Inizializza Bozza Lega** per passare alla composizione delle rose.")
@@ -619,6 +659,9 @@ def _render_manual_league_builder(
             st.session_state["pending_rosters_view"] = "📊 Analisi Rose & Multi-Rosa"
             st.session_state["pending_league_toast"] = f"🧪 Lega '{final_name}' attivata nella sessione Demo!"
             st.session_state.pop("manual_league_draft", None)
+            st.session_state.pop("mb_quick_edit_mode", None)
+            st.session_state.pop("mb_source_roster_path", None)
+            st.session_state.pop("mb_source_league_name", None)
             _bump_builder_rev()
             st.rerun()
         else:
@@ -628,8 +671,18 @@ def _render_manual_league_builder(
                     if xf.is_file() and xf.suffix.lower() in (".xlsx", ".xls"):
                         max_xls_ts = max(max_xls_ts, xf.stat().st_mtime)
             final_payload["source_updated_at"] = round(max(time.time(), max_xls_ts + 3.0), 3)
-            slug = slugify_league_name(final_name)
-            target_path = DATA_ROSTERS_DIR / f"{slug}.json"
+            src_path_str = st.session_state.get("mb_source_roster_path")
+            src_league_name = str(st.session_state.get("mb_source_league_name") or "")
+            if (
+                src_path_str
+                and final_name.lower() == src_league_name.strip().lower()
+                and Path(src_path_str).parent.resolve() == DATA_ROSTERS_DIR.resolve()
+            ):
+                target_path = Path(src_path_str)
+                slug = target_path.stem
+            else:
+                slug = slugify_league_name(final_name)
+                target_path = DATA_ROSTERS_DIR / f"{slug}.json"
             save_rosters_with_backup(final_payload, target_path=target_path)
             on_rosters_changed()
             st.session_state["pending_league_select"] = slug
@@ -639,6 +692,9 @@ def _render_manual_league_builder(
                 f"Lega '{final_name}' salvata in {target_path.name} e attivata!"
             )
             st.session_state.pop("manual_league_draft", None)
+            st.session_state.pop("mb_quick_edit_mode", None)
+            st.session_state.pop("mb_source_roster_path", None)
+            st.session_state.pop("mb_source_league_name", None)
             _bump_builder_rev()
             st.rerun()
 
@@ -685,6 +741,7 @@ def render_tab_rosters(
             on_rosters_changed=on_rosters_changed,
             is_demo_mode=is_demo_mode,
             all_roster_files=all_roster_files,
+            active_roster_path=roster_path,
         )
 
 
@@ -698,7 +755,27 @@ def _render_roster_overview(
     is_demo_mode: bool = False,
 ) -> None:
     """Renderizza la vista esistente: reparti rosa attiva, radar lega e gestione multi-rosa."""
-    st.subheader(f"Analisi Rosa — {active_team}")
+    hdr_col, edit_col = st.columns([2.6, 1.15])
+    with hdr_col:
+        st.subheader(f"Analisi Rosa — {active_team}")
+    with edit_col:
+        if st.button(
+            "✏️ Modifica questa Lega / Rosa",
+            key="quick_edit_active_league_btn",
+            width="stretch",
+        ):
+            loaded_draft = _normalize_loaded_draft(roster_data)
+            st.session_state["manual_league_draft"] = loaded_draft
+            st.session_state["mb_active_team"] = active_team
+            st.session_state["mb_quick_edit_mode"] = True
+            st.session_state["mb_source_roster_path"] = str(roster_path)
+            st.session_state["mb_source_league_name"] = str(loaded_draft.get("nome_lega") or "")
+            st.session_state["pending_rosters_view"] = "🛠️ Componi Lega Manualmente"
+            st.session_state.pop("mb_last_player", None)
+            st.session_state.pop("mb_credits_sync", None)
+            _bump_builder_rev()
+            st.toast(f"Lega caricata per la modifica rapida di {active_team}!")
+            st.rerun()
 
     team_info = league_summary["teams"].get(active_team, {})
     reparti_info = team_info.get("reparti", {})

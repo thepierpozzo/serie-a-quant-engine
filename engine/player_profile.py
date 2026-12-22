@@ -10,7 +10,8 @@ import pandas as pd
 
 from engine.ingestion import normalize_player_name_key
 from engine.injuries import STATO_DISPONIBILE, format_injury_badge
-from engine.metrics import N_TOT, compute_availability_columns, detect_current_matchday
+from engine.metrics import N_TOT, PRIOR_SIGMA_FM, compute_availability_columns, detect_current_matchday
+from engine.trade_engine import compute_perceived_value
 
 
 def _safe_float(val: Any, default: float = 0.0) -> float:
@@ -374,4 +375,409 @@ def build_player_card_data(
         "rigorista_badge": str(rec.get("rigorista_badge", "") or ""),
         "infermeria_badge": format_injury_badge(stato_i, stop_i),
         "matchday_grid": grid,
+    }
+
+
+def _resolve_player_row(df: pd.DataFrame, player_name: str) -> pd.Series:
+    """Risolve una riga giocatore per match esatto, case-insensitive o chiave normalizzata."""
+    target = str(player_name or "").strip()
+    if not target:
+        raise ValueError("Il nome del giocatore non può essere vuoto.")
+
+    names_s = df["Nome"].astype(str).str.strip()
+    exact = df[names_s == target]
+    if not exact.empty:
+        return exact.iloc[0]
+
+    low_match = df[names_s.str.lower() == target.lower()]
+    if not low_match.empty:
+        return low_match.iloc[0]
+
+    target_key = normalize_player_name_key(target)
+    if target_key:
+        norm_match = df[names_s.map(normalize_player_name_key) == target_key]
+        if not norm_match.empty:
+            return norm_match.iloc[0]
+
+    raise ValueError(f"Giocatore '{target}' non trovato nel listone.")
+
+
+def _opt_float(row: Mapping[str, Any] | pd.Series, col: str) -> float | None:
+    if col not in row:
+        return None
+    val = row[col]
+    if val is None or (isinstance(val, float) and np.isnan(val)):
+        return None
+    try:
+        out = float(val)
+        return out if np.isfinite(out) else None
+    except (TypeError, ValueError):
+        return None
+
+
+def compare_two_players(
+    master_df: pd.DataFrame,
+    player_a: str,
+    player_b: str,
+    voti_df: pd.DataFrame | None = None,
+) -> dict[str, Any]:
+    """Confronta due giocatori 1 vs 1 restituendo card, metriche diff, profilo radar e verdetto."""
+    if master_df is None or master_df.empty or "Nome" not in master_df.columns:
+        raise ValueError("Dataset listone vuoto o privo della colonna 'Nome'.")
+
+    work_df = master_df.copy().reset_index(drop=True)
+    current_g = detect_current_matchday(work_df, voti_df)
+    work_df = enrich_classic_stats_columns(work_df, current_g=current_g)
+    if "V_percepito" not in work_df.columns:
+        work_df["V_percepito"] = compute_perceived_value(work_df)
+
+    row_a = _resolve_player_row(work_df, player_a)
+    row_b = _resolve_player_row(work_df, player_b)
+
+    card_a = build_player_card_data(row_a, voti_giornate_df=voti_df, current_g=current_g)
+    card_b = build_player_card_data(row_b, voti_giornate_df=voti_df, current_g=current_g)
+
+    name_a = card_a["nome"]
+    name_b = card_b["nome"]
+    role_a = card_a["ruolo"]
+    role_b = card_b["ruolo"]
+    same_role = role_a == role_b
+    has_gk = role_a == "P" or role_b == "P"
+
+    def _winner_for(
+        val_a: float | None,
+        val_b: float | None,
+        *,
+        higher_is_better: bool = True,
+        tol: float = 1e-6,
+    ) -> tuple[str, str]:
+        if val_a is None or val_b is None:
+            return "nd", "N/D"
+        diff = val_a - val_b
+        if abs(diff) <= tol:
+            return "tie", "Pari"
+        a_wins = (diff > 0) if higher_is_better else (diff < 0)
+        return ("A", name_a) if a_wins else ("B", name_b)
+
+    def _add_metric(
+        metrics_out: list[dict[str, Any]],
+        key: str,
+        label: str,
+        val_a: float | None,
+        val_b: float | None,
+        *,
+        display_a: str | None = None,
+        display_b: str | None = None,
+        fmt: str = ".2f",
+        delta_fmt: str | None = None,
+        delta_suffix: str = "",
+        higher_is_better: bool = True,
+        tol: float = 1e-6,
+    ) -> None:
+        disp_a = display_a if display_a is not None else (f"{val_a:{fmt}}" if val_a is not None else "—")
+        disp_b = display_b if display_b is not None else (f"{val_b:{fmt}}" if val_b is not None else "—")
+        if val_a is not None and val_b is not None:
+            delta_val: float | None = round(float(val_a - val_b), 4)
+            dfmt = delta_fmt if delta_fmt is not None else f"+{fmt}"
+            delta_disp = f"{delta_val:{dfmt}}{delta_suffix}"
+        else:
+            delta_val = None
+            delta_disp = "—"
+        winner, winner_name = _winner_for(val_a, val_b, higher_is_better=higher_is_better, tol=tol)
+        metrics_out.append(
+            {
+                "key": key,
+                "label": label,
+                "val_a": round(float(val_a), 4) if val_a is not None else None,
+                "val_b": round(float(val_b), 4) if val_b is not None else None,
+                "display_a": disp_a,
+                "display_b": disp_b,
+                "delta": delta_val,
+                "delta_display": delta_disp,
+                "higher_is_better": higher_is_better,
+                "winner": winner,
+                "winner_name": winner_name,
+            }
+        )
+
+    forma_a = _opt_float(row_a, "Forma")
+    forma_b = _opt_float(row_b, "Forma")
+    forma_a_val = forma_a if forma_a is not None else 50.0
+    forma_b_val = forma_b if forma_b is not None else 50.0
+
+    sigma_a = _opt_float(row_a, "sigma_FM")
+    sigma_b = _opt_float(row_b, "sigma_FM")
+    sigma_a_val = sigma_a if sigma_a is not None else float(PRIOR_SIGMA_FM.get(role_a, 1.35))
+    sigma_b_val = sigma_b if sigma_b is not None else float(PRIOR_SIGMA_FM.get(role_b, 1.35))
+
+    vperc_a = _opt_float(row_a, "V_percepito")
+    vperc_b = _opt_float(row_b, "V_percepito")
+    vperc_a_val = vperc_a if vperc_a is not None else 0.0
+    vperc_b_val = vperc_b if vperc_b is not None else 0.0
+
+    metrics: list[dict[str, Any]] = []
+    _add_metric(metrics, "Overall", "Overall", card_a["overall"], card_b["overall"], fmt=".1f", delta_fmt="+.1f", tol=0.05)
+    _add_metric(metrics, "xFM", "xFM", card_a["xfm"], card_b["xfm"], fmt=".2f", delta_fmt="+.2f", tol=0.005)
+    _add_metric(metrics, "FM", "FM", card_a["fm"], card_b["fm"], fmt=".2f", delta_fmt="+.2f", tol=0.005)
+    _add_metric(metrics, "MV", "MV", card_a["mv"], card_b["mv"], fmt=".2f", delta_fmt="+.2f", tol=0.005)
+    _add_metric(
+        metrics,
+        "PV/G",
+        "PV/G",
+        float(card_a["pv"]),
+        float(card_b["pv"]),
+        display_a=card_a["pv_label"],
+        display_b=card_b["pv_label"],
+        delta_fmt="+.0f",
+        delta_suffix=" PV",
+        tol=0.1,
+    )
+    _add_metric(
+        metrics,
+        "titolarita_pct",
+        "Titolarità %",
+        card_a["titolarita_pct"],
+        card_b["titolarita_pct"],
+        display_a=f"{card_a['titolarita_pct']:.1f}%",
+        display_b=f"{card_b['titolarita_pct']:.1f}%",
+        delta_fmt="+.1f",
+        delta_suffix="%",
+        tol=0.1,
+    )
+    _add_metric(
+        metrics,
+        "Gol",
+        "Gol",
+        float(card_a["gol"]),
+        float(card_b["gol"]),
+        display_a=str(card_a["gol"]),
+        display_b=str(card_b["gol"]),
+        delta_fmt="+.0f",
+        tol=0.1,
+    )
+    _add_metric(
+        metrics,
+        "Assist",
+        "Assist",
+        float(card_a["assist"]),
+        float(card_b["assist"]),
+        display_a=str(card_a["assist"]),
+        display_b=str(card_b["assist"]),
+        delta_fmt="+.0f",
+        tol=0.1,
+    )
+
+    if has_gk:
+        _add_metric(
+            metrics,
+            "Gs",
+            "Gol Subiti (Gs)",
+            float(card_a["gs"]),
+            float(card_b["gs"]),
+            display_a=str(card_a["gs"]),
+            display_b=str(card_b["gs"]),
+            delta_fmt="+.0f",
+            higher_is_better=False,
+            tol=0.1,
+        )
+        if "xGA" in work_df.columns:
+            xga_a = _opt_float(row_a, "xGA")
+            xga_b = _opt_float(row_b, "xGA")
+            if xga_a is not None or xga_b is not None:
+                _add_metric(metrics, "xGA", "xGA", xga_a, xga_b, fmt=".2f", delta_fmt="+.2f", higher_is_better=False, tol=0.01)
+
+    for adv_col, adv_label in (("xG", "xG"), ("xA", "xA")):
+        if adv_col in work_df.columns:
+            va = _opt_float(row_a, adv_col)
+            vb = _opt_float(row_b, adv_col)
+            if va is not None or vb is not None:
+                _add_metric(metrics, adv_col, adv_label, va, vb, fmt=".2f", delta_fmt="+.2f", tol=0.01)
+
+    _add_metric(metrics, "Forma", "Forma", forma_a_val, forma_b_val, fmt=".1f", delta_fmt="+.1f", tol=0.1)
+    _add_metric(
+        metrics,
+        "sigma_FM",
+        "Volatilità (σ FM)",
+        sigma_a_val,
+        sigma_b_val,
+        fmt=".2f",
+        delta_fmt="+.2f",
+        higher_is_better=False,
+        tol=0.01,
+    )
+    _add_metric(metrics, "V_percepito", "V_percepito", vperc_a_val, vperc_b_val, fmt=".1f", delta_fmt="+.1f", tol=0.1)
+
+    if "Qt.A" in work_df.columns:
+        qta_a = _opt_float(row_a, "Qt.A")
+        qta_b = _opt_float(row_b, "Qt.A")
+        if qta_a is not None or qta_b is not None:
+            _add_metric(
+                metrics,
+                "Qt.A",
+                "Qt.A",
+                qta_a,
+                qta_b,
+                display_a=f"{int(round(qta_a))}" if qta_a is not None else "—",
+                display_b=f"{int(round(qta_b))}" if qta_b is not None else "—",
+                delta_fmt="+.0f",
+                tol=0.1,
+            )
+
+    wins = {
+        "A": sum(1 for m in metrics if m["winner"] == "A"),
+        "B": sum(1 for m in metrics if m["winner"] == "B"),
+        "tie": sum(1 for m in metrics if m["winner"] == "tie"),
+    }
+
+    # Profilo normalizzato 0-100 per radar chart
+    active_xfm = pd.to_numeric(work_df.get("xFM"), errors="coerce") if "xFM" in work_df.columns else pd.Series(dtype=float)
+    if "PV" in work_df.columns:
+        active_xfm = active_xfm[pd.to_numeric(work_df["PV"], errors="coerce").fillna(0) > 0]
+    active_xfm = active_xfm.dropna()
+    if len(active_xfm) >= 2:
+        xfm_lo = float(np.percentile(active_xfm, 5))
+        xfm_hi = float(np.percentile(active_xfm, 99))
+    else:
+        xfm_lo, xfm_hi = 4.5, 9.0
+    xfm_span = max(xfm_hi - xfm_lo, 0.5)
+
+    def _norm_ov(val: float) -> float:
+        return round(float(np.clip((val - 40.0) / 59.0 * 100.0, 0.0, 100.0)), 1)
+
+    def _norm_xfm(val: float) -> float:
+        return round(float(np.clip((val - xfm_lo) / xfm_span * 100.0, 0.0, 100.0)), 1)
+
+    def _norm_constancy(sigma: float) -> float:
+        return round(float(np.clip((2.8 - sigma) / (2.8 - 0.5) * 100.0, 0.0, 100.0)), 1)
+
+    normalized_profile: list[dict[str, Any]] = [
+        {"axis": "Overall", "a": _norm_ov(card_a["overall"]), "b": _norm_ov(card_b["overall"])},
+        {"axis": "Rendimento (xFM)", "a": _norm_xfm(card_a["xfm"]), "b": _norm_xfm(card_b["xfm"])},
+        {"axis": "Titolarità", "a": round(float(np.clip(card_a["titolarita_pct"], 0.0, 100.0)), 1), "b": round(float(np.clip(card_b["titolarita_pct"], 0.0, 100.0)), 1)},
+        {"axis": "Forma", "a": round(float(np.clip(forma_a_val, 0.0, 100.0)), 1), "b": round(float(np.clip(forma_b_val, 0.0, 100.0)), 1)},
+        {"axis": "Costanza", "a": _norm_constancy(sigma_a_val), "b": _norm_constancy(sigma_b_val)},
+        {"axis": "Valore Mercato", "a": round(float(np.clip(vperc_a_val, 0.0, 100.0)), 1), "b": round(float(np.clip(vperc_b_val, 0.0, 100.0)), 1)},
+    ]
+
+    # Calcolo verdetto deterministico (Sicurezza, Upside, Complessivo)
+    pv_ratio_a = float(np.clip(card_a["pv"] / float(max(card_a["giornate_giocate"], 1)), 0.0, 1.0))
+    pv_ratio_b = float(np.clip(card_b["pv"] / float(max(card_b["giornate_giocate"], 1)), 0.0, 1.0))
+    stato_a = str(row_a.get("stato_infermeria", STATO_DISPONIBILE) or STATO_DISPONIBILE)
+    stato_b = str(row_b.get("stato_infermeria", STATO_DISPONIBILE) or STATO_DISPONIBILE)
+    inj_pen_a = 0.0 if stato_a == STATO_DISPONIBILE else (6.0 if "dubbio" in stato_a.lower() else 18.0)
+    inj_pen_b = 0.0 if stato_b == STATO_DISPONIBILE else (6.0 if "dubbio" in stato_b.lower() else 18.0)
+
+    safety_a = 0.45 * card_a["titolarita_pct"] + 0.30 * (pv_ratio_a * 100.0) + 0.25 * _norm_constancy(sigma_a_val) - inj_pen_a
+    safety_b = 0.45 * card_b["titolarita_pct"] + 0.30 * (pv_ratio_b * 100.0) + 0.25 * _norm_constancy(sigma_b_val) - inj_pen_b
+    safety_winner, safety_winner_name = _winner_for(safety_a, safety_b, higher_is_better=True, tol=1.5)
+    if safety_winner == "A":
+        safety_text = (
+            f"Vince **{name_a}** (Tit. {card_a['titolarita_pct']:.0f}% vs {card_b['titolarita_pct']:.0f}%, "
+            f"PV {card_a['pv_label']} vs {card_b['pv_label']}, σ {sigma_a_val:.2f} vs {sigma_b_val:.2f})."
+        )
+    elif safety_winner == "B":
+        safety_text = (
+            f"Vince **{name_b}** (Tit. {card_b['titolarita_pct']:.0f}% vs {card_a['titolarita_pct']:.0f}%, "
+            f"PV {card_b['pv_label']} vs {card_a['pv_label']}, σ {sigma_b_val:.2f} vs {sigma_a_val:.2f})."
+        )
+    else:
+        safety_text = (
+            f"Equilibrio sostanziale (Tit. {card_a['titolarita_pct']:.0f}% vs {card_b['titolarita_pct']:.0f}%, "
+            f"σ {sigma_a_val:.2f} vs {sigma_b_val:.2f})."
+        )
+
+    def _upside_score(card: dict[str, Any], row: pd.Series, forma_v: float, role: str) -> float:
+        pv_eff = max(float(card["pv"]), 1.0)
+        base = 0.50 * _norm_xfm(card["xfm"]) + 0.20 * float(np.clip(forma_v, 0.0, 100.0))
+        if role == "P":
+            gs_rate = card["gs"] / pv_eff
+            clean_bonus = float(np.clip((2.2 - gs_rate) / 1.8 * 100.0, 0.0, 100.0))
+            return base + 0.30 * clean_bonus
+        xg_val = _opt_float(row, "xG")
+        xa_val = _opt_float(row, "xA")
+        if xg_val is not None or xa_val is not None:
+            exp_bonus_pg = (3.0 * (xg_val or 0.0) + (xa_val or 0.0)) / pv_eff
+        else:
+            exp_bonus_pg = (3.0 * card["gol"] + card["assist"]) / pv_eff
+        bonus_score = float(np.clip(exp_bonus_pg / 2.2 * 100.0, 0.0, 100.0))
+        return base + 0.30 * bonus_score
+
+    upside_a = _upside_score(card_a, row_a, forma_a_val, role_a)
+    upside_b = _upside_score(card_b, row_b, forma_b_val, role_b)
+    upside_winner, upside_winner_name = _winner_for(upside_a, upside_b, higher_is_better=True, tol=1.5)
+    if upside_winner == "A":
+        upside_text = (
+            f"Vince **{name_a}** (xFM {card_a['xfm']:.2f} vs {card_b['xfm']:.2f}, "
+            f"Gol+Ass {card_a['gol']}+{card_a['assist']} vs {card_b['gol']}+{card_b['assist']}, Forma {forma_a_val:.0f} vs {forma_b_val:.0f})."
+        )
+    elif upside_winner == "B":
+        upside_text = (
+            f"Vince **{name_b}** (xFM {card_b['xfm']:.2f} vs {card_a['xfm']:.2f}, "
+            f"Gol+Ass {card_b['gol']}+{card_b['assist']} vs {card_a['gol']}+{card_a['assist']}, Forma {forma_b_val:.0f} vs {forma_a_val:.0f})."
+        )
+    else:
+        upside_text = (
+            f"Potenziale bonus molto simile (xFM {card_a['xfm']:.2f} vs {card_b['xfm']:.2f}, "
+            f"Forma {forma_a_val:.0f} vs {forma_b_val:.0f})."
+        )
+
+    total_a = 0.35 * _norm_ov(card_a["overall"]) + 0.30 * _norm_xfm(card_a["xfm"]) + 0.20 * safety_a + 0.15 * vperc_a_val
+    total_b = 0.35 * _norm_ov(card_b["overall"]) + 0.30 * _norm_xfm(card_b["xfm"]) + 0.20 * safety_b + 0.15 * vperc_b_val
+    overall_winner, overall_winner_name = _winner_for(total_a, total_b, higher_is_better=True, tol=1.2)
+    if overall_winner == "A":
+        overall_text = (
+            f"Nel complesso è avanti **{name_a}** (OV {card_a['overall']:.1f} vs {card_b['overall']:.1f}, "
+            f"xFM {card_a['xfm']:.2f} vs {card_b['xfm']:.2f}, {wins['A']}-{wins['B']} metriche)."
+        )
+    elif overall_winner == "B":
+        overall_text = (
+            f"Nel complesso è avanti **{name_b}** (OV {card_b['overall']:.1f} vs {card_a['overall']:.1f}, "
+            f"xFM {card_b['xfm']:.2f} vs {card_a['xfm']:.2f}, {wins['B']}-{wins['A']} metriche)."
+        )
+    else:
+        overall_text = (
+            f"Confronto in sostanziale parità (OV {card_a['overall']:.1f} vs {card_b['overall']:.1f}, "
+            f"{wins['A']}-{wins['B']} metriche)."
+        )
+
+    summary_parts: list[str] = []
+    if safety_winner in ("A", "B"):
+        summary_parts.append(f"Sicurezza/titolarità: {safety_winner_name}.")
+    else:
+        summary_parts.append("Sicurezza/titolarità: alla pari.")
+    if upside_winner in ("A", "B"):
+        summary_parts.append(f"Upside/bonus: {upside_winner_name}.")
+    else:
+        summary_parts.append("Upside/bonus: alla pari.")
+    if overall_winner in ("A", "B"):
+        summary_parts.append(f"Scelta complessiva: {overall_winner_name} ({max(wins['A'], wins['B'])}-{min(wins['A'], wins['B'])} metriche).")
+    else:
+        summary_parts.append(f"Scelta complessiva: testa a testa ({wins['A']}-{wins['B']} metriche).")
+    if not same_role:
+        summary_parts.append(
+            f"Nota cross-ruolo ({role_a} vs {role_b}): Overall e Forma sono normalizzati intra-ruolo, "
+            "mentre xFM/Gol/Assist vanno interpretati rispetto alla funzione tattica."
+        )
+
+    verdict: dict[str, Any] = {
+        "safety_winner": safety_winner,
+        "safety_winner_name": safety_winner_name,
+        "safety_text": safety_text,
+        "upside_winner": upside_winner,
+        "upside_winner_name": upside_winner_name,
+        "upside_text": upside_text,
+        "overall_winner": overall_winner,
+        "overall_winner_name": overall_winner_name,
+        "overall_text": overall_text,
+        "summary": " ".join(summary_parts),
+    }
+
+    return {
+        "player_a": card_a,
+        "player_b": card_b,
+        "same_role": same_role,
+        "metrics": metrics,
+        "wins": wins,
+        "normalized_profile": normalized_profile,
+        "verdict": verdict,
     }

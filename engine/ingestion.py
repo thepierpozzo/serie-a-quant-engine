@@ -2620,6 +2620,11 @@ def run_ingestion(
         raw_src_ts = roster_payload.get("source_updated_at")
         if isinstance(raw_src_ts, (int, float)):
             json_ts = max(json_ts, float(raw_src_ts))
+        elif isinstance(raw_src_ts, str) and raw_src_ts.strip():
+            try:
+                json_ts = max(json_ts, dt.datetime.fromisoformat(raw_src_ts.strip()).timestamp())
+            except Exception:
+                pass
         if DEFAULT_ROSE_PATH.stat().st_mtime > json_ts + 2.0:
             should_parse_raw_rose = True
 

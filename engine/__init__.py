@@ -164,6 +164,7 @@ from engine.repair_auction import (
 from engine.roster_importer import (
     DEFAULT_CLASSIC_SLOTS,
     add_player_to_roster,
+    apply_trade_to_rosters,
     create_empty_league,
     diff_rosters,
     get_team_untouchables,
@@ -178,6 +179,7 @@ from engine.roster_importer import (
 from engine.player_profile import (
     build_player_card_data,
     build_player_matchday_grid,
+    compare_two_players,
     enrich_classic_stats_columns,
 )
 from engine.trade_engine import (
@@ -317,6 +319,7 @@ __all__ = [
     "slugify_league_name",
     "create_empty_league",
     "add_player_to_roster",
+    "apply_trade_to_rosters",
     "remove_player_from_roster",
     "validate_league_rosters",
     "get_team_untouchables",
@@ -324,6 +327,7 @@ __all__ = [
     "enrich_classic_stats_columns",
     "build_player_matchday_grid",
     "build_player_card_data",
+    "compare_two_players",
     "parse_rosters_excel",
     "diff_rosters",
     "save_rosters_with_backup",
