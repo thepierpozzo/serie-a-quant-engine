@@ -11,13 +11,16 @@ import streamlit as st
 from app.ui_theme import (
     ROLE_PILL_LABELS,
     render_alert_card,
+    render_auction_role_pills,
     render_empty_state,
     render_kpi_row,
+    render_oled_kpi_grid,
     style_highlight_emerald,
 )
 from engine.matchup import DEFAULT_CALENDARIO_PATH, load_calendario_quote
 from engine.metrics import ROLE_ORDER
 from engine.repair_auction import (
+    CLASSIC_SLOTS,
     DEFAULT_LIVE_AUCTION_PATH,
     REFUND_RULES,
     VERDICT_CUT,
@@ -340,21 +343,20 @@ def _render_live_war_room(
             st.caption("🧪 **Demo Mode**: lo stato dell'asta live è salvato solo in memoria di sessione.")
         else:
             st.caption("💾 Stato salvato automaticamente in `data/raw/auction_live_state.json`.")
-        sc1, sc2, sc3 = st.columns([1.8, 1.0, 1.1])
-        with sc1:
-            mode_labels = {
-                "rosters": "Parti dalle rose attuali (Riparazione)",
-                "scratch": "Asta da zero (500 cr · 3P-8D-8C-6A)",
-            }
-            cur_mode = "scratch" if live_state.get("mode") == "scratch" else "rosters"
-            chosen_mode = st.radio(
-                "Base di partenza",
-                options=list(mode_labels.keys()),
-                format_func=lambda k: mode_labels[k],
-                index=0 if cur_mode == "rosters" else 1,
-                horizontal=True,
-                key="live_auction_base_mode",
-            )
+        mode_labels = {
+            "rosters": "Da rose attuali (Riparazione)",
+            "scratch": "Da zero (3P-8D-8C-6A)",
+        }
+        cur_mode = "scratch" if live_state.get("mode") == "scratch" else "rosters"
+        chosen_mode = st.radio(
+            "Base di partenza",
+            options=list(mode_labels.keys()),
+            format_func=lambda k: mode_labels[k],
+            index=0 if cur_mode == "rosters" else 1,
+            horizontal=True,
+            key="live_auction_base_mode",
+        )
+        sc2, sc3 = st.columns([1.0, 1.45])
         with sc2:
             chosen_budget = st.number_input(
                 "Budget asta (cr)",
@@ -365,18 +367,62 @@ def _render_live_war_room(
                 key="live_auction_budget_input",
             )
         with sc3:
-            st.write("")
-            if st.button("🔄 Applica / Reset Asta Live", key="live_reset_btn", width="stretch"):
+            st.markdown('<div class="q-btn-spacer"></div>', unsafe_allow_html=True)
+            if st.button("Applica / Reset Asta Live", key="live_reset_btn", width="stretch"):
                 fresh = create_default_live_state(mode=str(chosen_mode), budget_asta=int(chosen_budget))
+                fresh["passed"] = []
+                fresh["setup_n_teams"] = int(st.session_state.get("live_setup_n_teams", len(teams_available) if len(teams_available) in (8, 10, 12) else 8))
+                fresh["setup_platform"] = str(st.session_state.get("live_setup_platform", "Fantacalcio.it"))
                 st.session_state[state_ss_key] = fresh
                 if persist_path is not None:
                     save_live_auction_state(fresh, path=persist_path)
                 st.rerun()
 
-        if chosen_mode != cur_mode or int(chosen_budget) != int(live_state.get("budget_asta", budget_default)):
+        # Preset rapidi OLED (Numero squadre, Piattaforma, Crediti iniziali)
+        pc1, pc2, pc3 = st.columns([0.9, 1.55, 0.95])
+        with pc1:
+            n_teams_def = len(teams_available) if len(teams_available) in (8, 10, 12) else 8
+            setup_n_teams = st.radio(
+                "Numero squadre",
+                options=[8, 10, 12],
+                index=[8, 10, 12].index(int(live_state.get("setup_n_teams", n_teams_def)) if int(live_state.get("setup_n_teams", n_teams_def)) in (8, 10, 12) else 0),
+                horizontal=True,
+                key="live_setup_n_teams",
+            )
+        with pc2:
+            plat_opts = ["Fantacalcio.it", "FantaMaster"]
+            cur_plat = str(live_state.get("setup_platform", "Fantacalcio.it"))
+            setup_platform = st.radio(
+                "Piattaforma",
+                options=plat_opts,
+                index=plat_opts.index(cur_plat) if cur_plat in plat_opts else 0,
+                horizontal=True,
+                key="live_setup_platform",
+            )
+        with pc3:
+            cred_opts = [250, 350, 500]
+            cur_bud = int(live_state.get("budget_asta", budget_default))
+            setup_cred = st.radio(
+                "Crediti iniziali",
+                options=cred_opts,
+                index=cred_opts.index(cur_bud) if cur_bud in cred_opts else 2,
+                horizontal=True,
+                key="live_setup_credits",
+            )
+        if int(setup_cred) != int(chosen_budget) and int(setup_cred) != int(live_state.get("budget_asta", budget_default)):
+            chosen_budget = int(setup_cred)
+
+        if (
+            chosen_mode != cur_mode
+            or int(chosen_budget) != int(live_state.get("budget_asta", budget_default))
+            or int(setup_n_teams) != int(live_state.get("setup_n_teams", n_teams_def))
+            or str(setup_platform) != str(live_state.get("setup_platform", "Fantacalcio.it"))
+        ):
             live_state = dict(live_state)
             live_state["mode"] = str(chosen_mode)
             live_state["budget_asta"] = int(chosen_budget)
+            live_state["setup_n_teams"] = int(setup_n_teams)
+            live_state["setup_platform"] = str(setup_platform)
             st.session_state[state_ss_key] = live_state
             if persist_path is not None:
                 save_live_auction_state(live_state, path=persist_path)
@@ -423,39 +469,54 @@ def _render_live_war_room(
         u_cred = int(u_rec["crediti_residui"])
         u_max_bid = int(u_rec["max_bid_assoluto"])
         u_cr_slot = float(u_rec["cr_per_slot"])
-        u_miss_str = f"{int(u_rec['miss_P'])}P · {int(u_rec['miss_D'])}D · {int(u_rec['miss_C'])}C · {int(u_rec['miss_A'])}A"
+        u_miss_p = int(u_rec["miss_P"])
+        u_miss_d = int(u_rec["miss_D"])
+        u_miss_c = int(u_rec["miss_C"])
+        u_miss_a = int(u_rec["miss_A"])
         u_tot_miss = int(u_rec["slot_totali_mancanti"])
     else:
-        u_cred, u_max_bid, u_cr_slot, u_miss_str, u_tot_miss = 0, 0, 0.0, "0P · 0D · 0C · 0A", 0
+        u_cred, u_max_bid, u_cr_slot, u_tot_miss = 0, 0, 0.0, 25
+        u_miss_p, u_miss_d, u_miss_c, u_miss_a = 3, 8, 8, 6
 
-    render_kpi_row(
+    u_role_counts = {
+        "P": max(0, CLASSIC_SLOTS["P"] - u_miss_p),
+        "D": max(0, CLASSIC_SLOTS["D"] - u_miss_d),
+        "C": max(0, CLASSIC_SLOTS["C"] - u_miss_c),
+        "A": max(0, CLASSIC_SLOTS["A"] - u_miss_a),
+    }
+    u_owned_total = sum(u_role_counts.values())
+    budget_init = int(live_state.get("budget_asta", budget_default))
+    passed_list: list[str] = list(live_state.get("passed", []))
+    n_passed = len(passed_list)
+    n_called = n_picks + n_passed
+
+    # HUD OLED Compatto (4 KPI + griglia 2×2 pillole progresso reparto)
+    render_oled_kpi_grid(
         [
             {
-                "label": "Inflazione Asta",
-                "value": f"{inf_idx:.2f}x",
-                "delta": f"{inf_status_word} · Liq. {liq_idx:.2f}x · {n_picks} pick",
-                "accent": inf_accent,
+                "label": "Crediti",
+                "value": f"{u_cred}/{budget_init}",
+                "sub": f"Max Bid {u_max_bid} cr · {u_cr_slot:.1f} cr/slot",
             },
             {
-                "label": f"Crediti {active_team}",
-                "value": f"{u_cred} cr",
-                "delta": f"{u_cr_slot:.1f} cr/slot residuo" if u_tot_miss > 0 else "Rosa a 25 giocatori",
-                "accent": "emerald" if u_cred > 0 else "rose",
+                "label": "Chiamati",
+                "value": str(n_called),
+                "sub": f"{n_picks} assegnati · {inf_idx:.2f}x {inf_status_word}",
             },
             {
-                "label": "Tuo Max Bid Sicuro",
-                "value": f"{u_max_bid} cr",
-                "delta": "Massimo senza restare scoperto",
-                "accent": "amber",
+                "label": "Presi",
+                "value": f"{u_owned_total}/25",
+                "sub": f"{u_tot_miss} slot mancanti ({active_team})",
             },
             {
-                "label": "Slot Mancanti",
-                "value": u_miss_str,
-                "delta": f"{u_tot_miss} slot totali da coprire",
-                "accent": "cyan" if u_tot_miss > 0 else "slate",
+                "label": "Lasciati",
+                "value": str(n_passed),
+                "sub": f"Liq. {liq_idx:.2f}x",
             },
-        ]
+        ],
+        cols=4,
     )
+    render_auction_role_pills(u_role_counts, targets_by_role=CLASSIC_SLOTS)
 
     # ------------------------------------------------------------------
     # Barra Input Rapida (< 3 secondi)
@@ -506,7 +567,7 @@ def _render_live_war_room(
                 key="live_quick_buyer_select",
             )
 
-        a1, a2, a3 = st.columns([1.6, 1.0, 1.0])
+        a1, a2, a3, a4 = st.columns([1.45, 0.95, 0.95, 0.95])
         with a1:
             if st.button("✅ Registra Acquisto", type="primary", key="live_register_pick_btn", width="stretch"):
                 try:
@@ -523,6 +584,18 @@ def _render_live_war_room(
                 except ValueError as exc:
                     st.error(str(exc))
         with a2:
+            if st.button("⏭️ Lascia", key="live_pass_player_btn", width="stretch"):
+                updated_state = dict(live_state)
+                cur_passed = list(updated_state.get("passed", []))
+                if sel_fa_name not in cur_passed:
+                    cur_passed.append(sel_fa_name)
+                updated_state["passed"] = cur_passed
+                st.session_state[state_ss_key] = updated_state
+                if persist_path is not None:
+                    save_live_auction_state(updated_state, path=persist_path)
+                st.toast(f"Lasciato: {sel_fa_name}")
+                st.rerun()
+        with a3:
             if st.button(
                 "↩️ Annulla Ultima",
                 key="live_undo_pick_btn",
@@ -534,7 +607,7 @@ def _render_live_war_room(
                 if removed:
                     st.toast(f"Annullato: {removed['player']} ({removed['team']} · {removed['price']} cr)")
                 st.rerun()
-        with a3:
+        with a4:
             in_wl = sel_fa_name.lower() in wl_lower
             wl_btn_lbl = "★ In Watchlist" if in_wl else "⭐ Watchlist"
             if st.button(wl_btn_lbl, key="live_toggle_watchlist_btn", width="stretch"):

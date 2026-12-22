@@ -16,6 +16,7 @@ import streamlit as st
 from app.player_card import render_player_card
 from app.ui_theme import (
     ROLE_PILL_LABELS,
+    build_league_card_html,
     build_scout_player_row_html,
     render_btn_spacer,
     render_oled_kpi_grid,
@@ -754,6 +755,7 @@ def render_tab_rosters(
             league_summary=league_summary,
             on_rosters_changed=on_rosters_changed,
             is_demo_mode=is_demo_mode,
+            all_roster_files=all_roster_files,
         )
     else:
         _render_manual_league_builder(
@@ -775,8 +777,60 @@ def _render_roster_overview(
     league_summary: dict[str, Any],
     on_rosters_changed: Any,
     is_demo_mode: bool = False,
+    all_roster_files: list[Path] | None = None,
 ) -> None:
-    """Renderizza la vista esistente: reparti rosa attiva, radar lega e gestione multi-rosa."""
+    """Renderizza la vista esistente: striscia `Le mie squadre`, reparti rosa attiva, radar e gestione."""
+    # Striscia OLED compatta "Le mie squadre" + creazione rapida nuova lega
+    files_list = list(all_roster_files or [roster_path])
+    st.markdown("#### Le mie squadre")
+    n_cards = min(len(files_list) + 1, 5)
+    strip_cols = st.columns(n_cards)
+    for idx, rf in enumerate(files_list[: n_cards - 1]):
+        is_act = rf.resolve() == roster_path.resolve()
+        if is_act:
+            l_data = roster_data
+        else:
+            try:
+                l_data = load_roster_file(rf)
+            except Exception:
+                l_data = {}
+        l_name = str(l_data.get("nome_lega") or l_data.get("league_name") or rf.stem)
+        u_team = str(active_team if is_act else (l_data.get("squadra_utente") or next(iter(l_data.get("rose", {}).keys()), "—")))
+        u_count = len(extract_team_player_names(l_data, u_team)) if u_team in l_data.get("rose", {}) else 0
+        with strip_cols[idx]:
+            st.markdown(
+                build_league_card_html(
+                    league_name=l_name,
+                    user_team=u_team,
+                    total_players=u_count,
+                    target_total=25,
+                    is_active=is_act,
+                ),
+                unsafe_allow_html=True,
+            )
+            if not is_act:
+                if st.button("Apri lega", key=f"switch_league_card_{rf.stem}", width="stretch"):
+                    st.session_state["pending_league_select"] = rf.stem
+                    st.session_state["pending_team_reset"] = True
+                    st.rerun()
+
+    with strip_cols[n_cards - 1]:
+        st.markdown(
+            build_league_card_html(
+                league_name="Crea nuova lega Classic",
+                user_team="+ Nuova Lega",
+                total_players=0,
+                target_total=25,
+                is_active=False,
+            ),
+            unsafe_allow_html=True,
+        )
+        if st.button("+ Nuova Lega", type="primary", key="rosters_new_league_btn", width="stretch"):
+            st.session_state.pop("manual_league_draft", None)
+            st.session_state.pop("mb_quick_edit_mode", None)
+            st.session_state["pending_rosters_view"] = "🛠️ Componi Lega Manualmente"
+            st.rerun()
+
     hdr_col, edit_col = st.columns([2.8, 1.05])
     with hdr_col:
         st.subheader(f"Analisi Rosa — {active_team}")

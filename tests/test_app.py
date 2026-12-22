@@ -276,11 +276,19 @@ class TestStreamlitAppSmoke:
         assert any("Capitano" in md.value for md in at.markdown)
         assert any("Switch" in md.value for md in at.markdown)
 
-        # Verifica attivazione Live Auction War Room in Tab 5 (Demo Mode)
+        # Verifica attivazione Live Auction War Room in Tab 5 (Demo Mode) + HUD OLED v4.1
         at.radio(key="repair_view_mode").set_value("⚡ Live Auction War Room")
         at.run()
         assert not at.exception, f"Eccezione in Live Auction War Room (Demo Mode): {at.exception}"
         assert any("Radar Avversari" in md.value for md in at.markdown)
+        tab5_md = "\n".join(m.value for m in at.markdown)
+        assert "q-auction-role-grid" in tab5_md
+        for hud_lbl in ("Crediti", "Chiamati", "Presi", "Lasciati"):
+            assert hud_lbl in tab5_md
+
+        # Verifica striscia "Le mie squadre" in Tab 2
+        assert any("q-league-card" in md.value for md in at.markdown)
+        assert any(b.key == "rosters_new_league_btn" for b in at.button)
 
         # Verifica Componi Lega Manualmente in Tab 2 (Demo Mode end-to-end)
         at.radio(key="rosters_view_mode").set_value("🛠️ Componi Lega Manualmente")
@@ -312,12 +320,34 @@ class TestStreamlitAppSmoke:
         assert at.session_state["mb_active_team"] in at.session_state["manual_league_draft"]["rose"]
         assert any("Step 2 — Composizione Rose" in md.value for md in at.markdown)
 
-        # Test Confronto Diretto 1 vs 1 in Tab 1 (Demo Mode)
+        # Test Osservati (CRUD in Demo Mode senza toccare data/rosters/)
+        at.radio(key="listone_view_mode").set_value("Osservati")
+        at.run()
+        assert not at.exception, f"Eccezione in Osservati (Demo Mode): {at.exception}"
+        assert any("Nessuna lista" in md.value for md in at.markdown)
+        at.text_input(key="wl_new_list_name").input("Target Demo")
+        at.button(key="wl_create_btn").click()
+        at.run()
+        assert not at.exception
+        at.button(key="wl_add_player_btn").click()
+        at.run()
+        assert not at.exception
+        assert any("q-scout-row" in md.value for md in at.markdown)
+        at.button(key="wl_delete_list_btn").click()
+        at.run()
+        assert not at.exception
+
+        # Test Confronto Diretto 1 vs 1 in Tab 1 (Demo Mode: Prossima giornata <-> Stagione)
         at.radio(key="listone_view_mode").set_value("Confronto 1 vs 1")
         at.run()
         assert not at.exception, f"Eccezione in Confronto 1 vs 1 (Demo Mode): {at.exception}"
         assert any("Confronto Diretto 1 vs 1" in sh.value for sh in at.subheader)
+        assert any("q-cmp-sym-row" in md.value for md in at.markdown)
         assert any("Verdetto 1 vs 1" in md.value for md in at.markdown)
+        at.radio(key="cmp_subview_mode").set_value("Stagione")
+        at.run()
+        assert not at.exception, f"Eccezione in Confronto -> Stagione: {at.exception}"
+        assert any("MVnoB" in md.value for md in at.markdown)
 
         # Test Flusso 2-clic Conferma & Applica Scambio in Tab 4 (Demo Mode)
         # Re-inizializza un'app pulita in Demo Mode con le rose complete

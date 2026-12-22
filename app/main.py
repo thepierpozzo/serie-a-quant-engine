@@ -66,7 +66,7 @@ from scripts.generate_demo_data import (
 from scripts.weekly_update import main as run_weekly_update
 
 MASTER_PARQUET_PATH: Path = DATA_PROCESSED_DIR / "master_listone.parquet"
-APP_VERSION: str = "v4.0"
+APP_VERSION: str = "v4.1"
 
 
 def _can_save_first_live_league(is_demo_mode: bool) -> bool:

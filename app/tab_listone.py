@@ -26,6 +26,7 @@ from app.ui_theme import (
     render_oled_kpi_grid,
     render_role_group_header,
     render_scout_player_list,
+    render_symmetric_compare_rows,
     style_plotly_figure,
 )
 from engine.coaches import (
@@ -35,6 +36,17 @@ from engine.coaches import (
     format_fia_signed,
     get_coach_metadata,
     load_coaches_registry,
+)
+from engine.watchlists import (
+    DEFAULT_WATCHLISTS_PATH,
+    add_player_to_watchlist,
+    create_empty_watchlists,
+    create_watchlist,
+    delete_watchlist,
+    get_watchlist_players,
+    load_watchlists,
+    remove_player_from_watchlist,
+    save_watchlists,
 )
 from engine.ingestion import DEFAULT_VOTI_DIR, load_voti_giornate
 from engine.injuries import STATO_DISPONIBILE, format_injury_badge
@@ -249,8 +261,9 @@ def _render_player_comparison_view(
     work_df: pd.DataFrame,
     current_g: int,
     is_demo_mode: bool,
+    calendario_path: Path | str = DEFAULT_CALENDARIO_PATH,
 ) -> None:
-    """Renderizza la vista Confronto 1 vs 1 OLED tra due giocatori del listone."""
+    """Renderizza la vista Confronto 1 vs 1 OLED (`Prossima giornata` | `Stagione` + `MVnoB`)."""
     _ = current_g
     st.subheader("Confronto Diretto 1 vs 1")
 
@@ -310,7 +323,14 @@ def _render_player_comparison_view(
         if is_demo_mode
         else _load_voti_giornate_cached(str(DEFAULT_VOTI_DIR))
     )
-    cmp_res = compare_two_players(work_df, player_a=sel_a, player_b=sel_b, voti_df=voti_df)
+    calendario_df = load_calendario_quote(calendario_path)
+    cmp_res = compare_two_players(
+        work_df,
+        player_a=sel_a,
+        player_b=sel_b,
+        voti_df=voti_df,
+        calendario_df=calendario_df,
+    )
     card_a = cmp_res["player_a"]
     card_b = cmp_res["player_b"]
     verdict = cmp_res["verdict"]
@@ -322,12 +342,33 @@ def _render_player_comparison_view(
             "Overall e Forma sono normalizzati intra-ruolo; xFM, Gol, Assist e Gs riflettono ruoli diversi."
         )
 
-    # 1. Player Card OLED affiancate
-    col_card_a, col_card_b = st.columns(2)
-    with col_card_a:
-        render_player_card_from_data(card_a)
-    with col_card_b:
-        render_player_card_from_data(card_b)
+    # 1. Sotto-selettore simmetrico: Prossima giornata | Stagione
+    cmp_subview = st.radio(
+        "Orizzonte confronto",
+        options=["Prossima giornata", "Stagione"],
+        index=0,
+        horizontal=True,
+        key="cmp_subview_mode",
+        label_visibility="collapsed",
+    )
+    cmp_slug = "next" if cmp_subview == "Prossima giornata" else "season"
+    cmp_slot = st.empty()
+    with cmp_slot.container(key=f"cmp_subview_slot_{cmp_slug}"):
+        if cmp_subview == "Prossima giornata":
+            render_symmetric_compare_rows(
+                cmp_res["next_matchday_rows"],
+                name_a=card_a["nome"],
+                name_b=card_b["nome"],
+            )
+            st.caption("`FVA`: xFM aggiustata per il turno · `xTit`: probabilità di voto/titolarità · `FMvs`: media FM vs avversario (o moltiplicatore matchup).")
+        else:
+            render_symmetric_compare_rows(
+                cmp_res["season_rows"],
+                name_a=card_a["nome"],
+                name_b=card_b["nome"],
+            )
+            if cmp_res.get("mv_no_bonus_a") is None and cmp_res.get("mv_no_bonus_b") is None:
+                st.caption("`MVnoB` è disponibile quando sono presenti i voti reali giornata per giornata in `voti_giornate/`.")
 
     # 2. Griglia KPI Verdetto OLED
     render_oled_kpi_grid(
@@ -356,82 +397,222 @@ def _render_player_comparison_view(
         detail=str(verdict["summary"]),
     )
 
-    # 3. Radar Chart OLED + Tabella Diff (spaziati correttamente su 1280px)
-    col_chart, col_diff = st.columns([1.0, 1.32])
-    with col_chart:
-        st.markdown("#### Profilo Comparativo (0–100)")
-        prof = cmp_res["normalized_profile"]
-        cats = [str(item["axis"]) for item in prof]
-        vals_a = [float(item["a"]) for item in prof]
-        vals_b = [float(item["b"]) for item in prof]
-        cats_closed = cats + [cats[0]]
+    # 3. Dettagli completi (Schede, Radar e Tabella Diff) in expander pulito
+    with st.expander("Schede Giocatore, Radar & Diff Completo", expanded=False):
+        col_card_a, col_card_b = st.columns(2)
+        with col_card_a:
+            render_player_card_from_data(card_a)
+        with col_card_b:
+            render_player_card_from_data(card_b)
 
-        fig_cmp = go.Figure()
-        fig_cmp.add_trace(
-            go.Scatterpolar(
-                r=vals_a + [vals_a[0]],
-                theta=cats_closed,
-                fill="toself",
-                name=card_a["nome"],
-                line={"color": "#22C55E", "width": 2.6},
-                fillcolor="rgba(34, 197, 94, 0.20)",
+        col_chart, col_diff = st.columns([1.0, 1.32])
+        with col_chart:
+            st.markdown("#### Profilo Comparativo (0–100)")
+            prof = cmp_res["normalized_profile"]
+            cats = [str(item["axis"]) for item in prof]
+            vals_a = [float(item["a"]) for item in prof]
+            vals_b = [float(item["b"]) for item in prof]
+            cats_closed = cats + [cats[0]]
+
+            fig_cmp = go.Figure()
+            fig_cmp.add_trace(
+                go.Scatterpolar(
+                    r=vals_a + [vals_a[0]],
+                    theta=cats_closed,
+                    fill="toself",
+                    name=card_a["nome"],
+                    line={"color": "#22C55E", "width": 2.6},
+                    fillcolor="rgba(34, 197, 94, 0.20)",
+                )
             )
-        )
-        fig_cmp.add_trace(
-            go.Scatterpolar(
-                r=vals_b + [vals_b[0]],
-                theta=cats_closed,
-                fill="toself",
-                name=card_b["nome"],
-                line={"color": "#3B82F6", "width": 2.6},
-                fillcolor="rgba(59, 130, 246, 0.20)",
+            fig_cmp.add_trace(
+                go.Scatterpolar(
+                    r=vals_b + [vals_b[0]],
+                    theta=cats_closed,
+                    fill="toself",
+                    name=card_b["nome"],
+                    line={"color": "#3B82F6", "width": 2.6},
+                    fillcolor="rgba(59, 130, 246, 0.20)",
+                )
             )
-        )
-        fig_cmp.update_layout(
-            polar={"radialaxis": {"visible": True, "range": [0, 100], "nticks": 4}},
-            margin={"l": 76, "r": 76, "t": 34, "b": 56},
-            legend={"orientation": "h", "yanchor": "top", "y": -0.14, "xanchor": "center", "x": 0.5},
-        )
-        style_plotly_figure(fig_cmp, height=400)
-        st.plotly_chart(fig_cmp, width="stretch")
+            fig_cmp.update_layout(
+                polar={"radialaxis": {"visible": True, "range": [0, 100], "nticks": 4}},
+                margin={"l": 76, "r": 76, "t": 34, "b": 56},
+                legend={"orientation": "h", "yanchor": "top", "y": -0.14, "xanchor": "center", "x": 0.5},
+            )
+            style_plotly_figure(fig_cmp, height=400)
+            st.plotly_chart(fig_cmp, width="stretch")
 
-    with col_diff:
-        st.markdown("#### Diff Metrica per Metrica")
-        name_a = card_a["nome"]
-        name_b = card_b["nome"]
-        diff_rows = [
-            {
-                "Metrica": m["label"],
-                name_a: m["display_a"],
-                name_b: m["display_b"],
-                "Δ": m["delta_display"],
-                "Vincitore": (
-                    str(m["winner_name"])
-                    if m["winner"] in ("A", "B")
-                    else ("Pari" if m["winner"] == "tie" else "N/D")
-                ),
-            }
-            for m in cmp_res["metrics"]
-        ]
-        diff_df = pd.DataFrame(diff_rows)
+        with col_diff:
+            st.markdown("#### Diff Metrica per Metrica")
+            name_a = card_a["nome"]
+            name_b = card_b["nome"]
+            diff_rows = [
+                {
+                    "Metrica": m["label"],
+                    name_a: m["display_a"],
+                    name_b: m["display_b"],
+                    "Δ": m["delta_display"],
+                    "Vincitore": (
+                        str(m["winner_name"])
+                        if m["winner"] in ("A", "B")
+                        else ("Pari" if m["winner"] == "tie" else "N/D")
+                    ),
+                }
+                for m in cmp_res["metrics"]
+            ]
+            diff_df = pd.DataFrame(diff_rows)
 
-        def _highlight_winner(row: pd.Series) -> list[str]:
-            w = str(row["Vincitore"])
-            styles = [""] * len(row)
-            if w == name_a:
-                styles[1] = "background-color: rgba(34, 197, 94, 0.16); color: #86EFAC; font-weight: 700;"
-                styles[4] = "color: #86EFAC; font-weight: 700;"
-            elif w == name_b:
-                styles[2] = "background-color: rgba(59, 130, 246, 0.16); color: #93C5FD; font-weight: 700;"
-                styles[4] = "color: #93C5FD; font-weight: 700;"
-            return styles
+            def _highlight_winner(row: pd.Series) -> list[str]:
+                w = str(row["Vincitore"])
+                styles = [""] * len(row)
+                if w == name_a:
+                    styles[1] = "background-color: rgba(34, 197, 94, 0.16); color: #86EFAC; font-weight: 700;"
+                    styles[4] = "color: #86EFAC; font-weight: 700;"
+                elif w == name_b:
+                    styles[2] = "background-color: rgba(59, 130, 246, 0.16); color: #93C5FD; font-weight: 700;"
+                    styles[4] = "color: #93C5FD; font-weight: 700;"
+                return styles
 
-        styled_diff = diff_df.style.apply(_highlight_winner, axis=1)
-        st.dataframe(styled_diff, hide_index=True, height=460, width="stretch")
-        st.caption(
-            f"Nota: `Volatilità (σ FM)`{', `Gol Subiti (Gs)`' if card_a['ruolo'] == 'P' or card_b['ruolo'] == 'P' else ''} "
-            "premia il valore più basso (maggiore costanza / meno gol subiti)."
+            styled_diff = diff_df.style.apply(_highlight_winner, axis=1)
+            st.dataframe(styled_diff, hide_index=True, height=460, width="stretch")
+            st.caption(
+                f"Nota: `Volatilità (σ FM)`{', `Gol Subiti (Gs)`' if card_a['ruolo'] == 'P' or card_b['ruolo'] == 'P' else ''} "
+                "premia il valore più basso (maggiore costanza / meno gol subiti)."
+            )
+
+
+def _render_watchlists_view(
+    work_df: pd.DataFrame,
+    is_demo_mode: bool,
+) -> None:
+    """Renderizza la sotto-vista `Osservati` con liste multiple personalizzabili OLED."""
+    st.subheader("Liste Osservati")
+
+    if is_demo_mode:
+        if "demo_watchlists" not in st.session_state:
+            st.session_state["demo_watchlists"] = create_empty_watchlists()
+        wl_data: dict[str, Any] = st.session_state["demo_watchlists"]
+    else:
+        wl_data = load_watchlists(DEFAULT_WATCHLISTS_PATH)
+
+    def _persist(updated: dict[str, Any]) -> None:
+        if is_demo_mode:
+            st.session_state["demo_watchlists"] = updated
+        else:
+            save_watchlists(updated, path=DEFAULT_WATCHLISTS_PATH)
+
+    c_new, c_btn = st.columns([2.6, 1.0])
+    with c_new:
+        new_list_name = st.text_input(
+            "Nuova lista osservati",
+            placeholder="Es. Target Scambi, Scommesse, Rigoristi...",
+            key="wl_new_list_name",
         )
+    with c_btn:
+        st.markdown('<div class="q-btn-spacer"></div>', unsafe_allow_html=True)
+        if st.button("Crea lista", type="primary", key="wl_create_btn", width="stretch"):
+            try:
+                updated = create_watchlist(wl_data, new_list_name)
+                _persist(updated)
+                st.session_state["wl_active_list_select"] = new_list_name.strip()
+                st.rerun()
+            except ValueError as exc:
+                st.error(str(exc))
+
+    list_names = list(wl_data.get("lists", {}).keys())
+    if not list_names:
+        render_empty_state(
+            "",
+            "Nessuna lista",
+            "Aggiungi una lista osservati per iniziare.",
+        )
+        return
+
+    if st.session_state.get("wl_active_list_select") not in list_names:
+        st.session_state["wl_active_list_select"] = list_names[0]
+
+    s_col, d_col = st.columns([2.6, 1.0])
+    with s_col:
+        active_list = st.selectbox(
+            "Lista attiva",
+            options=list_names,
+            key="wl_active_list_select",
+        )
+    with d_col:
+        st.markdown('<div class="q-btn-spacer"></div>', unsafe_allow_html=True)
+        if st.button("Elimina lista", key="wl_delete_list_btn", width="stretch"):
+            updated = delete_watchlist(wl_data, active_list)
+            _persist(updated)
+            st.session_state.pop("wl_active_list_select", None)
+            st.rerun()
+
+    current_players = get_watchlist_players(wl_data, active_list)
+    current_lower = {nm.lower() for nm in current_players}
+
+    all_opts_df = work_df.sort_values(by=["Overall", "xFM"], ascending=[False, False]) if not work_df.empty else work_df
+    add_candidates = [
+        str(nm)
+        for nm in all_opts_df["Nome"].astype(str).tolist()
+        if str(nm).strip().lower() not in current_lower
+    ] if (not all_opts_df.empty and "Nome" in all_opts_df.columns) else []
+
+    a_sel_col, a_btn_col = st.columns([2.6, 1.0])
+    with a_sel_col:
+        to_add = st.selectbox(
+            "Aggiungi giocatore alla lista",
+            options=add_candidates if add_candidates else ["—"],
+            disabled=not bool(add_candidates),
+            key="wl_add_player_select",
+        )
+    with a_btn_col:
+        st.markdown('<div class="q-btn-spacer"></div>', unsafe_allow_html=True)
+        if st.button("Aggiungi", key="wl_add_player_btn", disabled=not bool(add_candidates), width="stretch"):
+            try:
+                updated = add_player_to_watchlist(wl_data, active_list, str(to_add))
+                _persist(updated)
+                st.rerun()
+            except ValueError as exc:
+                st.error(str(exc))
+
+    if current_players:
+        r_sel_col, r_btn_col = st.columns([2.6, 1.0])
+        with r_sel_col:
+            to_remove = st.selectbox(
+                "Rimuovi giocatore dalla lista",
+                options=current_players,
+                key="wl_remove_player_select",
+            )
+        with r_btn_col:
+            st.markdown('<div class="q-btn-spacer"></div>', unsafe_allow_html=True)
+            if st.button("Rimuovi", key="wl_remove_player_btn", width="stretch"):
+                updated = remove_player_from_watchlist(wl_data, active_list, str(to_remove))
+                _persist(updated)
+                st.rerun()
+
+        matched_df = work_df[work_df["Nome"].astype(str).str.lower().isin(current_lower)].copy()
+        if not matched_df.empty:
+            matched_df = matched_df.sort_values(by=["Overall", "xFM"], ascending=[False, False])
+            rows_html = [
+                build_scout_player_row_html(
+                    nome=str(rec.get("Nome", "—")),
+                    ruolo=str(rec.get("R", "")),
+                    squadra=str(rec.get("Squadra", "—")),
+                    stat1_label="xFM",
+                    stat1_val=f"{float(rec.get('xFM', 0.0) or 0.0):.2f}",
+                    stat2_label="FIA",
+                    stat2_val=format_fia_signed(rec.get("FIA", 0.0) or 0.0),
+                    main_val=f"{float(rec.get('Overall', 0.0) or 0.0):.1f}",
+                    main_label="OVERALL",
+                    badges=_row_mini_badges(rec),
+                )
+                for rec in matched_df.to_dict(orient="records")
+            ]
+            render_scout_player_list(rows_html)
+        else:
+            render_empty_state("", "Giocatori non trovati nel listone", "I giocatori salvati non compaiono nel listone attivo.")
+    else:
+        render_empty_state("", "Lista vuota", f"Aggiungi un giocatore a '{active_list}' usando il selettore qui sopra.")
 
 
 def _render_teams_explorer_view(
@@ -1448,10 +1629,11 @@ def render_tab_listone(
     view_players = "Calciatori"
     view_teams = "Squadre"
     view_coaches = "Allenatori"
+    view_watchlists = "Osservati"
     view_compare = "Confronto 1 vs 1"
     selected_view = st.radio(
         "Vista Listone",
-        options=[view_players, view_teams, view_coaches, view_compare],
+        options=[view_players, view_teams, view_coaches, view_watchlists, view_compare],
         index=0,
         horizontal=True,
         key="listone_view_mode",
@@ -1477,6 +1659,8 @@ def render_tab_listone(
         view_slug = "teams"
     elif selected_view == view_coaches:
         view_slug = "coaches"
+    elif selected_view == view_watchlists:
+        view_slug = "watchlists"
     else:
         view_slug = "players"
 
@@ -1487,7 +1671,10 @@ def render_tab_listone(
                 work_df=work_df,
                 current_g=current_g,
                 is_demo_mode=is_demo_mode,
+                calendario_path=calendario_path,
             )
+        elif selected_view == view_watchlists:
+            _render_watchlists_view(work_df=work_df, is_demo_mode=is_demo_mode)
         elif selected_view == view_teams:
             _render_teams_explorer_view(
                 work_df=work_df,

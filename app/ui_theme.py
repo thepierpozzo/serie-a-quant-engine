@@ -1047,6 +1047,173 @@ hr {
     white-space: nowrap;
 }
 
+/* Symmetric 1v1 Compare Rows (OLED Dark Scout v4.1) */
+.q-cmp-sym-wrap {
+    background: #111318;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 14px;
+    padding: 0.55rem 0.85rem;
+    margin: 0.35rem 0 0.85rem 0;
+}
+.q-cmp-sym-head {
+    display: grid;
+    grid-template-columns: 1fr 1.15fr 1fr;
+    align-items: center;
+    padding: 0.36rem 0.3rem 0.50rem 0.3rem;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.10);
+    font-size: 0.78rem;
+    font-weight: 700;
+    color: #FFFFFF;
+}
+.q-cmp-sym-head-a { text-align: left; }
+.q-cmp-sym-head-c { text-align: center; color: #8B92A0; font-size: 0.68rem; text-transform: uppercase; letter-spacing: 0.06em; }
+.q-cmp-sym-head-b { text-align: right; }
+.q-cmp-sym-row {
+    display: grid;
+    grid-template-columns: 1fr 1.15fr 1fr;
+    align-items: center;
+    padding: 0.48rem 0.3rem;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+}
+.q-cmp-sym-row:last-child {
+    border-bottom: none;
+}
+.q-cmp-sym-val {
+    font-family: 'JetBrains Mono', monospace;
+    font-variant-numeric: tabular-nums;
+    font-size: 0.90rem;
+    font-weight: 600;
+    color: #D1D5DB;
+    white-space: nowrap;
+}
+.q-cmp-sym-val-a { text-align: left; }
+.q-cmp-sym-val-b { text-align: right; }
+.q-cmp-sym-win {
+    color: #22C55E !important;
+    font-weight: 700 !important;
+}
+.q-cmp-sym-lbl {
+    text-align: center;
+    font-size: 0.74rem;
+    font-weight: 600;
+    color: #8B92A0;
+    letter-spacing: 0.03em;
+}
+
+/* Live Auction Role Progress Pills (2x2 HUD) */
+.q-auction-role-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.52rem;
+    margin: 0.25rem 0 0.85rem 0;
+}
+.q-auction-role-pill {
+    background: #0F1115;
+    border: 1px solid #1E222A;
+    border-radius: 12px;
+    padding: 0.56rem 0.78rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.34rem;
+    min-width: 0;
+}
+.q-auction-role-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+}
+.q-auction-role-left {
+    display: flex;
+    align-items: center;
+    gap: 0.48rem;
+    min-width: 0;
+    font-size: 0.82rem;
+    font-weight: 700;
+    color: #FFFFFF;
+}
+.q-role-square {
+    display: inline-block;
+    width: 10px;
+    height: 10px;
+    border-radius: 3px;
+    flex-shrink: 0;
+}
+.q-auction-role-count {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.82rem;
+    font-weight: 700;
+    color: #FFFFFF;
+    white-space: nowrap;
+}
+.q-auction-role-bar {
+    height: 3px;
+    width: 100%;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.08);
+    overflow: hidden;
+}
+.q-auction-role-fill {
+    height: 100%;
+    border-radius: 999px;
+}
+
+/* League Cards Strip ("Le mie squadre" in Tab 2) */
+.q-league-card {
+    background: #111318;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 13px;
+    padding: 0.68rem 0.82rem;
+    margin-bottom: 0.32rem;
+    min-height: 74px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 0.24rem;
+}
+.q-league-card-active {
+    background: #171A21;
+    border-color: rgba(255, 255, 255, 0.34);
+}
+.q-league-card-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.4rem;
+}
+.q-league-badge {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.60rem;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    padding: 0.08rem 0.38rem;
+    border-radius: 5px;
+    background: #1E222A;
+    color: #D1D5DB;
+    text-transform: uppercase;
+}
+.q-league-slots {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.71rem;
+    font-weight: 700;
+    color: #8B92A0;
+}
+.q-league-team {
+    font-size: 0.92rem;
+    font-weight: 700;
+    color: #FFFFFF;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.q-league-name {
+    font-size: 0.72rem;
+    color: #8B92A0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
 /* Player Card OLED & Griglia Presenze */
 .q-player-card {
     background: #111318;
@@ -1781,6 +1948,99 @@ def render_fia_role_grid(
             "</div>"
         )
     st.markdown(f'<div class="q-fia-grid">{"".join(cards)}</div>', unsafe_allow_html=True)
+
+
+def render_symmetric_compare_rows(
+    rows: Sequence[dict[str, Any]],
+    name_a: str = "",
+    name_b: str = "",
+) -> None:
+    """Renderizza righe simmetriche OLED per il confronto 1 vs 1 (`Valore A | Metrica | Valore B`)."""
+    if not rows:
+        return
+    head_html = ""
+    if name_a or name_b:
+        head_html = (
+            '<div class="q-cmp-sym-head">'
+            f'<div class="q-cmp-sym-head-a">{html.escape(str(name_a or "A"))}</div>'
+            '<div class="q-cmp-sym-head-c">Metrica</div>'
+            f'<div class="q-cmp-sym-head-b">{html.escape(str(name_b or "B"))}</div>'
+            "</div>"
+        )
+    body_parts: list[str] = []
+    for r in rows:
+        val_a = html.escape(str(r.get("val_a", "—")))
+        val_b = html.escape(str(r.get("val_b", "—")))
+        lbl = html.escape(str(r.get("label", "")))
+        winner = str(r.get("winner", "none"))
+        cls_a = "q-cmp-sym-val q-cmp-sym-val-a q-cmp-sym-win" if winner == "A" else "q-cmp-sym-val q-cmp-sym-val-a"
+        cls_b = "q-cmp-sym-val q-cmp-sym-val-b q-cmp-sym-win" if winner == "B" else "q-cmp-sym-val q-cmp-sym-val-b"
+        body_parts.append(
+            '<div class="q-cmp-sym-row">'
+            f'<div class="{cls_a}">{val_a}</div>'
+            f'<div class="q-cmp-sym-lbl">{lbl}</div>'
+            f'<div class="{cls_b}">{val_b}</div>'
+            "</div>"
+        )
+    st.markdown(
+        f'<div class="q-cmp-sym-wrap">{head_html}{"".join(body_parts)}</div>',
+        unsafe_allow_html=True,
+    )
+
+
+def render_auction_role_pills(
+    counts_by_role: dict[str, int],
+    targets_by_role: dict[str, int] | None = None,
+) -> None:
+    """Renderizza la griglia 2×2 di pillole progresso reparto per l'HUD Asta Live."""
+    targets = targets_by_role or {"P": 3, "D": 8, "C": 8, "A": 6}
+    cards: list[str] = []
+    for role in ("P", "D", "C", "A"):
+        color = ROLE_COLORS.get(role, "#8B92A0")
+        cur = max(0, int((counts_by_role or {}).get(role, 0) or 0))
+        tgt = max(1, int(targets.get(role, 1) or 1))
+        pct = min(100.0, (cur / float(tgt)) * 100.0)
+        label = f"{role} {ROLE_NAMES_PLURAL.get(role, role)}"
+        cards.append(
+            '<div class="q-auction-role-pill">'
+            '<div class="q-auction-role-top">'
+            '<div class="q-auction-role-left">'
+            f'<span class="q-role-square" style="background:{color};"></span>'
+            f"<span>{html.escape(label)}</span>"
+            "</div>"
+            f'<span class="q-auction-role-count">{cur}/{tgt}</span>'
+            "</div>"
+            '<div class="q-auction-role-bar">'
+            f'<div class="q-auction-role-fill" style="width:{pct:.1f}%; background:{color};"></div>'
+            "</div>"
+            "</div>"
+        )
+    st.markdown(f'<div class="q-auction-role-grid">{"".join(cards)}</div>', unsafe_allow_html=True)
+
+
+def build_league_card_html(
+    league_name: str,
+    user_team: str,
+    total_players: int,
+    target_total: int = 25,
+    is_active: bool = False,
+) -> str:
+    """Genera HTML OLED per una card della striscia `Le mie squadre` in Tab 2."""
+    active_cls = " q-league-card-active" if is_active else ""
+    team_esc = html.escape(str(user_team or "—"))
+    league_esc = html.escape(str(league_name or "Lega"))
+    slots_txt = f"{int(total_players)}/{int(target_total)}"
+    badge_txt = "CLASSIC · ATTIVA" if is_active else "CLASSIC"
+    return (
+        f'<div class="q-league-card{active_cls}">'
+        '<div class="q-league-card-top">'
+        f'<span class="q-league-badge">{badge_txt}</span>'
+        f'<span class="q-league-slots">{slots_txt}</span>'
+        "</div>"
+        f'<div class="q-league-team" title="{team_esc}">{team_esc}</div>'
+        f'<div class="q-league-name" title="{league_esc}">{league_esc}</div>'
+        "</div>"
+    )
 
 
 def render_empty_state(icon: str, title: str, message: str) -> None:

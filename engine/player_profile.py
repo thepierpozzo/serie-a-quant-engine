@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from typing import Any
 
@@ -416,13 +417,121 @@ def _opt_float(row: Mapping[str, Any] | pd.Series, col: str) -> float | None:
         return None
 
 
+def compute_mv_no_bonus(
+    voti_df: pd.DataFrame | None,
+    player_name: str,
+    squadra: str | None = None,
+    player_id: int | None = None,
+) -> float | None:
+    """Calcola la Media Voto (`MVnoB`) nelle sole giornate a voto senza bonus/malus.
+
+    Se `voti_df` contiene sia `Voto` che `Fantavoto`, seleziona le righe con
+    `abs(Fantavoto - Voto) < 0.01`. Altrimenti verifica che le colonne evento
+    (`Gf`, `Ass`, `Rp`, `R+`, `R-`, `Au`, `Amm`, `Esp`, `Gs`) siano tutte pari a `0`.
+    Restituisce `None` se `voti_df` è assente o non ci sono partite idonee.
+    """
+    if voti_df is None or voti_df.empty or "Voto" not in voti_df.columns:
+        return None
+
+    work = voti_df.copy()
+    mask = pd.Series(False, index=work.index)
+    if player_id is not None and int(player_id) > 0 and "Id" in work.columns:
+        ids = pd.to_numeric(work["Id"], errors="coerce").fillna(-1).astype(int)
+        mask = mask | (ids == int(player_id))
+
+    target_name = str(player_name or "").strip()
+    if target_name and "Nome" in work.columns:
+        names_s = work["Nome"].astype(str).str.strip()
+        target_key = normalize_player_name_key(target_name)
+        name_mask = names_s.str.lower() == target_name.lower()
+        if target_key:
+            name_mask = name_mask | (names_s.map(normalize_player_name_key) == target_key)
+        mask = mask | name_mask
+
+    sub = work[mask].copy()
+    if sub.empty:
+        return None
+
+    if squadra and "Squadra" in sub.columns:
+        sq_target = canonical_team_name(str(squadra).strip()).lower()
+        sq_match = sub[
+            sub["Squadra"].astype(str).map(lambda s: canonical_team_name(s.strip()).lower() == sq_target)
+        ]
+        if not sq_match.empty:
+            sub = sq_match
+
+    voto_num = pd.to_numeric(sub["Voto"], errors="coerce")
+    valid_mask = voto_num.notna()
+    if "ha_voto" in sub.columns:
+        valid_mask = valid_mask & sub["ha_voto"].fillna(False).astype(bool)
+    sub = sub[valid_mask].copy()
+    if sub.empty:
+        return None
+
+    voto_num = pd.to_numeric(sub["Voto"], errors="coerce")
+    if "Fantavoto" in sub.columns:
+        fv_num = pd.to_numeric(sub["Fantavoto"], errors="coerce")
+        clean_mask = fv_num.notna() & ((fv_num - voto_num).abs() < 0.01)
+    else:
+        bonus_cols = [c for c in ("Gf", "Ass", "Rp", "R+", "R-", "Au", "Amm", "Esp", "Gs") if c in sub.columns]
+        if not bonus_cols:
+            return None
+        clean_mask = pd.Series(True, index=sub.index)
+        for col in bonus_cols:
+            clean_mask = clean_mask & (pd.to_numeric(sub[col], errors="coerce").fillna(0.0).abs() < 1e-6)
+
+    eligible_voti = voto_num[clean_mask].dropna()
+    if eligible_voti.empty:
+        return None
+    return round(float(eligible_voti.mean()), 2)
+
+
+def _historical_fm_vs_opponent(
+    voti_df: pd.DataFrame | None,
+    player_name: str,
+    opponent: str,
+    player_id: int | None = None,
+) -> float | None:
+    """Calcola la media FM storica contro uno specifico avversario se presente in `voti_df`."""
+    if voti_df is None or voti_df.empty or not opponent or opponent in ("—", "-"):
+        return None
+    opp_col = next((c for c in ("Avversario", "avversario", "Opponent", "opponent") if c in voti_df.columns), None)
+    if opp_col is None or "Fantavoto" not in voti_df.columns:
+        return None
+
+    opp_clean = re.sub(r"^(?:vs\.?\s*|@\s*)", "", str(opponent).strip(), flags=re.IGNORECASE)
+    opp_clean = re.sub(r"\s*\([CT]\)\s*$", "", opp_clean, flags=re.IGNORECASE).strip()
+    if not opp_clean:
+        return None
+    opp_key = canonical_team_name(opp_clean).lower()
+
+    work = voti_df.copy()
+    p_mask = pd.Series(False, index=work.index)
+    if player_id is not None and int(player_id) > 0 and "Id" in work.columns:
+        p_mask = p_mask | (pd.to_numeric(work["Id"], errors="coerce").fillna(-1).astype(int) == int(player_id))
+    if player_name and "Nome" in work.columns:
+        t_key = normalize_player_name_key(player_name)
+        p_mask = p_mask | (work["Nome"].astype(str).map(normalize_player_name_key) == t_key)
+
+    sub = work[p_mask].copy()
+    if sub.empty:
+        return None
+    o_mask = sub[opp_col].astype(str).map(lambda s: canonical_team_name(s.strip()).lower() == opp_key)
+    sub = sub[o_mask]
+    if sub.empty:
+        return None
+    fv = pd.to_numeric(sub["Fantavoto"], errors="coerce").dropna()
+    return round(float(fv.mean()), 2) if not fv.empty else None
+
+
 def compare_two_players(
     master_df: pd.DataFrame,
     player_a: str,
     player_b: str,
     voti_df: pd.DataFrame | None = None,
+    calendario_df: pd.DataFrame | None = None,
 ) -> dict[str, Any]:
-    """Confronta due giocatori 1 vs 1 restituendo card, metriche diff, profilo radar e verdetto."""
+    """Confronta due giocatori 1 vs 1 restituendo card, righe simmetriche, metriche diff, radar e verdetto."""
     if master_df is None or master_df.empty or "Nome" not in master_df.columns:
         raise ValueError("Dataset listone vuoto o privo della colonna 'Nome'.")
 
@@ -431,6 +540,10 @@ def compare_two_players(
     work_df = enrich_classic_stats_columns(work_df, current_g=current_g)
     if "V_percepito" not in work_df.columns:
         work_df["V_percepito"] = compute_perceived_value(work_df)
+    if "FIA" not in work_df.columns:
+        from engine.coaches import attach_fia_column
+
+        work_df = attach_fia_column(work_df)
 
     row_a = _resolve_player_row(work_df, player_a)
     row_b = _resolve_player_row(work_df, player_b)
@@ -773,11 +886,147 @@ def compare_two_players(
         "summary": " ".join(summary_parts),
     }
 
+    # Arricchimento opzionale prossima giornata (calendario/matchup) e MVnoB
+    from engine.coaches import format_fia_signed, normalize_fia_value
+
+    matchup_a: dict[str, Any] = {}
+    matchup_b: dict[str, Any] = {}
+    if calendario_df is not None and not calendario_df.empty:
+        from engine.matchup import enrich_with_matchup
+
+        pair_df = pd.DataFrame([row_a.to_dict(), row_b.to_dict()]).reset_index(drop=True)
+        enriched_pair = enrich_with_matchup(pair_df, calendario_df=calendario_df)
+        if len(enriched_pair) >= 2:
+            matchup_a = enriched_pair.iloc[0].to_dict()
+            matchup_b = enriched_pair.iloc[1].to_dict()
+
+    def _sym_row(
+        label: str,
+        val_a: float | None,
+        val_b: float | None,
+        disp_a: str,
+        disp_b: str,
+        *,
+        higher_is_better: bool = True,
+        tol: float = 1e-6,
+        force_no_winner: bool = False,
+    ) -> dict[str, Any]:
+        if force_no_winner or val_a is None or val_b is None:
+            w_code = "none"
+        else:
+            diff = val_a - val_b
+            if abs(diff) <= tol:
+                w_code = "tie"
+            else:
+                a_wins = (diff > 0) if higher_is_better else (diff < 0)
+                w_code = "A" if a_wins else "B"
+        return {"label": label, "val_a": disp_a, "val_b": disp_b, "winner": w_code}
+
+    # Righe simmetriche "Prossima giornata"
+    vs_a = str(matchup_a.get("avversario") or row_a.get("avversario") or "—").strip() or "—"
+    vs_b = str(matchup_b.get("avversario") or row_b.get("avversario") or "—").strip() or "—"
+
+    fva_a = _opt_float(matchup_a, "xFM_match") if matchup_a else _opt_float(row_a, "xFM_match")
+    fva_b = _opt_float(matchup_b, "xFM_match") if matchup_b else _opt_float(row_b, "xFM_match")
+    if fva_a is None:
+        fva_a = float(card_a["xfm"])
+    if fva_b is None:
+        fva_b = float(card_b["xfm"])
+
+    def _xtit_pct(m_row: dict[str, Any], raw_row: pd.Series, fallback_pct: float) -> float:
+        for col in ("p_start_auto", "p_voto", "p_voto_auto"):
+            v = _opt_float(m_row, col) if m_row else _opt_float(raw_row, col)
+            if v is None:
+                v = _opt_float(raw_row, col)
+            if v is not None:
+                return round(float(np.clip(v * 100.0, 0.0, 100.0)), 0)
+        return round(float(np.clip(fallback_pct, 0.0, 100.0)), 0)
+
+    xtit_a = _xtit_pct(matchup_a, row_a, float(card_a["titolarita_pct"]))
+    xtit_b = _xtit_pct(matchup_b, row_b, float(card_b["titolarita_pct"]))
+
+    fmvs_a = _historical_fm_vs_opponent(voti_df, name_a, vs_a, player_id=int(row_a.get("Id", 0) or 0) or None)
+    fmvs_b = _historical_fm_vs_opponent(voti_df, name_b, vs_b, player_id=int(row_b.get("Id", 0) or 0) or None)
+    if fmvs_a is None and matchup_a:
+        mult_a = _opt_float(matchup_a, "moltiplicatore_auto") or _opt_float(matchup_a, "moltiplicatore_matchup")
+        fmvs_a_disp = f"{mult_a:.2f}x" if mult_a is not None else "—"
+        fmvs_a_cmp = mult_a
+    else:
+        fmvs_a_disp = f"{fmvs_a:.2f}" if fmvs_a is not None else "—"
+        fmvs_a_cmp = fmvs_a
+
+    if fmvs_b is None and matchup_b:
+        mult_b = _opt_float(matchup_b, "moltiplicatore_auto") or _opt_float(matchup_b, "moltiplicatore_matchup")
+        fmvs_b_disp = f"{mult_b:.2f}x" if mult_b is not None else "—"
+        fmvs_b_cmp = mult_b
+    else:
+        fmvs_b_disp = f"{fmvs_b:.2f}" if fmvs_b is not None else "—"
+        fmvs_b_cmp = fmvs_b
+
+    next_matchday_rows: list[dict[str, Any]] = [
+        _sym_row("VS", None, None, vs_a, vs_b, force_no_winner=True),
+        _sym_row("FVA", fva_a, fva_b, f"{fva_a:.2f}", f"{fva_b:.2f}", tol=0.005),
+        _sym_row("xTit", xtit_a, xtit_b, f"{xtit_a:.0f}%", f"{xtit_b:.0f}%", tol=0.5),
+        _sym_row("FMvs", fmvs_a_cmp, fmvs_b_cmp, fmvs_a_disp, fmvs_b_disp, tol=0.005),
+        _sym_row("Gol", float(card_a["gol"]), float(card_b["gol"]), str(card_a["gol"]), str(card_b["gol"]), tol=0.1),
+        _sym_row("Assist", float(card_a["assist"]), float(card_b["assist"]), str(card_a["assist"]), str(card_b["assist"]), tol=0.1),
+        _sym_row("Gialli", float(card_a["gialli"]), float(card_b["gialli"]), str(card_a["gialli"]), str(card_b["gialli"]), higher_is_better=False, tol=0.1),
+        _sym_row("Rossi", float(card_a["rossi"]), float(card_b["rossi"]), str(card_a["rossi"]), str(card_b["rossi"]), higher_is_better=False, tol=0.1),
+    ]
+
+    # Righe simmetriche "Stagione"
+    xmv_a = _opt_float(row_a, "xMV")
+    xmv_b = _opt_float(row_b, "xMV")
+    xmv_a_val = xmv_a if xmv_a is not None else float(card_a["mv"])
+    xmv_b_val = xmv_b if xmv_b is not None else float(card_b["mv"])
+
+    mvnob_a = compute_mv_no_bonus(
+        voti_df,
+        name_a,
+        squadra=card_a["squadra"],
+        player_id=int(row_a.get("Id", 0) or 0) or None,
+    )
+    mvnob_b = compute_mv_no_bonus(
+        voti_df,
+        name_b,
+        squadra=card_b["squadra"],
+        player_id=int(row_b.get("Id", 0) or 0) or None,
+    )
+
+    fia_a = normalize_fia_value(_opt_float(row_a, "FIA") or 0.0)
+    fia_b = normalize_fia_value(_opt_float(row_b, "FIA") or 0.0)
+
+    season_rows: list[dict[str, Any]] = [
+        _sym_row("FM", card_a["fm"], card_b["fm"], f"{card_a['fm']:.2f}", f"{card_b['fm']:.2f}", tol=0.005),
+        _sym_row("xFM", card_a["xfm"], card_b["xfm"], f"{card_a['xfm']:.2f}", f"{card_b['xfm']:.2f}", tol=0.005),
+        _sym_row("MV", card_a["mv"], card_b["mv"], f"{card_a['mv']:.2f}", f"{card_b['mv']:.2f}", tol=0.005),
+        _sym_row("xMV", xmv_a_val, xmv_b_val, f"{xmv_a_val:.2f}", f"{xmv_b_val:.2f}", tol=0.005),
+        _sym_row(
+            "MVnoB",
+            mvnob_a,
+            mvnob_b,
+            f"{mvnob_a:.2f}" if mvnob_a is not None else "—",
+            f"{mvnob_b:.2f}" if mvnob_b is not None else "—",
+            tol=0.005,
+        ),
+        _sym_row("FIA", fia_a, fia_b, format_fia_signed(fia_a), format_fia_signed(fia_b), tol=0.005),
+        _sym_row("PV/G", float(card_a["pv"]), float(card_b["pv"]), card_a["pv_label"], card_b["pv_label"], tol=0.1),
+        _sym_row("% Titolarità", card_a["titolarita_pct"], card_b["titolarita_pct"], f"{card_a['titolarita_pct']:.0f}%", f"{card_b['titolarita_pct']:.0f}%", tol=0.5),
+        _sym_row("Gol", float(card_a["gol"]), float(card_b["gol"]), str(card_a["gol"]), str(card_b["gol"]), tol=0.1),
+        _sym_row("Assist", float(card_a["assist"]), float(card_b["assist"]), str(card_a["assist"]), str(card_b["assist"]), tol=0.1),
+        _sym_row("Gialli", float(card_a["gialli"]), float(card_b["gialli"]), str(card_a["gialli"]), str(card_b["gialli"]), higher_is_better=False, tol=0.1),
+        _sym_row("Rossi", float(card_a["rossi"]), float(card_b["rossi"]), str(card_a["rossi"]), str(card_b["rossi"]), higher_is_better=False, tol=0.1),
+    ]
+
     return {
         "player_a": card_a,
         "player_b": card_b,
         "same_role": same_role,
         "metrics": metrics,
+        "next_matchday_rows": next_matchday_rows,
+        "season_rows": season_rows,
+        "mv_no_bonus_a": mvnob_a,
+        "mv_no_bonus_b": mvnob_b,
         "wins": wins,
         "normalized_profile": normalized_profile,
         "verdict": verdict,

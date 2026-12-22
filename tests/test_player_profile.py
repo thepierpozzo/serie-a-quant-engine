@@ -6,7 +6,7 @@ import pandas as pd
 import pytest
 
 import engine
-from engine.player_profile import build_serie_a_team_profile, compare_two_players
+from engine.player_profile import build_serie_a_team_profile, compare_two_players, compute_mv_no_bonus
 
 
 def _sample_master_df() -> pd.DataFrame:
@@ -354,3 +354,68 @@ class TestBuildSerieATeamProfile:
 
         with pytest.raises(ValueError, match="non trovata"):
             build_serie_a_team_profile(master, "Squadra Inesistente")
+
+
+class TestMvNoBonusAndSymmetricCompare:
+    def test_compute_mv_no_bonus_filters_bonus_and_handles_missing(self) -> None:
+        assert hasattr(engine, "compute_mv_no_bonus")
+        assert compute_mv_no_bonus(None, "Player A") is None
+        assert compute_mv_no_bonus(pd.DataFrame(), "Player A") is None
+
+        voti = pd.DataFrame(
+            [
+                # G1: voto puro senza bonus/malus (6.5 == 6.5) -> inclusa
+                {"G": 1, "Id": 10, "Nome": "Player A", "Squadra": "Inter", "Voto": 6.5, "Fantavoto": 6.5, "ha_voto": True},
+                # G2: gol (+3) -> esclusa
+                {"G": 2, "Id": 10, "Nome": "Player A", "Squadra": "Inter", "Voto": 7.0, "Fantavoto": 10.0, "ha_voto": True},
+                # G3: ammonizione (-0.5) -> esclusa
+                {"G": 3, "Id": 10, "Nome": "Player A", "Squadra": "Inter", "Voto": 6.0, "Fantavoto": 5.5, "ha_voto": True},
+                # G4: voto puro senza bonus/malus (7.5 == 7.5) -> inclusa
+                {"G": 4, "Id": 10, "Nome": "Player A", "Squadra": "Inter", "Voto": 7.5, "Fantavoto": 7.5, "ha_voto": True},
+                # Player B: solo bonus -> None
+                {"G": 1, "Id": 11, "Nome": "Player B", "Squadra": "Milan", "Voto": 6.5, "Fantavoto": 9.5, "ha_voto": True},
+            ]
+        )
+        assert compute_mv_no_bonus(voti, "Player A", squadra="Inter", player_id=10) == pytest.approx(7.0)
+        assert compute_mv_no_bonus(voti, "Player B", squadra="Milan", player_id=11) is None
+
+        # Fallback su colonne evento quando Fantavoto non è presente
+        voti_no_fv = pd.DataFrame(
+            [
+                {"G": 1, "Nome": "Player C", "Voto": 6.0, "Gf": 0, "Ass": 0, "Amm": 0, "Esp": 0, "Gs": 0},
+                {"G": 2, "Nome": "Player C", "Voto": 7.0, "Gf": 1, "Ass": 0, "Amm": 0, "Esp": 0, "Gs": 0},
+                {"G": 3, "Nome": "Player C", "Voto": 6.5, "Gf": 0, "Ass": 0, "Amm": 0, "Esp": 0, "Gs": 0},
+            ]
+        )
+        assert compute_mv_no_bonus(voti_no_fv, "Player C") == pytest.approx(6.25)
+
+    def test_compare_two_players_symmetric_rows_with_calendar_and_voti(self) -> None:
+        master = _sample_master_df()
+        cal = pd.DataFrame(
+            [
+                {"Giornata": 14, "Casa": "Inter", "Trasferta": "Milan", "Data_Ora": "2026-12-28 20:45", "lambda_casa": 1.9, "lambda_trasferta": 1.1, "fonte": "demo"},
+            ]
+        )
+        voti = pd.DataFrame(
+            [
+                {"G": 1, "Id": 1, "Nome": "Bomber Alpha", "Squadra": "Inter", "Voto": 6.5, "Fantavoto": 6.5, "ha_voto": True},
+                {"G": 2, "Id": 1, "Nome": "Bomber Alpha", "Squadra": "Inter", "Voto": 7.5, "Fantavoto": 10.5, "ha_voto": True},
+                {"G": 1, "Id": 2, "Nome": "Punta Beta", "Squadra": "Milan", "Voto": 6.0, "Fantavoto": 6.0, "ha_voto": True},
+            ]
+        )
+        res = compare_two_players(master, "Bomber Alpha", "Punta Beta", voti_df=voti, calendario_df=cal)
+
+        next_labels = [r["label"] for r in res["next_matchday_rows"]]
+        assert next_labels == ["VS", "FVA", "xTit", "FMvs", "Gol", "Assist", "Gialli", "Rossi"]
+        vs_row = next(r for r in res["next_matchday_rows"] if r["label"] == "VS")
+        assert "Milan" in vs_row["val_a"] and "Inter" in vs_row["val_b"]
+        assert vs_row["winner"] == "none"
+
+        season_labels = [r["label"] for r in res["season_rows"]]
+        assert season_labels == [
+            "FM", "xFM", "MV", "xMV", "MVnoB", "FIA", "PV/G", "% Titolarità", "Gol", "Assist", "Gialli", "Rossi"
+        ]
+        mvnob_row = next(r for r in res["season_rows"] if r["label"] == "MVnoB")
+        assert mvnob_row["val_a"] == "6.50"
+        assert mvnob_row["val_b"] == "6.00"
+        assert mvnob_row["winner"] == "A"
