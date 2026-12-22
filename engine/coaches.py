@@ -150,6 +150,26 @@ DEFAULT_COACHES_REGISTRY: dict[str, dict[str, Any]] = {
 }
 
 DEFAULT_FIA_SHRINKAGE_K: float = 15.0
+DEFAULT_FIA_ZERO_EPS: float = 0.005
+
+
+def normalize_fia_value(val: Any, eps: float = DEFAULT_FIA_ZERO_EPS) -> float:
+    """Normalizza un valore `FIA` azzerando rumore numerico (`|val| < eps`) e `-0.0`."""
+    try:
+        num = float(val)
+    except (TypeError, ValueError):
+        return 0.0
+    if not np.isfinite(num) or abs(num) < float(eps):
+        return 0.0
+    return float(num)
+
+
+def format_fia_signed(val: Any, eps: float = DEFAULT_FIA_ZERO_EPS) -> str:
+    """Formatta un valore `FIA` con segno evitando `'-0.00'` (restituisce `'0.00'` per valori neutri)."""
+    norm = normalize_fia_value(val, eps=eps)
+    if norm == 0.0:
+        return "0.00"
+    return f"{norm:+.2f}"
 
 
 def _parse_season_sort_key(raw: Any) -> int:
@@ -384,10 +404,10 @@ def compute_coach_impact_by_role(
                 fia_val = (team_fm - league_baselines[role]) * shrink
             else:
                 fia_val = 0.0
-            rec[f"FIA_{role}"] = round(float(fia_val), 4)
+            rec[f"FIA_{role}"] = normalize_fia_value(round(float(fia_val), 4))
             rec[f"pv_{role}"] = int(round(pv_sum))
             role_vals.append(float(fia_val))
-        rec["FIA_totale"] = round(float(np.mean(role_vals)) if role_vals else 0.0, 4)
+        rec["FIA_totale"] = normalize_fia_value(round(float(np.mean(role_vals)) if role_vals else 0.0, 4))
         records.append(rec)
 
     out = pd.DataFrame(records)
@@ -418,7 +438,7 @@ def attach_fia_column(
     for row in fia_df.to_dict(orient="records"):
         sq = str(row["Squadra"]).strip().lower()
         for role in ROLE_ORDER:
-            lookup[(sq, role)] = round(float(row[f"FIA_{role}"]), 2)
+            lookup[(sq, role)] = normalize_fia_value(round(float(row[f"FIA_{role}"]), 2))
 
     if {"Squadra", "R"}.issubset(out.columns):
         out["FIA"] = [
@@ -467,10 +487,10 @@ def build_coach_profile(
         ]
         if not match_rows.empty:
             frow = match_rows.iloc[0]
-            fia_by_role = {r: round(float(frow.get(f"FIA_{r}", 0.0) or 0.0), 2) for r in ROLE_ORDER}
+            fia_by_role = {r: normalize_fia_value(round(float(frow.get(f"FIA_{r}", 0.0) or 0.0), 2)) for r in ROLE_ORDER}
             rank_by_role = {r: int(frow.get(f"rank_{r}", total_coaches) or total_coaches) for r in ROLE_ORDER}
             pv_by_role = {r: int(frow.get(f"pv_{r}", 0) or 0) for r in ROLE_ORDER}
-            fia_totale = round(float(frow.get("FIA_totale", 0.0) or 0.0), 2)
+            fia_totale = normalize_fia_value(round(float(frow.get("FIA_totale", 0.0) or 0.0), 2))
             fia_rank = int(frow.get("rank_FIA", total_coaches) or total_coaches)
 
     preferred_module = str(

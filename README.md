@@ -1,8 +1,19 @@
-# Serie A Quant Engine — Fantasy Football Analytics & Decision Optimizer
+# Serie A Quant Engine v4.0 — Fantasy Football Analytics & Decision Optimizer
 [![CI](https://github.com/thepierpozzo/serie-a-quant-engine/actions/workflows/ci.yml/badge.svg)](https://github.com/thepierpozzo/serie-a-quant-engine/actions/workflows/ci.yml)
 A quantitative analytics, Bayesian projection, and stochastic decision-optimization platform for **Italian Serie A Classic Fantasy Football** (`P / D / C / A`).
 
 Built with a strict separation between a pure Python statistical/optimization core (`engine/`) and an interactive 7-tab Streamlit dashboard (`app/`), the system turns raw match logs, live expected-goals (`xG`/`xA`/`xGA`) feeds, disciplinary & injury reports, penalty-taker hierarchies, smart starting-XI probabilities, historical coach data, and upcoming fixtures into actionable lineup, trade, auction, and matchday decisions.
+
+---
+
+## What's New in v4.0 (vs v3.1)
+
+- **OLED Dark Scout Design System & Dark Tactical Pitch**: High-contrast `#000000` OLED aesthetic with centralized theme components (`app/ui_theme.py`), minimalist white-underline navigation, canonical role colors (`P / D / C / A`), and a charcoal vertical tactical pitch across Lineup Optimization, Club Explorer, and Manager Profiles.
+- **Scout Card View, Serie A Club Explorer & Managers / `FIA`**: Upgraded Tab 1 with paginated Scout player cards (configurable stat slots + `FIA` sorting), a 20-club Serie A explorer (**Prossima / Rosa / Stagione**), and a dedicated **Allenatori** section with read-only per-role Coach Impact Factor (`FIA`) computed via Bayesian shrinkage (`k = 15`).
+- **Head-to-Head 1 vs 1 Player Comparison**: Side-by-side OLED Player Cards, normalized radar chart, metric-by-metric delta table, and synthesized verdict across safety/regularity, bonus upside, and overall choice.
+- **Interactive Manual League Builder & First-League Live Save**: Create or quickly edit leagues directly in Tab 2 with real-time validation and optional one-click persistence into `data/rosters/` when a processed dataset is already present.
+- **2-Click Live Trade Confirmation & Persistent Untouchables**: Safe two-step confirmation flow to apply manual or recommended trades directly to league rosters (updating credits and timestamps safely) alongside persistent per-team untouchable lists.
+- **Native FantaMaster Support & Availability Recalibration**: Auto-detects Fantacalcio.it and FantaMaster listone formats and exposes calibrated `PV/G`, `Tit%`, and matchday appearance grids across cards and tables.
 
 ---
 
@@ -59,16 +70,21 @@ Built with a strict separation between a pure Python statistical/optimization co
 
 ```text
 ├── app/
-│   ├── main.py                # Streamlit entry point, Demo Mode fallback & Excel uploader
-│   ├── tab_listone.py         # Tab 1: Dynamic rankings, scalable auction prices & Buy-Low scatter
-│   ├── tab_rosters.py         # Tab 2: Multi-league roster manager & department strength radar
-│   ├── tab_lineup.py          # Tab 3: Matchup calendar, strategy selector & Monte Carlo simulator
-│   ├── tab_trades.py          # Tab 4: Marginal-impact 1x1/2x2 trade radar & manual simulator
-│   ├── tab_repair.py          # Tab 5: Repair auction cut advisor & free-agent max-bid pricing
+│   ├── main.py                # Streamlit entry point (v4.0), Demo Mode fallback & Excel uploader
+│   ├── ui_theme.py            # OLED Dark Scout design system, KPI grids, Scout cards & dark pitch
+│   ├── player_card.py         # Reusable OLED Player Card (2x3 KPIs & matchday availability grid)
+│   ├── tab_listone.py         # Tab 1: Calciatori (Scout/Table), Squadre, Allenatori & 1 vs 1 comparison
+│   ├── tab_rosters.py         # Tab 2: Multi-league roster manager, radar & manual league builder
+│   ├── tab_lineup.py          # Tab 3: Matchup calendar, dark tactical pitch & Monte Carlo simulator
+│   ├── tab_trades.py          # Tab 4: Marginal-impact 1x1/2x2 trade radar, untouchables & live apply
+│   ├── tab_repair.py          # Tab 5: Repair auction cut advisor, max-bid pricing & Live War Room
 │   ├── tab_injuries.py        # Tab 6: Injury/suspension monitor & persistent manual overrides
 │   └── tab_advisor.py         # Tab 7: Pre-matchday alerts, Start/Sit G+1, Buy-Low/Sell-High & penalties
 ├── engine/
-│   ├── ingestion.py           # Excel parsers, FotMob/Understat/FBref loaders & fuzzy matching
+│   ├── ingestion.py           # Excel parsers (Fantacalcio/FantaMaster), FotMob/Understat/FBref loaders
+│   ├── coaches.py             # Coaches registry fallback & read-only per-role FIA calculation
+│   ├── player_profile.py      # Classic stats enrichment, player card, 1v1 comparison & team profiles
+│   ├── roster_importer.py     # Manual league builder, Excel sync, untouchables & atomic trade apply
 │   ├── injuries.py            # FotMob unavailability fetcher, disciplinary auto-bans & manual merge
 │   ├── penalties.py           # Automatic 20-club penalty hierarchy, manual overrides & xFM adjustment
 │   ├── probabili.py           # 5-matchday exponential decay availability & FotMob XI signal fetcher
@@ -86,7 +102,7 @@ Built with a strict separation between a pure Python statistical/optimization co
 ├── data/
 │   └── demo/                  # Tracked lightweight synthetic dataset (< 110 KB) for instant Demo Mode
 ├── docs/                      # Mathematical & architectural specifications
-└── tests/                     # 80+ unit, integration, Monte Carlo & headless Streamlit AppTest tests
+└── tests/                     # 145+ unit, integration, Monte Carlo & headless Streamlit AppTest tests
 ```
 
 ---

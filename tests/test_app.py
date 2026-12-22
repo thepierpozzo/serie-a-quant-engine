@@ -168,6 +168,21 @@ class TestStreamlitAppSmoke:
         cl_path = app_main._resolve_changelog_path(is_demo)
         assert cl_path.exists() and cl_path.name == "listone_changelog_demo.csv"
 
+        # Verifica helper salvataggio prima lega live (solo se parquet reale presente e data/rosters vuota)
+        monkeypatch.delenv("QUANT_DEMO_MODE", raising=False)
+        assert app_main._can_save_first_live_league(True) is False
+        fake_pq = tmp_path / "master_listone.parquet"
+        fake_pq.write_bytes(b"")
+        empty_rosters = tmp_path / "empty_rosters_live"
+        empty_rosters.mkdir(exist_ok=True)
+        monkeypatch.setattr(app_main, "MASTER_PARQUET_PATH", fake_pq)
+        monkeypatch.setattr(app_main, "DATA_ROSTERS_DIR", empty_rosters)
+        assert app_main._can_save_first_live_league(True) is True
+        assert app_main._can_save_first_live_league(False) is False
+        monkeypatch.setenv("QUANT_DEMO_MODE", "1")
+        assert app_main._can_save_first_live_league(True) is False
+        monkeypatch.delenv("QUANT_DEMO_MODE", raising=False)
+
         demo_df = pd.read_parquet(pq_path)
         demo_rosters = load_roster_file(roster_files[0])
         assert len(demo_df) >= 200

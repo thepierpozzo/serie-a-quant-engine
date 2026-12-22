@@ -32,6 +32,7 @@ from engine.coaches import (
     attach_fia_column,
     build_coach_profile,
     compute_coach_impact_by_role,
+    format_fia_signed,
     get_coach_metadata,
     load_coaches_registry,
 )
@@ -201,7 +202,7 @@ def _format_scout_stat(row: dict[str, Any], stat_key: str) -> tuple[str, str]:
     if stat_key == "Trend":
         return "TREND", f"{float(row.get('Trend', 0.0) or 0.0):+.2f}"
     if stat_key == "FIA":
-        return "FIA", f"{float(row.get('FIA', 0.0) or 0.0):+.2f}"
+        return "FIA", format_fia_signed(row.get("FIA", 0.0) or 0.0)
     # Gol/Ass (portieri -> Gs)
     if ruolo == "P":
         return "GS", str(int(row.get("Gs", 0) or 0))
@@ -215,7 +216,9 @@ def _format_main_metric(row: dict[str, Any], sort_col: str, main_lbl: str) -> tu
         return f"{float(row.get(sort_col, 0.0) or 0.0):.2f}", main_lbl
     if sort_col == "Forma":
         return f"{float(row.get('Forma', 0.0) or 0.0):.1f}", main_lbl
-    if sort_col in ("Trend", "Under/Over", "FIA"):
+    if sort_col == "FIA":
+        return format_fia_signed(row.get("FIA", 0.0) or 0.0), main_lbl
+    if sort_col in ("Trend", "Under/Over"):
         return f"{float(row.get(sort_col, 0.0) or 0.0):+.2f}", main_lbl
     return f"{float(row.get('Overall', 0.0) or 0.0):.1f}", "OVERALL"
 

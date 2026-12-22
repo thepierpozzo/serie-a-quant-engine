@@ -12,8 +12,10 @@ from engine.coaches import (
     attach_fia_column,
     build_coach_profile,
     compute_coach_impact_by_role,
+    format_fia_signed,
     get_coach_metadata,
     load_coaches_registry,
+    normalize_fia_value,
 )
 
 
@@ -190,3 +192,27 @@ class TestCoachesRegistryAndFia:
         assert prof_unknown["coach"]["from_registry"] is False
         assert prof_unknown["preferred_module"] == prof_unknown["probable_xi"]["module"]
         assert prof_unknown["fia"]["rank"] == 2
+
+    def test_fia_zero_normalization_no_negative_zero(self) -> None:
+        import math
+
+        from app.ui_theme import build_coach_row_html
+
+        assert hasattr(engine, "normalize_fia_value")
+        assert hasattr(engine, "format_fia_signed")
+
+        norm = normalize_fia_value(-0.001)
+        assert norm == 0.0
+        assert not math.copysign(1.0, norm) < 0.0
+
+        assert format_fia_signed(-0.001) == "0.00"
+        assert format_fia_signed(-0.0049) == "0.00"
+        assert format_fia_signed(0.004) == "0.00"
+        assert format_fia_signed(0.0) == "0.00"
+        assert format_fia_signed(-0.12) == "-0.12"
+        assert format_fia_signed(0.18) == "+0.18"
+
+        row_html = build_coach_row_html("Coach Zero", "Inter", "3-5-2", fia_totale=-0.001)
+        assert ">0.00<" in row_html
+        assert "-0.00" not in row_html
+        assert "#EF4444" not in row_html

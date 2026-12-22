@@ -107,6 +107,7 @@ def _render_manual_league_builder(
     is_demo_mode: bool,
     all_roster_files: list[Path] | None,
     active_roster_path: Path | None = None,
+    can_save_first_live_league: bool = False,
 ) -> None:
     """Renderizza il compositore guidato per creare o modificare una lega Classic."""
     rev = int(st.session_state.get("manual_builder_rev", 0))
@@ -631,6 +632,54 @@ def _render_manual_league_builder(
         st.success("Tutte le squadre rispettano il formato Classic (3P · 8D · 8C · 6A) senza duplicati!")
 
     save_disabled = bool(validation["duplicates"]) or not draft_teams
+
+    def _prepare_final_payload() -> tuple[dict[str, Any], str]:
+        payload = copy.deepcopy(draft)
+        name = str(payload.get("nome_lega") or payload.get("league_name") or "Nuova Lega").strip()
+        payload["nome_lega"] = name
+        payload["league_name"] = name
+        payload["source_filename"] = "manual_builder"
+        if payload.get("squadra_utente") not in payload.get("rose", {}):
+            payload["squadra_utente"] = next(iter(payload["rose"].keys()))
+        return payload, name
+
+    def _save_payload_to_disk(final_payload: dict[str, Any], final_name: str, clear_demo: bool = False) -> None:
+        max_xls_ts = 0.0
+        if DATA_ROSTERS_DIR.exists():
+            for xf in DATA_ROSTERS_DIR.iterdir():
+                if xf.is_file() and xf.suffix.lower() in (".xlsx", ".xls"):
+                    max_xls_ts = max(max_xls_ts, xf.stat().st_mtime)
+        final_payload["source_updated_at"] = round(max(time.time(), max_xls_ts + 3.0), 3)
+        src_path_str = st.session_state.get("mb_source_roster_path")
+        src_league_name = str(st.session_state.get("mb_source_league_name") or "")
+        if (
+            not clear_demo
+            and src_path_str
+            and final_name.lower() == src_league_name.strip().lower()
+            and Path(src_path_str).parent.resolve() == DATA_ROSTERS_DIR.resolve()
+        ):
+            target_path = Path(src_path_str)
+            slug = target_path.stem
+        else:
+            slug = slugify_league_name(final_name)
+            target_path = DATA_ROSTERS_DIR / f"{slug}.json"
+        save_rosters_with_backup(final_payload, target_path=target_path)
+        on_rosters_changed()
+        if clear_demo:
+            st.session_state.pop("demo_roster_override", None)
+        st.session_state["pending_league_select"] = slug
+        st.session_state["pending_team_reset"] = True
+        st.session_state["pending_rosters_view"] = "📊 Analisi Rose & Multi-Rosa"
+        st.session_state["pending_league_toast"] = (
+            f"Lega '{final_name}' salvata in {target_path.name} e attivata!"
+        )
+        st.session_state.pop("manual_league_draft", None)
+        st.session_state.pop("mb_quick_edit_mode", None)
+        st.session_state.pop("mb_source_roster_path", None)
+        st.session_state.pop("mb_source_league_name", None)
+        _bump_builder_rev()
+        st.rerun()
+
     if st.button(
         "💾 Salva e Attiva Lega",
         type="primary",
@@ -638,14 +687,7 @@ def _render_manual_league_builder(
         disabled=save_disabled,
         width="stretch",
     ):
-        final_payload = copy.deepcopy(draft)
-        final_name = str(final_payload.get("nome_lega") or final_payload.get("league_name") or "Nuova Lega").strip()
-        final_payload["nome_lega"] = final_name
-        final_payload["league_name"] = final_name
-        final_payload["source_filename"] = "manual_builder"
-        if final_payload.get("squadra_utente") not in final_payload.get("rose", {}):
-            final_payload["squadra_utente"] = next(iter(final_payload["rose"].keys()))
-
+        final_payload, final_name = _prepare_final_payload()
         if is_demo_mode:
             final_payload["source_updated_at"] = round(time.time(), 3)
             st.session_state["demo_roster_override"] = final_payload
@@ -659,38 +701,22 @@ def _render_manual_league_builder(
             _bump_builder_rev()
             st.rerun()
         else:
-            max_xls_ts = 0.0
-            if DATA_ROSTERS_DIR.exists():
-                for xf in DATA_ROSTERS_DIR.iterdir():
-                    if xf.is_file() and xf.suffix.lower() in (".xlsx", ".xls"):
-                        max_xls_ts = max(max_xls_ts, xf.stat().st_mtime)
-            final_payload["source_updated_at"] = round(max(time.time(), max_xls_ts + 3.0), 3)
-            src_path_str = st.session_state.get("mb_source_roster_path")
-            src_league_name = str(st.session_state.get("mb_source_league_name") or "")
-            if (
-                src_path_str
-                and final_name.lower() == src_league_name.strip().lower()
-                and Path(src_path_str).parent.resolve() == DATA_ROSTERS_DIR.resolve()
-            ):
-                target_path = Path(src_path_str)
-                slug = target_path.stem
-            else:
-                slug = slugify_league_name(final_name)
-                target_path = DATA_ROSTERS_DIR / f"{slug}.json"
-            save_rosters_with_backup(final_payload, target_path=target_path)
-            on_rosters_changed()
-            st.session_state["pending_league_select"] = slug
-            st.session_state["pending_team_reset"] = True
-            st.session_state["pending_rosters_view"] = "📊 Analisi Rose & Multi-Rosa"
-            st.session_state["pending_league_toast"] = (
-                f"Lega '{final_name}' salvata in {target_path.name} e attivata!"
-            )
-            st.session_state.pop("manual_league_draft", None)
-            st.session_state.pop("mb_quick_edit_mode", None)
-            st.session_state.pop("mb_source_roster_path", None)
-            st.session_state.pop("mb_source_league_name", None)
-            _bump_builder_rev()
-            st.rerun()
+            _save_payload_to_disk(final_payload, final_name, clear_demo=False)
+
+    if is_demo_mode and can_save_first_live_league:
+        st.info(
+            "Dataset reale elaborato rilevato in `data/processed/`, ma `data/rosters/` è ancora vuota. "
+            "Puoi salvare subito questa lega su disco e passare automaticamente a Live Mode."
+        )
+        if st.button(
+            "💾 Salva su disco in data/rosters/ e passa a Live Mode",
+            type="secondary",
+            key="mb_save_first_live_btn",
+            disabled=save_disabled,
+            width="stretch",
+        ):
+            final_payload, final_name = _prepare_final_payload()
+            _save_payload_to_disk(final_payload, final_name, clear_demo=True)
 
 
 def render_tab_rosters(
@@ -702,6 +728,7 @@ def render_tab_rosters(
     on_rosters_changed: Any,
     is_demo_mode: bool = False,
     all_roster_files: list[Path] | None = None,
+    can_save_first_live_league: bool = False,
 ) -> None:
     """Renderizza la Tab 2: reparti rosa attiva, radar lega, gestione multi-rosa e compositore manuale."""
     view_overview = "📊 Analisi Rose & Multi-Rosa"
@@ -736,6 +763,7 @@ def render_tab_rosters(
             is_demo_mode=is_demo_mode,
             all_roster_files=all_roster_files,
             active_roster_path=roster_path,
+            can_save_first_live_league=can_save_first_live_league,
         )
 
 

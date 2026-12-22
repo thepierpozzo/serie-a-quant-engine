@@ -66,6 +66,17 @@ from scripts.generate_demo_data import (
 from scripts.weekly_update import main as run_weekly_update
 
 MASTER_PARQUET_PATH: Path = DATA_PROCESSED_DIR / "master_listone.parquet"
+APP_VERSION: str = "v4.0"
+
+
+def _can_save_first_live_league(is_demo_mode: bool) -> bool:
+    """True solo quando l'app è in Demo Mode automatico perché `data/rosters/` è vuota ma `master_listone.parquet` esiste."""
+    if not is_demo_mode:
+        return False
+    force_demo = os.environ.get("QUANT_DEMO_MODE", "").strip().lower() in ("1", "true", "yes")
+    if force_demo:
+        return False
+    return bool(MASTER_PARQUET_PATH.exists() and not list_roster_files(DATA_ROSTERS_DIR))
 
 
 def _resolve_runtime_paths() -> tuple[Path, list[Path], Path, bool]:
@@ -207,7 +218,7 @@ def _resolve_voti_filename(uploaded_name: str, raw_bytes: bytes) -> str:
 
 def main() -> None:
     st.set_page_config(
-        page_title="Serie A Quant Engine — Classic",
+        page_title=f"Serie A Quant Engine {APP_VERSION} — Classic",
         page_icon="⚽",
         layout="wide",
         initial_sidebar_state="expanded",
@@ -484,6 +495,10 @@ def main() -> None:
     <span>Listone attivo</span>
     <span class="q-sidebar-stat-val">{len(master_df)} gioc.</span>
   </div>
+  <div class="q-sidebar-stat-row">
+    <span>Versione</span>
+    <span class="q-sidebar-stat-val">{APP_VERSION}</span>
+  </div>
 </div>
             """,
             unsafe_allow_html=True,
@@ -531,6 +546,7 @@ def main() -> None:
         matchday_label=f"G{current_g} -> G{next_g}",
         is_demo=is_demo_mode,
         extra_badges=[
+            APP_VERSION,
             active_team,
             f"Mod. {'ON' if modificatore_difesa else 'OFF'}",
             f"Infermeria: {my_unav_cnt}",
@@ -569,6 +585,7 @@ def main() -> None:
             on_rosters_changed=_clear_all_caches,
             is_demo_mode=is_demo_mode,
             all_roster_files=roster_files,
+            can_save_first_live_league=_can_save_first_live_league(is_demo_mode),
         )
 
     with tab3:

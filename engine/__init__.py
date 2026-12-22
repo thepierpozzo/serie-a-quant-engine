@@ -11,8 +11,10 @@ from engine.coaches import (
     attach_fia_column,
     build_coach_profile,
     compute_coach_impact_by_role,
+    format_fia_signed,
     get_coach_metadata,
     load_coaches_registry,
+    normalize_fia_value,
 )
 from engine.ingestion import (
     CLASSIC_ROLES,
@@ -344,6 +346,8 @@ __all__ = [
     "compute_coach_impact_by_role",
     "attach_fia_column",
     "build_coach_profile",
+    "normalize_fia_value",
+    "format_fia_signed",
     "parse_rosters_excel",
     "diff_rosters",
     "save_rosters_with_backup",

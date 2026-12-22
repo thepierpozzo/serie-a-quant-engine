@@ -10,6 +10,8 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
+from engine.coaches import format_fia_signed, normalize_fia_value
+
 ACCENT_COLORS: dict[str, tuple[str, str]] = {
     "emerald": ("#22C55E", "rgba(34, 197, 94, 0.14)"),
     "cyan": ("#3B82F6", "rgba(59, 130, 246, 0.14)"),
@@ -1648,9 +1650,12 @@ def render_role_group_header(role_code: str, count: int) -> None:
 
 
 def _fia_value_color(val: float) -> str:
-    if val >= 0.05:
+    norm = normalize_fia_value(val)
+    if norm == 0.0:
+        return "#9CA3AF"
+    if norm >= 0.05:
         return "#22C55E"
-    if val <= -0.05:
+    if norm <= -0.05:
         return "#EF4444"
     return "#FFFFFF"
 
@@ -1667,8 +1672,9 @@ def build_coach_row_html(
     coach_esc = html.escape(str(coach_name or "—"))
     team_esc = html.escape(str(team_name or "—"))
     mod_esc = html.escape(str(module_str or "—"))
-    fia_val = float(fia_totale or 0.0)
+    fia_val = normalize_fia_value(fia_totale)
     fia_color = _fia_value_color(fia_val)
+    fia_txt = format_fia_signed(fia_val)
     active_cls = " q-coach-row-active" if is_selected else ""
     return (
         f'<div class="q-coach-row{active_cls}">'
@@ -1683,7 +1689,7 @@ def build_coach_row_html(
         "</div>"
         f'<span class="q-coach-mod-pill">{mod_esc}</span>'
         '<div class="q-scout-main-box">'
-        f'<div class="q-scout-main-val" style="color:{fia_color};">{fia_val:+.2f}</div>'
+        f'<div class="q-scout-main-val" style="color:{fia_color};">{fia_txt}</div>'
         '<div class="q-scout-main-lbl">FIA</div>'
         "</div>"
         "</div>"
@@ -1709,8 +1715,9 @@ def render_coach_header(
 ) -> None:
     """Renderizza l'intestazione OLED della scheda allenatore."""
     initials = html.escape(_player_initials(coach_name))
-    fia_val = float(fia_totale or 0.0)
+    fia_val = normalize_fia_value(fia_totale)
     fia_color = _fia_value_color(fia_val)
+    fia_txt = format_fia_signed(fia_val)
     pills: list[str] = []
     if nationality:
         pills.append(f'<span class="q-pill q-pill-slate">{html.escape(str(nationality))}</span>')
@@ -1721,7 +1728,7 @@ def render_coach_header(
     )
     pills.append(
         f'<span class="q-pill q-mono" style="border-color:{fia_color}66; color:{fia_color};">'
-        f"FIA {fia_val:+.2f}</span>"
+        f"FIA {fia_txt}</span>"
     )
     st.markdown(
         '<div class="q-coach-header">'
@@ -1760,15 +1767,16 @@ def render_fia_role_grid(
     for role in ("P", "D", "C", "A"):
         r_color = ROLE_COLORS.get(role, "#8B92A0")
         r_title = f"{ROLE_NAMES_PLURAL.get(role, role)} ({role})"
-        val = float((fia_by_role or {}).get(role, 0.0) or 0.0)
+        val = normalize_fia_value((fia_by_role or {}).get(role, 0.0))
         v_color = _fia_value_color(val)
+        v_txt = format_fia_signed(val)
         rank_html = ""
         if rank_by_role and role in rank_by_role:
             rank_html = f'<div class="q-fia-rank">#{int(rank_by_role[role])} / {tot_safe}</div>'
         cards.append(
             f'<div class="q-fia-card" style="border-top-color:{r_color};">'
             f'<div class="q-fia-role">{html.escape(r_title)}</div>'
-            f'<div class="q-fia-val" style="color:{v_color};">{val:+.2f}</div>'
+            f'<div class="q-fia-val" style="color:{v_color};">{v_txt}</div>'
             f"{rank_html}"
             "</div>"
         )
