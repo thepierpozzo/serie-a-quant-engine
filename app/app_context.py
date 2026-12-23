@@ -59,16 +59,33 @@ def go_to_tab(tab: str, **state: Any) -> None:
     st.session_state["nav_tab"] = tab if tab in NAV_TABS else "Home"
     st.session_state["show_settings"] = False
     st.session_state["home_tool"] = None
+    if tab == "Rose" and "rose_screen" not in state:
+        st.session_state["rose_screen"] = "hub"
     for k, v in state.items():
         st.session_state[k] = v
 
 
-def open_rose_view(builder: bool = False) -> None:
-    """Callback: apre la tab Rose sulla vista Analisi o Componi/Modifica."""
-    go_to_tab(
-        "Rose",
-        pending_rosters_view=VIEW_ROSE_BUILDER if builder else VIEW_ROSE_OVERVIEW,
-    )
+def open_rose_view(
+    builder: bool = False,
+    *,
+    screen: str | None = None,
+    detail_tab: str = "formazione",
+) -> None:
+    """Callback: apre la tab Rose su Hub `Le mie squadre`, Dettaglio squadra o Compositore."""
+    if builder:
+        go_to_tab(
+            "Rose",
+            rose_screen="builder",
+            pending_rosters_view=VIEW_ROSE_BUILDER,
+        )
+    elif screen == "detail":
+        go_to_tab(
+            "Rose",
+            rose_screen="detail",
+            rose_detail_tab=detail_tab,
+        )
+    else:
+        go_to_tab("Rose", rose_screen="hub")
 
 
 def render_bottom_nav() -> None:

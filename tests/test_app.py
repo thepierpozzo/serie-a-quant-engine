@@ -152,17 +152,34 @@ class TestStreamlitAppSmoke:
             at.run()
             assert not at.exception, f"Eccezione in Scout -> {sub_view}: {at.exception}"
 
-        # Navigazione tab Rose + viste interne
+        # Navigazione tab Rose -> Hub Le mie squadre -> Dettaglio (Formazione / Rosa / Analisi Lega)
         at.button(key="nav_rose").click()
         at.run()
-        assert not at.exception, f"Eccezione in tab Rose: {at.exception}"
-        at.radio(key="rose_view_mode").set_value("Formazione & MC")
+        assert not at.exception, f"Eccezione in tab Rose Hub: {at.exception}"
+        assert any("q-my-teams-hero" in m.value for m in at.markdown)
+        assert any(b.key == "rose_hub_add_league_btn" for b in at.button)
+
+        hero_btn = next(b for b in at.button if b.key and b.key.startswith("rose_hero_btn_"))
+        hero_btn.click()
         at.run()
-        assert not at.exception, f"Eccezione in Rose -> Formazione & MC: {at.exception}"
+        assert not at.exception, f"Eccezione ingresso dettaglio squadra: {at.exception}"
+        assert any(b.key == "rose_back_to_hub_btn" for b in at.button)
+        assert any("q-module-card" in m.value for m in at.markdown)
+        assert any("CONSIGLIA" in m.value for m in at.markdown)
         assert any("q-pitch-wrap" in m.value for m in at.markdown)
-        at.radio(key="rose_view_mode").set_value("Componi / Modifica Lega")
+        assert any("q-bench-grid" in m.value for m in at.markdown)
+
+        # Switch a Rosa -> Verifica Gestisci giocatori -> Analisi Lega
+        detail_radio = at.radio(key="rose_detail_radio")
+        detail_radio.set_value("Rosa")
         at.run()
-        assert not at.exception, f"Eccezione in Rose -> Componi / Modifica Lega: {at.exception}"
+        assert not at.exception, f"Eccezione in Rose -> Rosa: {at.exception}"
+        assert any(b.key == "rose_manage_players_btn" for b in at.button)
+
+        at.radio(key="rose_detail_radio").set_value("Analisi Lega")
+        at.run()
+        assert not at.exception, f"Eccezione in Rose -> Analisi Lega: {at.exception}"
+        assert any("q-oled-kpi-grid" in m.value for m in at.markdown)
 
         # Navigazione tab Cerca globale
         at.button(key="nav_cerca").click()
@@ -394,14 +411,29 @@ class TestStreamlitAppSmoke:
         at.run()
         assert not at.exception and any("q-fia-grid" in m.value for m in at.markdown)
 
-        # Tab Rose: Analisi Rose + Formazione (Capitano/Switch) + Compositore Manuale
+        # Tab Rose v5.0 Fase 2: Hub -> Dettaglio (Formazione, Modulo switch, Elenco, Capitano/Switch, Rosa, Analisi Lega)
         at.button(key="nav_rose").click()
         at.run()
         assert not at.exception
-        assert any("q-league-card" in md.value for md in at.markdown)
-        at.radio(key="rose_view_mode").set_value("Formazione & MC")
+        assert any("q-my-teams-hero" in md.value for md in at.markdown)
+        assert any(b.key == "rose_hub_add_league_btn" for b in at.button)
+
+        at.button(key="rose_hero_btn_rosters_demo").click()
         at.run()
         assert not at.exception
+        assert any(b.key == "rose_back_to_hub_btn" for b in at.button)
+        assert any("q-module-card" in md.value for md in at.markdown)
+        assert any("CONSIGLIA" in md.value for md in at.markdown)
+        assert any("q-bench-grid" in md.value for md in at.markdown)
+
+        # Clic su un'altra card modulo
+        mod_btns = [b for b in at.button if b.key and b.key.startswith("mod_btn_Alpha FC_")]
+        assert len(mod_btns) >= 2
+        mod_btns[1].click()
+        at.run()
+        assert not at.exception and any("q-pitch-wrap" in md.value for md in at.markdown)
+
+        # Capitano & Switch dentro expander MC
         at.checkbox(key="opt_use_captain_Alpha FC").check()
         at.checkbox(key="opt_use_switch_Alpha FC").check()
         at.run()
@@ -409,10 +441,32 @@ class TestStreamlitAppSmoke:
         assert any("Capitano" in md.value for md in at.markdown)
         assert any("Switch" in md.value for md in at.markdown)
 
-        at.radio(key="rose_view_mode").set_value("Componi / Modifica Lega")
+        # Switch Formazione -> Elenco (FVA & XTIT)
+        at.radio(key="lineup_subview_Alpha FC").set_value("Elenco")
         at.run()
         assert not at.exception
-        assert any("Step 1 — Impostazioni Lega" in md.value for md in at.markdown)
+        elenco_md = "\n".join(m.value for m in at.markdown)
+        assert "q-elenco-row" in elenco_md
+        assert "FVA" in elenco_md and "XTIT" in elenco_md
+
+        # Switch Dettaglio -> Rosa -> Gestisci giocatori (apre Compositore Step 2)
+        at.radio(key="rose_detail_radio").set_value("Rosa")
+        at.run()
+        assert not at.exception
+        assert any("q-scout-row" in md.value for md in at.markdown)
+        at.button(key="rose_manage_players_btn").click()
+        at.run()
+        assert not at.exception
+        assert any("Step 2 — Composizione Rose" in md.value for md in at.markdown)
+
+        # Torna all'Hub -> Analisi Lega e verifica ritorno da Home card diretta
+        at.button(key="rose_builder_back_btn").click()
+        at.run()
+        assert not at.exception and any("q-my-teams-hero" in md.value for md in at.markdown)
+
+        at.button(key="rose_hub_add_league_btn").click()
+        at.run()
+        assert not at.exception and any("Step 1 — Impostazioni Lega" in md.value for md in at.markdown)
         at.button(key="mb_apply_step1_btn").click()
         at.run()
         assert not at.exception and any("Step 2 — Composizione Rose" in md.value for md in at.markdown)
@@ -423,6 +477,54 @@ class TestStreamlitAppSmoke:
         at.run()
         assert not at.exception
         assert at.session_state["demo_roster_override"]["source_filename"] == "manual_builder"
+
+        # Clic diretto da Home su card lega -> atterra nel dettaglio con "← Le mie squadre"
+        at.button(key="nav_home").click()
+        at.run()
+        assert not at.exception
+        at.button(key="home_league_rosters_demo").click()
+        at.run()
+        assert not at.exception and any(b.key == "rose_back_to_hub_btn" for b in at.button)
+
+    def test_rose_hub_empty_and_multi_league(self) -> None:
+        # 1. 0 leghe: empty state + "+ Aggiungi"
+        def _hub_empty() -> None:
+            from app.tab_rose import render_my_teams_hub
+
+            render_my_teams_hub([], {"manager_name": None, "league_usage": {}}, is_demo=True)
+
+        at_empty = AppTest.from_function(_hub_empty, default_timeout=20)
+        at_empty.run()
+        assert not at_empty.exception
+        assert any("Nessuna squadra configurata" in m.value for m in at_empty.markdown)
+        assert any(b.key == "rose_hub_add_league_btn" for b in at_empty.button)
+
+        # 2. 3 leghe: 1 Hero Card + 2 Tile Card + "+ Aggiungi"
+        def _hub_three() -> None:
+            from app.tab_rose import render_my_teams_hub
+
+            leagues = [
+                {"stem": "l1", "league_name": "Lega 1", "team": "Alpha FC", "players": 25, "is_active": True},
+                {"stem": "l2", "league_name": "Lega 2", "team": "Beta FC", "players": 25, "is_active": False},
+                {"stem": "l3", "league_name": "Lega 3", "team": "Gamma FC", "players": 24, "is_active": False},
+            ]
+            profile = {
+                "manager_name": "Tester",
+                "league_usage": {
+                    "l2": {"count": 10, "last_used": "2026-02-02T00:00:00+00:00"},
+                    "l1": {"count": 4, "last_used": "2026-02-01T00:00:00+00:00"},
+                },
+            }
+            render_my_teams_hub(leagues, profile, is_demo=True)
+
+        at_three = AppTest.from_function(_hub_three, default_timeout=20)
+        at_three.run()
+        assert not at_three.exception
+        btn_keys = {b.key for b in at_three.button}
+        assert "rose_hero_btn_l2" in btn_keys
+        assert "rose_tile_btn_l1" in btn_keys
+        assert "rose_tile_btn_l3" in btn_keys
+        assert "rose_hub_add_league_btn" in btn_keys
 
     def test_home_my_rosters_empty_state_and_multi_league(self) -> None:
         # 1. Empty state (0 leghe): mostra "+ Inserisci" e nessun "Mostra tutte"

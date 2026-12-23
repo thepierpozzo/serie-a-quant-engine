@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import html
 import re
-from typing import Any, Sequence
+from typing import Any, Mapping, Sequence
 
 import pandas as pd
 import plotly.graph_objects as go
@@ -2000,10 +2000,12 @@ section[data-testid="stSidebar"],
     border-color: rgba(34, 197, 94, 0.40);
 }
 
-/* Pulsanti "ghost" (Mostra tutte, ← Home, ← Torna indietro) */
+/* Pulsanti "ghost" (Mostra tutte, ← Home, ← Torna indietro, ← Le mie squadre) */
 .st-key-home_show_all_btn .stButton > button,
 .st-key-home_tool_back_btn .stButton > button,
-.st-key-settings_back_btn .stButton > button {
+.st-key-settings_back_btn .stButton > button,
+.st-key-rose_back_to_hub_btn .stButton > button,
+.st-key-rose_builder_back_btn .stButton > button {
     background: transparent !important;
     border: 1px solid transparent !important;
     color: #D1D5DB !important;
@@ -2011,10 +2013,383 @@ section[data-testid="stSidebar"],
 }
 .st-key-home_show_all_btn .stButton > button:hover,
 .st-key-home_tool_back_btn .stButton > button:hover,
-.st-key-settings_back_btn .stButton > button:hover {
+.st-key-settings_back_btn .stButton > button:hover,
+.st-key-rose_back_to_hub_btn .stButton > button:hover,
+.st-key-rose_builder_back_btn .stButton > button:hover {
     color: #FFFFFF !important;
     background: rgba(255, 255, 255, 0.05) !important;
     border-color: rgba(255, 255, 255, 0.12) !important;
+}
+
+/* ============ v5.0 Fase 2 — Tab Rose: Hub, Moduli, Panchina, Elenco ============ */
+.q-classic-pill-blue {
+    display: inline-flex;
+    align-items: center;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.62rem;
+    font-weight: 700;
+    letter-spacing: 0.07em;
+    color: #38BDF8;
+    background: rgba(56, 189, 248, 0.14);
+    border: 1px solid rgba(56, 189, 248, 0.34);
+    border-radius: 999px;
+    padding: 0.14rem 0.56rem;
+    text-transform: uppercase;
+}
+.q-shield-badge {
+    width: 58px;
+    height: 58px;
+    border-radius: 16px;
+    background: #171A21;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    margin: 0.25rem auto 0.55rem auto;
+}
+.q-shield-badge-sm {
+    width: 46px;
+    height: 46px;
+    border-radius: 14px;
+    margin: 0.18rem auto 0.45rem auto;
+}
+.q-my-teams-hero-wrap {
+    max-width: 600px;
+    margin: 0.55rem auto 1.05rem auto;
+    position: relative;
+    padding-top: 14px;
+}
+.q-my-teams-star {
+    position: absolute;
+    top: 2px;
+    left: 50%;
+    transform: translateX(-50%);
+    width: 28px;
+    height: 28px;
+    border-radius: 999px;
+    background: #111318;
+    border: 1.5px solid #D99B26;
+    color: #FBBF24;
+    font-size: 0.90rem;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    z-index: 3;
+    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.65);
+    pointer-events: none;
+}
+.q-my-teams-hero {
+    background: linear-gradient(180deg, #161922 0%, #0F1115 100%);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    border-radius: 18px;
+    padding: 1.35rem 1.25rem 1.20rem 1.25rem;
+    text-align: center;
+    position: relative;
+    transition: background 0.14s ease, border-color 0.14s ease;
+}
+.q-my-teams-hero-top {
+    position: absolute;
+    top: 14px;
+    left: 16px;
+}
+.q-my-teams-hero-team {
+    font-size: 1.42rem;
+    font-weight: 800;
+    color: #FFFFFF;
+    letter-spacing: -0.02em;
+    line-height: 1.2;
+}
+.q-my-teams-hero-league {
+    font-size: 0.84rem;
+    color: #8B92A0;
+    margin-top: 0.18rem;
+}
+.q-my-teams-hero-meta {
+    margin-top: 0.55rem;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.70rem;
+    color: #9CA3AF;
+}
+.q-my-team-tile {
+    background: #111318;
+    border: 1px solid rgba(255, 255, 255, 0.09);
+    border-radius: 16px;
+    padding: 1.05rem 0.95rem;
+    min-height: 176px;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    position: relative;
+    transition: background 0.14s ease, border-color 0.14s ease;
+}
+.q-my-team-tile-top {
+    position: absolute;
+    top: 12px;
+    left: 12px;
+}
+.q-my-team-tile-add {
+    border: 1px dashed rgba(255, 255, 255, 0.22);
+    background: #0B0D11;
+}
+.q-my-team-tile-plus {
+    width: 46px;
+    height: 46px;
+    border-radius: 14px;
+    background: #171A21;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    color: #FFFFFF;
+    font-size: 1.55rem;
+    font-weight: 500;
+    line-height: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    margin: 0 auto 0.55rem auto;
+}
+.q-my-team-tile-team {
+    font-size: 1.06rem;
+    font-weight: 800;
+    color: #FFFFFF;
+    line-height: 1.22;
+}
+.q-my-team-tile-league {
+    font-size: 0.76rem;
+    color: #8B92A0;
+    margin-top: 0.18rem;
+}
+
+/* Full-card invisible overlay buttons for Hub & Module Selector */
+[class*="st-key-rose_hero_"] {
+    position: relative;
+    max-width: 600px;
+    margin: 0.55rem auto 1.05rem auto;
+    padding-top: 14px;
+}
+[class*="st-key-rose_tile_"],
+[class*="st-key-mod_card_"] {
+    position: relative;
+}
+[class*="st-key-rose_hero_"] [data-testid="stElementContainer"]:has(button),
+[class*="st-key-rose_tile_"] [data-testid="stElementContainer"]:has(button),
+[class*="st-key-mod_card_"] [data-testid="stElementContainer"]:has(button) {
+    position: absolute;
+    inset: 0;
+    width: 100% !important;
+    height: 100% !important;
+    z-index: 2;
+}
+[class*="st-key-rose_hero_"] [data-testid="stButton"],
+[class*="st-key-rose_tile_"] [data-testid="stButton"],
+[class*="st-key-mod_card_"] [data-testid="stButton"] {
+    width: 100% !important;
+    height: 100% !important;
+}
+[class*="st-key-rose_hero_"] button,
+[class*="st-key-rose_tile_"] button,
+[class*="st-key-mod_card_"] button {
+    width: 100% !important;
+    height: 100% !important;
+    min-height: 100% !important;
+    opacity: 0 !important;
+    cursor: pointer;
+}
+[class*="st-key-rose_hero_"]:hover .q-my-teams-hero,
+[class*="st-key-rose_tile_"]:hover .q-my-team-tile,
+[class*="st-key-mod_card_"]:hover .q-module-card {
+    background: #171A21;
+    border-color: rgba(255, 255, 255, 0.30);
+}
+
+/* Team Detail Header */
+.q-team-detail-hdr {
+    display: flex;
+    align-items: center;
+    gap: 0.65rem;
+    flex-wrap: wrap;
+    padding: 0.12rem 0;
+}
+.q-team-detail-name {
+    font-size: 1.32rem;
+    font-weight: 800;
+    color: #FFFFFF;
+    letter-spacing: -0.02em;
+    line-height: 1.15;
+}
+.q-team-detail-meta {
+    font-size: 0.78rem;
+    color: #8B92A0;
+}
+
+/* Module Selector Cards */
+.q-module-card {
+    background: #111318;
+    border: 1px solid rgba(255, 255, 255, 0.09);
+    border-radius: 14px;
+    padding: 0.68rem 0.45rem 0.62rem 0.45rem;
+    min-height: 122px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 0.30rem;
+    text-align: center;
+    position: relative;
+    transition: background 0.14s ease, border-color 0.14s ease;
+}
+.q-module-card-rec {
+    border-color: #22C55E;
+    background: linear-gradient(180deg, rgba(34, 197, 94, 0.09) 0%, #111318 72%);
+}
+.q-module-card-selected {
+    background: #171A21;
+    box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.35);
+}
+.q-module-card-rec.q-module-card-selected {
+    box-shadow: 0 0 0 1px #22C55E;
+}
+.q-module-rec-badge {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.56rem;
+    font-weight: 800;
+    letter-spacing: 0.08em;
+    color: #22C55E;
+    background: rgba(34, 197, 94, 0.14);
+    border: 1px solid rgba(34, 197, 94, 0.45);
+    border-radius: 999px;
+    padding: 0.06rem 0.40rem;
+    line-height: 1.2;
+}
+.q-module-dots {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    align-items: center;
+    justify-content: center;
+    min-height: 36px;
+}
+.q-module-dot-row {
+    display: flex;
+    gap: 4px;
+    justify-content: center;
+}
+.q-module-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 999px;
+}
+.q-module-num {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 1.04rem;
+    font-weight: 800;
+    color: #FFFFFF;
+    line-height: 1.1;
+}
+.q-module-pts {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.67rem;
+    color: #8B92A0;
+    line-height: 1.1;
+}
+
+/* Bench Grid (4 columns) */
+.q-bench-grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 0.55rem;
+    margin: 0.45rem 0 0.85rem 0;
+}
+@media (max-width: 760px) {
+    .q-bench-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+.q-bench-card {
+    background: #111318;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 12px;
+    padding: 0.62rem 0.70rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.24rem;
+    min-width: 0;
+}
+.q-bench-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.4rem;
+}
+.q-bench-role {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.62rem;
+    font-weight: 800;
+    border-radius: 999px;
+    padding: 0.06rem 0.40rem;
+    color: #050608;
+    line-height: 1.3;
+}
+.q-bench-order {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.62rem;
+    color: #6B7280;
+}
+.q-bench-name {
+    font-size: 0.84rem;
+    font-weight: 700;
+    color: #FFFFFF;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.q-bench-metrics {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.68rem;
+    color: #9CA3AF;
+    margin-top: 0.08rem;
+}
+.q-bench-fva {
+    color: #FFFFFF;
+    font-weight: 700;
+}
+
+/* Elenco 2-Box Row (FVA / XTIT) */
+.q-elenco-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 72px 72px;
+    align-items: center;
+    gap: 0.55rem;
+    background: #111318;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-left-width: 4px;
+    border-left-style: solid;
+    border-radius: 12px;
+    padding: 0.54rem 0.72rem;
+    min-width: 0;
+    overflow: hidden;
+}
+
+/* Primary Blue CTA (Gestisci giocatori) */
+.st-key-rose_manage_players_btn .stButton > button,
+.q-primary-blue-btn .stButton > button {
+    background: #0284C7 !important;
+    border: 1px solid #0EA5E9 !important;
+    color: #FFFFFF !important;
+    font-weight: 700 !important;
+    border-radius: 12px !important;
+    min-height: 46px !important;
+    box-shadow: none !important;
+}
+.st-key-rose_manage_players_btn .stButton > button:hover,
+.q-primary-blue-btn .stButton > button:hover {
+    background: #0EA5E9 !important;
+    border-color: #38BDF8 !important;
+    opacity: 1 !important;
 }
 </style>
         """,
@@ -2735,4 +3110,210 @@ def render_tactical_pitch(
         vice_name=vice_name,
         switch_starter=switch_starter,
         penalty_lookup=penalty_lookup,
+    )
+
+
+def build_shield_svg(accent: str = "#38BDF8", size: int = 34) -> str:
+    """Restituisce un'icona scudo SVG minimalista OLED."""
+    safe_c = html.escape(str(accent or "#38BDF8"))
+    s = max(18, int(size))
+    return (
+        f'<svg width="{s}" height="{s}" viewBox="0 0 24 24" fill="none" '
+        f'xmlns="http://www.w3.org/2000/svg">'
+        f'<path d="M12 2.5L4.5 5.6V11.4C4.5 16.3 7.7 20.5 12 21.8C16.3 20.5 19.5 16.3 19.5 11.4V5.6L12 2.5Z" '
+        f'fill="{safe_c}22" stroke="{safe_c}" stroke-width="1.6" stroke-linejoin="round"/>'
+        f'<path d="M12 7.2L13.3 9.9L16.3 10.3L14.1 12.4L14.6 15.3L12 13.9L9.4 15.3L9.9 12.4L7.7 10.3L10.7 9.9L12 7.2Z" '
+        f'fill="{safe_c}" opacity="0.88"/>'
+        f"</svg>"
+    )
+
+
+def build_module_card_html(
+    modulo: str,
+    punteggio_atteso: float,
+    is_recommended: bool = False,
+    is_selected: bool = False,
+) -> str:
+    """Costruisce l'HTML di una card selettore modulo con mini-schema a pallini."""
+    mod_str = str(modulo or "3-4-3").strip()
+    parts = [int(p) for p in mod_str.split("-") if p.strip().isdigit()]
+    if len(parts) < 3:
+        parts = [3, 4, 3]
+
+    # Riga dall'alto verso il basso: Attacco -> Centrocampo -> Difesa -> Portiere
+    rows: list[tuple[int, str]] = []
+    if len(parts) == 4:
+        rows = [
+            (parts[3], ROLE_COLORS["A"]),
+            (parts[2], ROLE_COLORS["C"]),
+            (parts[1], ROLE_COLORS["C"]),
+            (parts[0], ROLE_COLORS["D"]),
+            (1, ROLE_COLORS["P"]),
+        ]
+    else:
+        rows = [
+            (parts[2], ROLE_COLORS["A"]),
+            (parts[1], ROLE_COLORS["C"]),
+            (parts[0], ROLE_COLORS["D"]),
+            (1, ROLE_COLORS["P"]),
+        ]
+
+    dot_rows_html: list[str] = []
+    for cnt, color in rows:
+        dots = "".join(f'<span class="q-module-dot" style="background:{color};"></span>' for _ in range(min(cnt, 5)))
+        dot_rows_html.append(f'<div class="q-module-dot-row">{dots}</div>')
+
+    classes = ["q-module-card"]
+    if is_recommended:
+        classes.append("q-module-card-rec")
+    if is_selected:
+        classes.append("q-module-card-selected")
+    badge_html = '<span class="q-module-rec-badge">CONSIGLIA</span>' if is_recommended else ""
+
+    return (
+        f'<div class="{" ".join(classes)}">'
+        f"{badge_html}"
+        f'<div class="q-module-dots">{"".join(dot_rows_html)}</div>'
+        f'<div class="q-module-num">{html.escape(mod_str)}</div>'
+        f'<div class="q-module-pts">{float(punteggio_atteso):.2f} pt</div>'
+        "</div>"
+    )
+
+
+def _select_module_cb(state_key: str, modulo: str) -> None:
+    st.session_state[state_key] = modulo
+
+
+def render_module_selector_cards(
+    modules: Sequence[Mapping[str, Any]],
+    recommended_module: str,
+    selected_module: str,
+    key_prefix: str,
+) -> str:
+    """Renderizza fino a 5 card modulo orizzontali cliccabili e restituisce il modulo attivo."""
+    shown = list(modules)[:5]
+    if not shown:
+        return recommended_module
+
+    valid_mods = [str(m.get("modulo", "")) for m in shown]
+    state_key = f"lineup_selected_mod_{key_prefix}"
+    active_mod = selected_module if selected_module in valid_mods else recommended_module
+    if active_mod not in valid_mods:
+        active_mod = valid_mods[0]
+
+    cols = st.columns(len(shown))
+    for col, mod_entry in zip(cols, shown):
+        mod_name = str(mod_entry.get("modulo", ""))
+        pts = float(mod_entry.get("punteggio_atteso", 0.0) or 0.0)
+        is_rec = mod_name == recommended_module
+        is_sel = mod_name == active_mod
+        slug = mod_name.replace("-", "_")
+        with col:
+            with st.container(key=f"mod_card_{key_prefix}_{slug}"):
+                st.markdown(
+                    build_module_card_html(
+                        modulo=mod_name,
+                        punteggio_atteso=pts,
+                        is_recommended=is_rec,
+                        is_selected=is_sel,
+                    ),
+                    unsafe_allow_html=True,
+                )
+                st.button(
+                    mod_name,
+                    key=f"mod_btn_{key_prefix}_{slug}",
+                    width="stretch",
+                    on_click=_select_module_cb,
+                    args=(state_key, mod_name),
+                )
+    return active_mod
+
+
+def render_bench_grid(
+    bench_players: Sequence[Mapping[str, Any]],
+    max_items: int = 16,
+) -> None:
+    """Renderizza la sezione `Panchina` in griglia OLED a 4 colonne."""
+    items = list(bench_players)[:max_items]
+    if not items:
+        return
+    cards: list[str] = []
+    for idx, p in enumerate(items, start=1):
+        role = str(p.get("ruolo") or p.get("R") or "").strip().upper()
+        r_color = ROLE_COLORS.get(role, "#8B92A0")
+        name_raw = str(p.get("nome") or p.get("Nome") or "—")
+        short_nm = html.escape(_short_pitch_name(name_raw))
+        full_nm = html.escape(name_raw)
+        fva_raw = p.get("xFM_match", p.get("xFM", 0.0))
+        try:
+            fva_val = f"{float(fva_raw):.2f}"
+        except (TypeError, ValueError):
+            fva_val = "—"
+        pv_raw = p.get("p_start", p.get("p_voto", 0.0))
+        try:
+            pv_pct = int(round(max(0.0, min(1.0, float(pv_raw))) * 100.0))
+        except (TypeError, ValueError):
+            pv_pct = 0
+        cards.append(
+            '<div class="q-bench-card">'
+            '<div class="q-bench-top">'
+            f'<span class="q-bench-role" style="background:{r_color};">{html.escape(role or "?")}</span>'
+            f'<span class="q-bench-order">#{idx}</span>'
+            "</div>"
+            f'<div class="q-bench-name" title="{full_nm}">{short_nm}</div>'
+            '<div class="q-bench-metrics">'
+            f'<span>FVA <span class="q-bench-fva">{fva_val}</span></span>'
+            f'<span>{pv_pct}%</span>'
+            "</div>"
+            "</div>"
+        )
+    st.markdown(f'<div class="q-bench-grid">{"".join(cards)}</div>', unsafe_allow_html=True)
+
+
+def build_elenco_player_row_html(
+    nome: str,
+    ruolo: str,
+    squadra: str,
+    fva_val: str,
+    xtit_val: str,
+    badges: Sequence[str] | None = None,
+) -> str:
+    """Costruisce una card OLED compatta `Elenco` con 2 box metrici fissi (`FVA` e `XTIT`)."""
+    r_key = str(ruolo or "").strip().upper()
+    role_color = ROLE_COLORS.get(r_key, "#8B92A0")
+    initials = html.escape(_player_initials(nome))
+    nome_esc = html.escape(str(nome or "—"))
+    squadra_esc = html.escape(str(squadra or "—"))
+
+    badge_html = ""
+    if badges:
+        b_items = [
+            f'<span class="q-scout-mini-badge">{html.escape(str(b))}</span>'
+            for b in badges
+            if str(b or "").strip()
+        ]
+        if b_items:
+            badge_html = f'<span class="q-scout-badges">{"".join(b_items)}</span>'
+
+    return (
+        f'<div class="q-elenco-row" style="border-left-color:{role_color};">'
+        '<div class="q-scout-identity">'
+        f'<div class="q-scout-avatar" style="border-color:{role_color}55;">{initials}</div>'
+        '<div class="q-scout-meta">'
+        '<div class="q-scout-name-line">'
+        f'<span class="q-scout-name" title="{nome_esc}">{nome_esc}</span>'
+        f"{badge_html}"
+        "</div>"
+        f'<div class="q-scout-sub">{html.escape(r_key or "?")} &middot; {squadra_esc}</div>'
+        "</div>"
+        "</div>"
+        '<div class="q-scout-stat-box">'
+        f'<div class="q-scout-stat-val">{html.escape(str(fva_val))}</div>'
+        '<div class="q-scout-stat-lbl">FVA</div>'
+        "</div>"
+        '<div class="q-scout-stat-box">'
+        f'<div class="q-scout-stat-val">{html.escape(str(xtit_val))}</div>'
+        '<div class="q-scout-stat-lbl">XTIT</div>'
+        "</div>"
+        "</div>"
     )

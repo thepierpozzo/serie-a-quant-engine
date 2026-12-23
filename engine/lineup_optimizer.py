@@ -870,6 +870,7 @@ def optimize_weekend_lineup(
         classifica.append(row_c)
 
     best["classifica_moduli"] = classifica
+    best["moduli_dettaglio"] = {m["modulo"]: dict(m) for m in evaluated_modules}
 
     # Estensione opzionale Switch e Capitano/Vicecapitano sul miglior XI (retrocompatibilità 100% se False)
     if use_switch or use_captain:

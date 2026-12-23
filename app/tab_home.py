@@ -36,7 +36,8 @@ def _open_settings() -> None:
 def _activate_league(stem: str, is_demo: bool) -> None:
     register_league_use(is_demo, stem)
     st.session_state["pending_league_select"] = stem
-    open_rose_view(builder=False)
+    st.session_state["pending_team_reset"] = True
+    open_rose_view(screen="detail", detail_tab="formazione")
 
 
 def _save_name_from_prompt(is_demo: bool) -> None:
@@ -140,7 +141,13 @@ def render_my_rosters_section(
         st.markdown('<div class="q-home-section-title">Le tue rose</div>', unsafe_allow_html=True)
     if len(leagues) > 1:
         with c_all:
-            st.button("Mostra tutte ›", key="home_show_all_btn", type="tertiary", on_click=open_rose_view)
+            st.button(
+                "Mostra tutte ›",
+                key="home_show_all_btn",
+                type="tertiary",
+                on_click=open_rose_view,
+                kwargs={"screen": "hub"},
+            )
 
     if not leagues:
         render_empty_state(
