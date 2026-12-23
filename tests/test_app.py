@@ -425,6 +425,33 @@ class TestStreamlitAppSmoke:
         assert p_in in names_a and p_out not in names_a
         assert p_out in names_b and p_in not in names_b
 
+        # v5.2 Fase 1 — Sotto-vista 🔍 Scova Scambi (Auto) + handoff ⚖️ Apri nel Simulatore
+        at.radio(key="trades_main_subview").set_value("🔍 Scova Scambi (Auto)")
+        at.run()
+        assert not at.exception, f"Eccezione in Scova Scambi (Auto): {at.exception}"
+        tf_md = "\n".join(m.value for m in at.markdown)
+        assert "q-tf-needs-grid" in tf_md
+        assert "Mappa Reparti Tua Rosa" in tf_md
+        assert "q-tf-card" in tf_md
+
+        at.pills(key="trade_finder_type_pill").set_value("2 vs 2 Incrociato")
+        at.toggle(key="trade_finder_only_winwin").set_value(True)
+        at.run()
+        assert not at.exception, f"Eccezione filtri Scova Scambi: {at.exception}"
+
+        # Disattiva solo Win-Win se necessario per avere almeno 1 card su cui testare il prefill
+        at.toggle(key="trade_finder_only_winwin").set_value(False)
+        at.run()
+        assert not at.exception
+        open_sim_btns = [b for b in at.button if b.key and b.key.startswith("tf_open_sim_")]
+        assert len(open_sim_btns) >= 1
+        open_sim_btns[0].click()
+        at.run()
+        assert not at.exception, f"Eccezione handoff Apri nel Simulatore: {at.exception}"
+        assert at.radio(key="trades_main_subview").value == "⚖️ Simula Scambio Manuale"
+        assert len(at.multiselect(key="manual_trade_out").value) >= 1
+        assert len(at.multiselect(key="manual_trade_in").value) >= 1
+
         at.button(key="home_tool_back_btn").click()
         at.run()
         assert not at.exception and any("q-home-header" in m.value for m in at.markdown)

@@ -303,6 +303,13 @@ from engine.trade_engine import (
     simulate_manual_trade,
     suggest_counter_offers,
 )
+from engine.trade_finder import (
+    CLASSIC_XI_MODULES,
+    analyze_team_positional_needs,
+    build_player_lookup,
+    fast_best_xi_xfm,
+    find_win_win_trades,
+)
 
 __all__ = [
     "CLASSIC_ROLES",
@@ -548,4 +555,9 @@ __all__ = [
     "get_structural_best_xi",
     "simulate_manual_trade",
     "suggest_counter_offers",
+    "CLASSIC_XI_MODULES",
+    "analyze_team_positional_needs",
+    "build_player_lookup",
+    "fast_best_xi_xfm",
+    "find_win_win_trades",
 ]

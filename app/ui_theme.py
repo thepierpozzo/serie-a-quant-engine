@@ -3413,6 +3413,307 @@ section[data-testid="stSidebar"],
     background: #0EA5E9 !important;
     border-color: #38BDF8 !important;
 }
+
+/* ============ v5.2 Fase 1 — Cercatore Scambi Win-Win OLED ============ */
+.q-tf-needs-grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 0.56rem;
+    margin: 0.25rem 0 0.85rem 0;
+}
+.q-tf-need-card {
+    background: #111318;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-left-width: 3px;
+    border-left-style: solid;
+    border-radius: 12px;
+    padding: 0.58rem 0.78rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.26rem;
+    min-width: 0;
+}
+.q-tf-need-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.4rem;
+}
+.q-tf-need-role {
+    font-size: 0.82rem;
+    font-weight: 700;
+    color: #FFFFFF;
+    white-space: nowrap;
+}
+.q-tf-need-status {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.62rem;
+    font-weight: 800;
+    letter-spacing: 0.05em;
+    padding: 0.12rem 0.42rem;
+    border-radius: 999px;
+    text-transform: uppercase;
+    white-space: nowrap;
+}
+.q-tf-status-surplus {
+    background: rgba(34, 197, 94, 0.16);
+    border: 1px solid rgba(34, 197, 94, 0.45);
+    color: #4ADE80;
+}
+.q-tf-status-balanced {
+    background: rgba(148, 163, 184, 0.14);
+    border: 1px solid rgba(148, 163, 184, 0.30);
+    color: #CBD5E1;
+}
+.q-tf-status-need {
+    background: rgba(245, 158, 11, 0.16);
+    border: 1px solid rgba(245, 158, 11, 0.48);
+    color: #FBBF24;
+}
+.q-tf-need-delta {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.74rem;
+    font-weight: 600;
+    color: #8B92A0;
+}
+.q-tf-card {
+    background: #111318;
+    border: 1px solid rgba(255, 255, 255, 0.09);
+    border-radius: 14px;
+    padding: 0.85rem 1rem;
+    margin: 0.55rem 0 0.32rem 0;
+}
+.q-tf-card-winwin {
+    border-color: rgba(34, 197, 94, 0.36);
+    background: linear-gradient(180deg, rgba(34, 197, 94, 0.06) 0%, #111318 42%);
+}
+.q-tf-card-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    padding-bottom: 0.56rem;
+    margin-bottom: 0.62rem;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+}
+.q-tf-head-left {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.45rem;
+}
+.q-tf-opp-name {
+    font-size: 0.96rem;
+    font-weight: 800;
+    color: #FFFFFF;
+}
+.q-tf-badges {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.36rem;
+}
+.q-tf-type-pill {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.64rem;
+    font-weight: 700;
+    padding: 0.14rem 0.48rem;
+    border-radius: 999px;
+    background: #171A21;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    color: #E5E7EB;
+    white-space: nowrap;
+}
+.q-tf-tag-winwin {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.64rem;
+    font-weight: 800;
+    padding: 0.14rem 0.50rem;
+    border-radius: 999px;
+    background: rgba(34, 197, 94, 0.18);
+    border: 1px solid rgba(34, 197, 94, 0.55);
+    color: #4ADE80;
+    white-space: nowrap;
+}
+.q-tf-tag-upgrade {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.64rem;
+    font-weight: 800;
+    padding: 0.14rem 0.50rem;
+    border-radius: 999px;
+    background: rgba(14, 165, 233, 0.18);
+    border: 1px solid rgba(14, 165, 233, 0.52);
+    color: #38BDF8;
+    white-space: nowrap;
+}
+.q-tf-tag-opp {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.64rem;
+    font-weight: 800;
+    padding: 0.14rem 0.50rem;
+    border-radius: 999px;
+    background: rgba(217, 155, 38, 0.16);
+    border: 1px solid rgba(217, 155, 38, 0.48);
+    color: #FBBF24;
+    white-space: nowrap;
+}
+.q-tf-score {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.78rem;
+    font-weight: 700;
+    color: #FFFFFF;
+    white-space: nowrap;
+}
+.q-tf-body {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+    align-items: center;
+    gap: 0.72rem;
+    background: #0B0D11;
+    border: 1px solid rgba(255, 255, 255, 0.06);
+    border-radius: 11px;
+    padding: 0.62rem 0.80rem;
+}
+.q-tf-arrow {
+    font-size: 1.05rem;
+    font-weight: 700;
+    color: #8B92A0;
+    text-align: center;
+}
+.q-tf-side-title {
+    font-size: 0.64rem;
+    font-weight: 800;
+    letter-spacing: 0.07em;
+    text-transform: uppercase;
+    margin-bottom: 0.30rem;
+}
+.q-tf-player-line {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.48rem;
+    padding: 0.20rem 0;
+}
+.q-tf-player-left {
+    display: flex;
+    align-items: center;
+    gap: 0.42rem;
+    min-width: 0;
+}
+.q-tf-role-dot {
+    width: 20px;
+    height: 20px;
+    border-radius: 6px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.62rem;
+    font-weight: 800;
+    color: #050608;
+    flex-shrink: 0;
+}
+.q-tf-player-name {
+    font-size: 0.84rem;
+    font-weight: 700;
+    color: #FFFFFF;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.q-tf-player-club {
+    font-size: 0.68rem;
+    color: #8B92A0;
+    text-transform: uppercase;
+    white-space: nowrap;
+}
+.q-tf-player-xfm {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.78rem;
+    font-weight: 700;
+    color: #E5E7EB;
+    white-space: nowrap;
+    flex-shrink: 0;
+}
+.q-tf-kpis {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.46rem;
+    margin-top: 0.60rem;
+}
+.q-tf-kpi-pill {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.74rem;
+    font-weight: 700;
+    padding: 0.22rem 0.60rem;
+    border-radius: 8px;
+    background: #171A21;
+    border: 1px solid rgba(255, 255, 255, 0.09);
+    color: #E5E7EB;
+    white-space: nowrap;
+}
+.q-tf-kpi-pos {
+    border-color: rgba(34, 197, 94, 0.42);
+    color: #4ADE80;
+}
+.q-tf-kpi-neg {
+    border-color: rgba(239, 68, 68, 0.36);
+    color: #FCA5A5;
+}
+.q-tf-reason {
+    margin-top: 0.46rem;
+    font-size: 0.79rem;
+    color: #9CA3AF;
+    line-height: 1.38;
+}
+@media (max-width: 900px) {
+    .q-tf-needs-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .q-tf-body {
+        grid-template-columns: 1fr;
+    }
+    .q-tf-arrow {
+        display: none;
+    }
+}
+
+/* Fix globale readability tag/pillole st.multiselect su tema primaryColor=#FFFFFF
+   (supporta sia React Aria [data-tag] di Streamlit 1.68+ sia BaseWeb [data-baseweb="tag"]) */
+[data-testid="stMultiSelect"] [data-tag],
+[data-testid="stMultiSelectTagsContainer"] [data-tag],
+div[data-testid="stMultiSelect"] [data-baseweb="tag"] {
+    background-color: #1E2430 !important;
+    border: 1px solid rgba(255, 255, 255, 0.24) !important;
+    color: #FFFFFF !important;
+    border-radius: 8px !important;
+}
+[data-testid="stMultiSelect"] [data-tag] span,
+[data-testid="stMultiSelect"] [data-tag] [title],
+[data-testid="stMultiSelectTagsContainer"] [data-tag] span,
+div[data-testid="stMultiSelect"] [data-baseweb="tag"] span,
+div[data-testid="stMultiSelect"] [data-baseweb="tag"] [title],
+div[data-testid="stMultiSelect"] [data-baseweb="tag"] p {
+    color: #FFFFFF !important;
+}
+[data-testid="stMultiSelect"] [data-tag] button,
+[data-testid="stMultiSelectTagsContainer"] [data-tag] button {
+    background: transparent !important;
+    color: #CBD5E1 !important;
+}
+[data-testid="stMultiSelect"] [data-tag] svg,
+[data-testid="stMultiSelectTagsContainer"] [data-tag] svg,
+div[data-testid="stMultiSelect"] [data-baseweb="tag"] svg {
+    fill: #CBD5E1 !important;
+    color: #CBD5E1 !important;
+}
+[data-testid="stMultiSelect"] [data-tag] button:hover svg,
+[data-testid="stMultiSelectTagsContainer"] [data-tag] button:hover svg,
+div[data-testid="stMultiSelect"] [data-baseweb="tag"] svg:hover {
+    fill: #FFFFFF !important;
+    color: #FFFFFF !important;
+}
 </style>
         """,
         unsafe_allow_html=True,
@@ -4424,5 +4725,132 @@ def build_momentum_player_row_html(
         f'<div class="q-scout-main-val{_tone_cls(b3_tone)}">{html.escape(str(b3_val))}</div>'
         f'<div class="q-scout-main-lbl">{html.escape(str(b3_lbl))}</div>'
         "</div>"
+        "</div>"
+    )
+
+
+def build_team_needs_strip_html(my_needs: Mapping[str, Any]) -> str:
+    """Costruisce la striscia OLED `Mappa Reparti Tua Rosa` (P, D, C, A)."""
+    role_meta = (
+        ("P", "Portieri"),
+        ("D", "Difensori"),
+        ("C", "Centrocampisti"),
+        ("A", "Attaccanti"),
+    )
+    status_cfg = {
+        "SURPLUS": ("SURPLUS", "q-tf-status-surplus"),
+        "BALANCED": ("EQUILIBRATO", "q-tf-status-balanced"),
+        "NEED": ("BISOGNO", "q-tf-status-need"),
+    }
+    cards: list[str] = []
+    for r_key, r_label in role_meta:
+        info = my_needs.get(r_key, {}) if isinstance(my_needs, Mapping) else {}
+        st_raw = str(info.get("status", "BALANCED")).upper()
+        st_label, st_cls = status_cfg.get(st_raw, ("EQUILIBRATO", "q-tf-status-balanced"))
+        delta = float(info.get("delta_vs_league", 0.0) or 0.0)
+        if abs(delta) < 0.005:
+            delta_str = "0.00 xFM vs lega"
+            delta_color = "#9CA3AF"
+        elif delta > 0:
+            delta_str = f"+{delta:.2f} xFM vs lega"
+            delta_color = "#4ADE80"
+        else:
+            delta_str = f"{delta:.2f} xFM vs lega"
+            delta_color = "#FBBF24"
+        r_color = ROLE_COLORS.get(r_key, "#8B92A0")
+        cards.append(
+            f'<div class="q-tf-need-card" style="border-left-color:{r_color};">'
+            '<div class="q-tf-need-top">'
+            f'<span class="q-tf-need-role">{r_key} &middot; {html.escape(r_label)}</span>'
+            f'<span class="q-tf-need-status {st_cls}">{st_label}</span>'
+            "</div>"
+            f'<div class="q-tf-need-delta" style="color:{delta_color};">{html.escape(delta_str)}</div>'
+            "</div>"
+        )
+    return f'<div class="q-tf-needs-grid">{"".join(cards)}</div>'
+
+
+def build_trade_proposal_card_html(
+    proposal: Mapping[str, Any],
+    active_team: str = "",
+) -> str:
+    """Costruisce la card OLED per una proposta di scambio del Cercatore Win-Win."""
+    _ = active_team
+    opp = html.escape(str(proposal.get("opponent", "Avversario")))
+    t_type = str(proposal.get("trade_type", "1v1")).lower()
+    type_label = "2 vs 2" if t_type == "2v2" else "1 vs 1"
+    tag = str(proposal.get("tag", "OPPORTUNITÀ")).upper()
+    if tag == "WIN-WIN":
+        tag_cls = "q-tf-tag-winwin"
+        card_extra = " q-tf-card-winwin"
+    elif tag == "UPGRADE XI":
+        tag_cls = "q-tf-tag-upgrade"
+        card_extra = ""
+    else:
+        tag_cls = "q-tf-tag-opp"
+        card_extra = ""
+
+    ww_score = float(proposal.get("win_win_score", 0.0) or 0.0)
+    my_delta = float(proposal.get("my_xi_delta", 0.0) or 0.0)
+    opp_delta = float(proposal.get("opp_xi_delta", 0.0) or 0.0)
+    fair = float(proposal.get("fairness_score", 0.0) or 0.0)
+    reason = html.escape(str(proposal.get("reason", "") or ""))
+
+    def _render_players(plist: Sequence[Mapping[str, Any]]) -> str:
+        rows_html: list[str] = []
+        for p in plist:
+            r_k = str(p.get("ruolo", "")).upper()
+            r_col = ROLE_COLORS.get(r_k, "#8B92A0")
+            nm = html.escape(str(p.get("nome", "—")))
+            club = html.escape(str(p.get("squadra", "")))
+            xfm = float(p.get("xFM", p.get("score", 0.0)) or 0.0)
+            club_html = f'<span class="q-tf-player-club">{club}</span>' if club else ""
+            rows_html.append(
+                '<div class="q-tf-player-line">'
+                '<div class="q-tf-player-left">'
+                f'<span class="q-tf-role-dot" style="background:{r_col};">{html.escape(r_k or "?")}</span>'
+                f'<span class="q-tf-player-name" title="{nm}">{nm}</span>'
+                f"{club_html}"
+                "</div>"
+                f'<span class="q-tf-player-xfm">xFM {xfm:.2f}</span>'
+                "</div>"
+            )
+        return "".join(rows_html)
+
+    my_cls = " q-tf-kpi-pos" if my_delta > 0 else (" q-tf-kpi-neg" if my_delta < 0 else "")
+    opp_cls = " q-tf-kpi-pos" if opp_delta > 0 else (" q-tf-kpi-neg" if opp_delta < 0 else "")
+    give_html = _render_players(proposal.get("give", []))
+    rec_html = _render_players(proposal.get("receive", []))
+    reason_html = f'<div class="q-tf-reason">{reason}</div>' if reason else ""
+
+    return (
+        f'<div class="q-tf-card{card_extra}">'
+        '<div class="q-tf-card-head">'
+        '<div class="q-tf-head-left">'
+        f'<span class="q-tf-opp-name">vs {opp}</span>'
+        '<span class="q-tf-badges">'
+        f'<span class="q-tf-type-pill">{type_label}</span>'
+        f'<span class="{tag_cls}">{html.escape(tag)}</span>'
+        "</span>"
+        "</div>"
+        f'<span class="q-tf-score">Win-Win {ww_score:.0f}/100</span>'
+        "</div>"
+        '<div class="q-tf-body">'
+        '<div>'
+        '<div class="q-tf-side-title" style="color:#FB7185;">TU CEDI</div>'
+        f"{give_html}"
+        "</div>"
+        '<div class="q-tf-arrow">&rarr;</div>'
+        '<div>'
+        '<div class="q-tf-side-title" style="color:#4ADE80;">TU RICEVI</div>'
+        f"{rec_html}"
+        "</div>"
+        "</div>"
+        '<div class="q-tf-kpis">'
+        f'<span class="q-tf-kpi-pill{my_cls}">Tuo XI: {my_delta:+.2f} xFM</span>'
+        f'<span class="q-tf-kpi-pill{opp_cls}">Suo XI: {opp_delta:+.2f} xFM</span>'
+        f'<span class="q-tf-kpi-pill">Equit&agrave;: {fair:.0f}/100</span>'
+        "</div>"
+        f"{reason_html}"
         "</div>"
     )

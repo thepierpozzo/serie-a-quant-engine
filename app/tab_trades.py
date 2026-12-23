@@ -9,7 +9,14 @@ from typing import Any, Callable, Literal
 import pandas as pd
 import streamlit as st
 
-from app.ui_theme import ROLE_PILL_LABELS, render_btn_spacer, render_empty_state, render_kpi_row
+from app.ui_theme import (
+    ROLE_PILL_LABELS,
+    build_team_needs_strip_html,
+    build_trade_proposal_card_html,
+    render_btn_spacer,
+    render_empty_state,
+    render_kpi_row,
+)
 from engine.injuries import STATO_DISPONIBILE, format_injury_badge
 from engine.lineup_optimizer import extract_team_player_names
 from engine.matchup import DEFAULT_CALENDARIO_PATH
@@ -29,6 +36,134 @@ from engine.trade_engine import (
     get_structural_best_xi,
     suggest_counter_offers,
 )
+from engine.trade_finder import find_win_win_trades
+
+TRADES_VIEW_AUTO: str = "🔍 Scova Scambi (Auto)"
+TRADES_VIEW_MANUAL: str = "⚖️ Simula Scambio Manuale"
+
+
+def _open_proposal_in_simulator(
+    opponent: str,
+    give_names: list[str],
+    receive_names: list[str],
+) -> None:
+    """Imposta il prefill pendente e passa alla vista del simulatore manuale."""
+    st.session_state["pending_trades_main_subview"] = TRADES_VIEW_MANUAL
+    st.session_state["pending_manual_trade_prefill"] = {
+        "opp": str(opponent),
+        "out": [str(n) for n in give_names],
+        "in": [str(n) for n in receive_names],
+    }
+
+
+def _render_auto_trade_finder(
+    master_df: pd.DataFrame,
+    roster_data: dict[str, Any],
+    active_team: str,
+    opponents: list[str],
+    excluded_out_players: list[str],
+) -> None:
+    """Renderizza la sotto-vista OLED `🔍 Scova Scambi (Auto)`."""
+    if not opponents:
+        render_empty_state(
+            "🔍",
+            "Servono almeno 2 squadre nella lega",
+            "Aggiungi almeno una squadra avversaria per attivare lo scanner automatico di scambi win-win.",
+        )
+        return
+
+    # Barra filtri compatta
+    f1, f2 = st.columns([1.25, 1.35])
+    with f1:
+        type_choice = st.pills(
+            "Tipo",
+            options=["Tutti", "2 vs 2 Incrociato", "1 vs 1"],
+            default="Tutti",
+            selection_mode="single",
+            key="trade_finder_type_pill",
+        )
+    with f2:
+        role_choice = st.pills(
+            "Rinforza reparto",
+            options=["Qualsiasi", "P", "D", "C", "A"],
+            default="Qualsiasi",
+            selection_mode="single",
+            key="trade_finder_role_pill",
+        )
+
+    f3, f4 = st.columns([1.4, 1.2], vertical_alignment="center")
+    with f3:
+        opp_choice = st.selectbox(
+            "Avversario",
+            options=["Tutte le squadre", *opponents],
+            index=0,
+            key="trade_finder_opp_select",
+        )
+    with f4:
+        render_btn_spacer()
+        only_ww = st.toggle(
+            "Solo veri Win-Win (entrambi salgono)",
+            value=False,
+            key="trade_finder_only_winwin",
+        )
+
+    mode_map = {"Tutti": "all", "2 vs 2 Incrociato": "2v2", "1 vs 1": "1v1"}
+    trade_mode = mode_map.get(str(type_choice or "Tutti"), "all")
+    target_role = None if (not role_choice or str(role_choice) == "Qualsiasi") else str(role_choice)
+    opp_filter = None if (not opp_choice or str(opp_choice) == "Tutte le squadre") else str(opp_choice)
+
+    result = find_win_win_trades(
+        rosters=roster_data,
+        my_team=active_team,
+        master_df=master_df,
+        trade_mode=trade_mode,
+        target_role=target_role,
+        opponent_filter=opp_filter,
+        only_win_win=bool(only_ww),
+        top_n=12,
+        excluded_out_players=excluded_out_players or None,
+    )
+
+    st.markdown("#### Mappa Reparti Tua Rosa")
+    st.markdown(build_team_needs_strip_html(result.get("my_needs", {})), unsafe_allow_html=True)
+
+    proposals = result.get("proposals", [])
+    scanned = int(result.get("scanned_opponents", 0) or 0)
+    if not proposals:
+        render_empty_state(
+            "⚖️",
+            "Nessuna proposta trovata con questi filtri",
+            "Prova a disattivare 'Solo veri Win-Win', selezionare 'Qualsiasi' reparto o ampliare la ricerca a tutte le squadre.",
+        )
+        return
+
+    st.caption(
+        f"Trovate **{len(proposals)}** proposte (scansionate **{scanned}** squadre avversarie"
+        + (f", esclusi {len(excluded_out_players)} intoccabili)." if excluded_out_players else ").")
+    )
+
+    for idx, prop in enumerate(proposals, 1):
+        st.markdown(
+            build_trade_proposal_card_html(prop, active_team=active_team),
+            unsafe_allow_html=True,
+        )
+        act_col, wa_col = st.columns([1.35, 2.25])
+        with act_col:
+            st.button(
+                "⚖️ Apri nel Simulatore",
+                key=f"tf_open_sim_{idx}",
+                type="primary",
+                width="stretch",
+                on_click=_open_proposal_in_simulator,
+                args=(
+                    str(prop["opponent"]),
+                    list(prop["give_names"]),
+                    list(prop["receive_names"]),
+                ),
+            )
+        with wa_col:
+            with st.expander("💬 Messaggio pronto per WhatsApp", expanded=False):
+                st.code(str(prop.get("whatsapp_pitch", "")), language=None, wrap_lines=True)
 
 
 def _player_label_with_badge(player: dict[str, Any]) -> str:
@@ -392,6 +527,211 @@ def render_tab_trades(
         )
         return
 
+    # Switch OLED sottolineato a 2 viste (pop pending BEFORE widget instantiation)
+    pending_subview = st.session_state.pop("pending_trades_main_subview", None)
+    if pending_subview in (TRADES_VIEW_AUTO, TRADES_VIEW_MANUAL):
+        st.session_state["trades_main_subview"] = pending_subview
+
+    selected_trades_view = st.radio(
+        "Sezione Scambi",
+        options=[TRADES_VIEW_AUTO, TRADES_VIEW_MANUAL],
+        index=1,
+        horizontal=True,
+        label_visibility="collapsed",
+        key="trades_main_subview",
+    )
+
+    # Preparazione dati Intoccabili condivisi tra Scanner Auto e Simulatore
+    role_lookup_global = dict(zip(master_df["Nome"].astype(str), master_df["R"].astype(str)))
+    ov_lookup_global = dict(
+        zip(
+            master_df["Nome"].astype(str),
+            pd.to_numeric(master_df["Overall"], errors="coerce").fillna(60.0),
+        )
+    )
+    user_roster_sorted = sorted(
+        extract_team_player_names(roster_data, active_team),
+        key=lambda nm: (-float(ov_lookup_global.get(nm, 0.0)), nm.lower()),
+    )
+    league_slug = slugify_league_name(
+        str(roster_data.get("nome_lega") or roster_data.get("league_name") or (Path(roster_path).stem if roster_path else "lega"))
+    )
+    team_slug = slugify_league_name(active_team)
+    demo_untouch_key = f"demo_intoccabili_{league_slug}_{team_slug}"
+    widget_untouch_key = f"trade_untouchables_{league_slug}_{team_slug}"
+
+    if is_demo_mode:
+        saved_untouch = list(st.session_state.get(demo_untouch_key, []))
+    else:
+        saved_untouch = get_team_untouchables(roster_data, active_team)
+    saved_untouch = [nm for nm in saved_untouch if nm in user_roster_sorted]
+
+    if selected_trades_view == TRADES_VIEW_AUTO:
+        _render_auto_trade_finder(
+            master_df=master_df,
+            roster_data=roster_data,
+            active_team=active_team,
+            opponents=opponents,
+            excluded_out_players=saved_untouch,
+        )
+        return
+
+    # ------------------------------------------------------------------
+    # Vista B — Simulatore Manuale (con prefill da Scova Scambi)
+    # ------------------------------------------------------------------
+    user_rem_credits = compute_team_remaining_credits(roster_data, active_team)
+    manual_sim_key = f"manual_trade_sim_{active_team}"
+    prefill = st.session_state.pop("pending_manual_trade_prefill", None)
+    prefill_notice: str | None = None
+    if isinstance(prefill, dict):
+        pf_opp = str(prefill.get("opp", ""))
+        if pf_opp in opponents:
+            pf_user_set = set(extract_team_player_names(roster_data, active_team))
+            pf_opp_set = set(extract_team_player_names(roster_data, pf_opp))
+            pf_out = [nm for nm in prefill.get("out", []) if nm in pf_user_set][:2]
+            pf_in = [nm for nm in prefill.get("in", []) if nm in pf_opp_set][:2]
+            st.session_state["manual_trade_opp"] = pf_opp
+            st.session_state["manual_trade_out"] = pf_out
+            st.session_state["manual_trade_in"] = pf_in
+            st.session_state[f"manual_trade_credit_delta_{active_team}_{pf_opp}"] = 0
+            if pf_out and pf_in:
+                pf_sim = evaluate_trade(
+                    listone_df=master_df,
+                    roster_data=roster_data,
+                    squadra_utente=active_team,
+                    avversario=pf_opp,
+                    ceduti_names=pf_out,
+                    ricevuti_names=pf_in,
+                    modificatore_difesa=modificatore_difesa,
+                    credit_delta=0,
+                    calendario_path=calendario_path,
+                )
+                pf_sig = (active_team, pf_opp, tuple(pf_out), tuple(pf_in), 0)
+                st.session_state[manual_sim_key] = (pf_sig, pf_sim)
+                prefill_notice = (
+                    f"Proposta precaricata da Scova Scambi: **{', '.join(pf_out)}** "
+                    f"⇄ **{', '.join(pf_in)}** ({pf_opp})."
+                )
+
+    st.markdown("### 🧪 Simula Scambio Manuale")
+    if prefill_notice:
+        st.info(prefill_notice)
+
+    ms1, ms2 = st.columns([1.4, 1.6])
+    with ms1:
+        manual_opp = st.selectbox(
+            "Seleziona squadra avversaria per la simulazione",
+            options=opponents,
+            index=0,
+            key="manual_trade_opp",
+        )
+    opp_rem_credits = compute_team_remaining_credits(roster_data, manual_opp)
+    with ms2:
+        min_cr_slider = -max(0, user_rem_credits)
+        max_cr_slider = max(0, opp_rem_credits)
+        if min_cr_slider < max_cr_slider:
+            manual_credit_delta = st.slider(
+                f"Conguaglio crediti (negativo = paghi tu [max {user_rem_credits}], positivo = ricevi [max {opp_rem_credits}])",
+                min_value=int(min_cr_slider),
+                max_value=int(max_cr_slider),
+                value=0,
+                step=1,
+                key=f"manual_trade_credit_delta_{active_team}_{manual_opp}",
+            )
+        else:
+            manual_credit_delta = 0
+            st.caption("Nessun credito residuo disponibile per conguagli tra queste due squadre.")
+
+    user_players = extract_team_player_names(roster_data, active_team)
+    opp_players = extract_team_player_names(roster_data, manual_opp)
+
+    role_lookup = dict(zip(master_df["Nome"].astype(str), master_df["R"].astype(str)))
+    badge_lookup: dict[str, str] = {}
+    if "stato_infermeria" in master_df.columns:
+        stops_s = master_df["giornate_stop"] if "giornate_stop" in master_df.columns else [0] * len(master_df)
+        for nm_k, st_k, sp_k in zip(master_df["Nome"].astype(str), master_df["stato_infermeria"], stops_s):
+            if str(st_k) != STATO_DISPONIBILE:
+                badge_lookup[nm_k] = format_injury_badge(st_k, sp_k)
+
+    def _fmt_player(nm: str) -> str:
+        badge = badge_lookup.get(nm, "")
+        suffix = f" {badge}" if badge else ""
+        return f"[{role_lookup.get(nm, '?')}] {nm}{suffix}"
+
+    m1, m2 = st.columns(2)
+    with m1:
+        ceduti_sel = st.multiselect(
+            f"Giocatori da cedere ({active_team}, max 2)",
+            options=user_players,
+            format_func=_fmt_player,
+            max_selections=2,
+            key="manual_trade_out",
+        )
+    with m2:
+        ricevuti_sel = st.multiselect(
+            f"Giocatori da ricevere ({manual_opp}, max 2)",
+            options=opp_players,
+            format_func=_fmt_player,
+            max_selections=2,
+            key="manual_trade_in",
+        )
+
+    manual_signature = (
+        active_team,
+        manual_opp,
+        tuple(ceduti_sel),
+        tuple(ricevuti_sel),
+        int(manual_credit_delta),
+    )
+
+    if st.button("Valuta Scambio Manuale", type="primary", key="eval_manual_trade_btn"):
+        sim = evaluate_trade(
+            listone_df=master_df,
+            roster_data=roster_data,
+            squadra_utente=active_team,
+            avversario=manual_opp,
+            ceduti_names=ceduti_sel,
+            ricevuti_names=ricevuti_sel,
+            modificatore_difesa=modificatore_difesa,
+            credit_delta=int(manual_credit_delta),
+            calendario_path=calendario_path,
+        )
+        st.session_state[manual_sim_key] = (manual_signature, sim)
+        if st.session_state.get("pending_trade_apply_id") == "manual":
+            st.session_state.pop("pending_trade_apply_id", None)
+
+    stored_manual = st.session_state.get(manual_sim_key)
+    if stored_manual is not None:
+        stored_sig, sim = stored_manual
+        if stored_sig == manual_signature:
+            if not sim["valido"]:
+                st.error(sim["errore"])
+            else:
+                if not sim.get("anchor_gap_ok", True):
+                    st.warning(
+                        f"⚠️ **Protezione Top Player**: gap Overall tra i migliori giocatori del pacchetto = "
+                        f"`{sim['anchor_gap']:.1f}` (> `{DEFAULT_MAX_ANCHOR_GAP:.1f}`). Proposta difficilmente accettabile."
+                    )
+                _render_trade_card_body(sim, active_team=active_team)
+                _render_apply_trade_flow(
+                    trade_id="manual",
+                    roster_data=roster_data,
+                    team_a=active_team,
+                    players_from_a=[str(p["nome"]) for p in sim["ceduti"]],
+                    team_b=str(sim["avversario"]),
+                    players_from_b=[str(p["nome"]) for p in sim["ricevuti"]],
+                    credit_delta=int(sim.get("credit_delta", 0) or 0),
+                    roster_path=roster_path,
+                    is_demo_mode=is_demo_mode,
+                    on_rosters_changed=on_rosters_changed,
+                    demo_untouch_key=demo_untouch_key,
+                    widget_untouch_key=widget_untouch_key,
+                )
+        elif st.session_state.get("pending_trade_apply_id") == "manual":
+            st.session_state.pop("pending_trade_apply_id", None)
+
+    st.divider()
+
     # ------------------------------------------------------------------
     # Sezione 1 — Baseline Campetto: XI Titolare Strutturale
     # ------------------------------------------------------------------
@@ -476,30 +816,6 @@ def render_tab_trades(
     # ------------------------------------------------------------------
     # Sezione 1B — Giocatori Intoccabili (esclusi dalle uscite)
     # ------------------------------------------------------------------
-    role_lookup_global = dict(zip(master_df["Nome"].astype(str), master_df["R"].astype(str)))
-    ov_lookup_global = dict(
-        zip(
-            master_df["Nome"].astype(str),
-            pd.to_numeric(master_df["Overall"], errors="coerce").fillna(60.0),
-        )
-    )
-    user_roster_sorted = sorted(
-        extract_team_player_names(roster_data, active_team),
-        key=lambda nm: (-float(ov_lookup_global.get(nm, 0.0)), nm.lower()),
-    )
-    league_slug = slugify_league_name(
-        str(roster_data.get("nome_lega") or roster_data.get("league_name") or (Path(roster_path).stem if roster_path else "lega"))
-    )
-    team_slug = slugify_league_name(active_team)
-    demo_untouch_key = f"demo_intoccabili_{league_slug}_{team_slug}"
-    widget_untouch_key = f"trade_untouchables_{league_slug}_{team_slug}"
-
-    if is_demo_mode:
-        saved_untouch = list(st.session_state.get(demo_untouch_key, []))
-    else:
-        saved_untouch = get_team_untouchables(roster_data, active_team)
-    saved_untouch = [nm for nm in saved_untouch if nm in user_roster_sorted]
-
     u_col_sel, u_col_btn = st.columns([3.2, 1.1])
     with u_col_sel:
         selected_untouchables = st.multiselect(
@@ -830,122 +1146,3 @@ def render_tab_trades(
                             demo_untouch_key=demo_untouch_key,
                             widget_untouch_key=widget_untouch_key,
                         )
-
-    # ------------------------------------------------------------------
-    # Sezione 3 — Simula Scambio Manuale (con Conguaglio Crediti)
-    # ------------------------------------------------------------------
-    st.divider()
-    st.markdown("### 🧪 Simula Scambio Manuale")
-    ms1, ms2 = st.columns([1.4, 1.6])
-    with ms1:
-        manual_opp = st.selectbox(
-            "Seleziona squadra avversaria per la simulazione",
-            options=opponents,
-            index=0,
-            key="manual_trade_opp",
-        )
-    opp_rem_credits = compute_team_remaining_credits(roster_data, manual_opp)
-    with ms2:
-        min_cr_slider = -max(0, user_rem_credits)
-        max_cr_slider = max(0, opp_rem_credits)
-        if min_cr_slider < max_cr_slider:
-            manual_credit_delta = st.slider(
-                f"Conguaglio crediti (negativo = paghi tu [max {user_rem_credits}], positivo = ricevi [max {opp_rem_credits}])",
-                min_value=int(min_cr_slider),
-                max_value=int(max_cr_slider),
-                value=0,
-                step=1,
-                key=f"manual_trade_credit_delta_{active_team}_{manual_opp}",
-            )
-        else:
-            manual_credit_delta = 0
-            st.caption("Nessun credito residuo disponibile per conguagli tra queste due squadre.")
-
-    user_players = extract_team_player_names(roster_data, active_team)
-    opp_players = extract_team_player_names(roster_data, manual_opp)
-
-    role_lookup = dict(zip(master_df["Nome"].astype(str), master_df["R"].astype(str)))
-    badge_lookup: dict[str, str] = {}
-    if "stato_infermeria" in master_df.columns:
-        stops_s = master_df["giornate_stop"] if "giornate_stop" in master_df.columns else [0] * len(master_df)
-        for nm_k, st_k, sp_k in zip(master_df["Nome"].astype(str), master_df["stato_infermeria"], stops_s):
-            if str(st_k) != STATO_DISPONIBILE:
-                badge_lookup[nm_k] = format_injury_badge(st_k, sp_k)
-
-    def _fmt_player(nm: str) -> str:
-        badge = badge_lookup.get(nm, "")
-        suffix = f" {badge}" if badge else ""
-        return f"[{role_lookup.get(nm, '?')}] {nm}{suffix}"
-
-    m1, m2 = st.columns(2)
-    with m1:
-        ceduti_sel = st.multiselect(
-            f"Giocatori da cedere ({active_team}, max 2)",
-            options=user_players,
-            format_func=_fmt_player,
-            max_selections=2,
-            key="manual_trade_out",
-        )
-    with m2:
-        ricevuti_sel = st.multiselect(
-            f"Giocatori da ricevere ({manual_opp}, max 2)",
-            options=opp_players,
-            format_func=_fmt_player,
-            max_selections=2,
-            key="manual_trade_in",
-        )
-
-    manual_sim_key = f"manual_trade_sim_{active_team}"
-    manual_signature = (
-        active_team,
-        manual_opp,
-        tuple(ceduti_sel),
-        tuple(ricevuti_sel),
-        int(manual_credit_delta),
-    )
-
-    if st.button("Valuta Scambio Manuale", type="primary", key="eval_manual_trade_btn"):
-        sim = evaluate_trade(
-            listone_df=master_df,
-            roster_data=roster_data,
-            squadra_utente=active_team,
-            avversario=manual_opp,
-            ceduti_names=ceduti_sel,
-            ricevuti_names=ricevuti_sel,
-            modificatore_difesa=modificatore_difesa,
-            credit_delta=int(manual_credit_delta),
-            calendario_path=calendario_path,
-        )
-        st.session_state[manual_sim_key] = (manual_signature, sim)
-        if st.session_state.get("pending_trade_apply_id") == "manual":
-            st.session_state.pop("pending_trade_apply_id", None)
-
-    stored_manual = st.session_state.get(manual_sim_key)
-    if stored_manual is not None:
-        stored_sig, sim = stored_manual
-        if stored_sig == manual_signature:
-            if not sim["valido"]:
-                st.error(sim["errore"])
-            else:
-                if not sim.get("anchor_gap_ok", True):
-                    st.warning(
-                        f"⚠️ **Protezione Top Player**: gap Overall tra i migliori giocatori del pacchetto = "
-                        f"`{sim['anchor_gap']:.1f}` (> `{DEFAULT_MAX_ANCHOR_GAP:.1f}`). Proposta difficilmente accettabile."
-                    )
-                _render_trade_card_body(sim, active_team=active_team)
-                _render_apply_trade_flow(
-                    trade_id="manual",
-                    roster_data=roster_data,
-                    team_a=active_team,
-                    players_from_a=[str(p["nome"]) for p in sim["ceduti"]],
-                    team_b=str(sim["avversario"]),
-                    players_from_b=[str(p["nome"]) for p in sim["ricevuti"]],
-                    credit_delta=int(sim.get("credit_delta", 0) or 0),
-                    roster_path=roster_path,
-                    is_demo_mode=is_demo_mode,
-                    on_rosters_changed=on_rosters_changed,
-                    demo_untouch_key=demo_untouch_key,
-                    widget_untouch_key=widget_untouch_key,
-                )
-        elif st.session_state.get("pending_trade_apply_id") == "manual":
-            st.session_state.pop("pending_trade_apply_id", None)
