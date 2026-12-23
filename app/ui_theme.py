@@ -3160,6 +3160,208 @@ section[data-testid="stSidebar"],
     border-color: #38BDF8 !important;
     opacity: 1 !important;
 }
+
+/* ============ v5.1 Fase 2 — Calendario FDR & Griglia Portieri OLED ============ */
+.q-fdr-summary-card {
+    background: #111318;
+    border: 1px solid rgba(255, 255, 255, 0.09);
+    border-radius: 14px;
+    padding: 0.78rem 0.92rem;
+    margin-bottom: 0.65rem;
+}
+.q-fdr-summary-easy { border-left: 4px solid #22C55E; }
+.q-fdr-summary-hard { border-left: 4px solid #EF4444; }
+.q-fdr-summary-title {
+    font-size: 0.74rem;
+    font-weight: 800;
+    letter-spacing: 0.07em;
+    text-transform: uppercase;
+    color: #D1D5DB;
+    margin-bottom: 0.42rem;
+}
+.q-fdr-summary-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 0.20rem 0;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+    font-size: 0.80rem;
+}
+.q-fdr-summary-row:last-child { border-bottom: none; }
+.q-fdr-summary-team { color: #FFFFFF; font-weight: 600; }
+.q-fdr-summary-val {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.76rem;
+    font-weight: 700;
+}
+.q-fdr-scroll-wrap {
+    width: 100%;
+    overflow-x: auto;
+    border: 1px solid rgba(255, 255, 255, 0.09);
+    border-radius: 14px;
+    background: #0B0D11;
+    margin: 0.35rem 0 0.55rem 0;
+}
+.q-fdr-table {
+    width: 100%;
+    border-collapse: separate;
+    border-spacing: 4px;
+    font-size: 0.74rem;
+    min-width: 640px;
+}
+.q-fdr-table th {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.68rem;
+    font-weight: 700;
+    color: #8B92A0;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    padding: 0.46rem 0.38rem;
+    text-align: center;
+    white-space: nowrap;
+}
+.q-fdr-table th.q-fdr-col-team,
+.q-fdr-table td.q-fdr-col-team {
+    text-align: left;
+    position: sticky;
+    left: 0;
+    background: #0B0D11;
+    z-index: 2;
+    padding-left: 0.65rem;
+    padding-right: 0.55rem;
+    min-width: 120px;
+    white-space: nowrap;
+}
+.q-fdr-table td.q-fdr-col-team {
+    font-weight: 700;
+    color: #FFFFFF;
+}
+.q-fdr-col-avg {
+    font-family: 'JetBrains Mono', monospace;
+    font-weight: 700;
+    text-align: center;
+    color: #E5E7EB;
+    min-width: 52px;
+}
+.q-fdr-cell {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.69rem;
+    font-weight: 700;
+    text-align: center;
+    border-radius: 8px;
+    padding: 0.40rem 0.34rem;
+    white-space: nowrap;
+    min-width: 68px;
+}
+.q-fdr-1 { background: rgba(34, 197, 94, 0.30); color: #DCFCE7; border: 1px solid rgba(34, 197, 94, 0.52); }
+.q-fdr-2 { background: rgba(22, 163, 74, 0.18); color: #BBF7D0; border: 1px solid rgba(34, 197, 94, 0.28); }
+.q-fdr-3 { background: rgba(148, 163, 184, 0.14); color: #E5E7EB; border: 1px solid rgba(255, 255, 255, 0.12); }
+.q-fdr-4 { background: rgba(234, 88, 12, 0.22); color: #FED7AA; border: 1px solid rgba(249, 115, 22, 0.42); }
+.q-fdr-5 { background: rgba(220, 38, 38, 0.28); color: #FECACA; border: 1px solid rgba(239, 68, 68, 0.52); }
+.q-fdr-legend {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.45rem;
+    margin: 0.22rem 0 0.55rem 0;
+    font-size: 0.70rem;
+    color: #8B92A0;
+}
+.q-fdr-legend-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.28rem;
+}
+.q-fdr-swatch {
+    display: inline-block;
+    width: 12px;
+    height: 12px;
+    border-radius: 4px;
+}
+.q-gk-card {
+    background: #111318;
+    border: 1px solid rgba(255, 255, 255, 0.09);
+    border-radius: 14px;
+    padding: 0.80rem 0.94rem;
+    margin-bottom: 0.52rem;
+}
+.q-gk-card-hero {
+    background: linear-gradient(180deg, #161A24 0%, #0F1115 100%);
+    border: 1px solid rgba(217, 155, 38, 0.36);
+    border-left: 4px solid #D99B26;
+}
+.q-gk-head {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.50rem;
+    margin-bottom: 0.40rem;
+}
+.q-gk-teams {
+    font-size: 0.96rem;
+    font-weight: 800;
+    color: #FFFFFF;
+}
+.q-gk-score-pill {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.74rem;
+    font-weight: 800;
+    padding: 0.16rem 0.56rem;
+    border-radius: 999px;
+    color: #86EFAC;
+    background: rgba(34, 197, 94, 0.14);
+    border: 1px solid rgba(34, 197, 94, 0.42);
+}
+.q-gk-bar {
+    height: 5px;
+    border-radius: 999px;
+    background: #1E222A;
+    overflow: hidden;
+    margin-bottom: 0.48rem;
+}
+.q-gk-bar-fill {
+    height: 100%;
+    border-radius: 999px;
+    background: linear-gradient(90deg, #22C55E 0%, #38BDF8 100%);
+}
+.q-gk-metrics {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.85rem;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.72rem;
+    color: #9CA3AF;
+    margin-bottom: 0.46rem;
+}
+.q-gk-metrics strong { color: #FFFFFF; }
+.q-gk-strip {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.30rem;
+}
+.q-gk-chip {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.62rem;
+    font-weight: 700;
+    border-radius: 6px;
+    padding: 0.18rem 0.38rem;
+    white-space: nowrap;
+}
+[class*="st-key-lineup_open_calendar_btn_"] .stButton > button {
+    background: transparent !important;
+    border: 1px solid rgba(255, 255, 255, 0.12) !important;
+    color: #D1D5DB !important;
+    border-radius: 999px !important;
+    font-size: 0.76rem !important;
+    min-height: 36px !important;
+    white-space: nowrap !important;
+}
+[class*="st-key-lineup_open_calendar_btn_"] .stButton > button:hover {
+    background: rgba(255, 255, 255, 0.06) !important;
+    border-color: rgba(255, 255, 255, 0.28) !important;
+    color: #FFFFFF !important;
+}
 </style>
         """,
         unsafe_allow_html=True,

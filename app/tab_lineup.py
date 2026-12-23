@@ -11,6 +11,7 @@ import plotly.express as px
 import plotly.graph_objects as go
 import streamlit as st
 
+from app.app_context import go_to_tab
 from app.ui_theme import (
     ROLE_PILL_LABELS,
     build_elenco_player_row_html,
@@ -120,15 +121,26 @@ def render_tab_lineup(
     calendario_df = load_calendario_quote(calendario_path)
     cal_meta = get_calendario_metadata(calendario_df)
 
-    # Sotto-selettore sottolineato: Formazione | Elenco
-    subview = st.radio(
-        "Modalità Formazione",
-        options=["Formazione", "Elenco"],
-        index=0,
-        horizontal=True,
-        key=f"lineup_subview_{active_team}",
-        label_visibility="collapsed",
-    )
+    # Sotto-selettore sottolineato: Formazione | Elenco + scorciatoia Calendario & Portieri
+    c_sub, c_cal = st.columns([4.2, 1.8], vertical_alignment="center")
+    with c_sub:
+        subview = st.radio(
+            "Modalità Formazione",
+            options=["Formazione", "Elenco"],
+            index=0,
+            horizontal=True,
+            key=f"lineup_subview_{active_team}",
+            label_visibility="collapsed",
+        )
+    with c_cal:
+        st.button(
+            "📅 Calendario & Portieri",
+            key=f"lineup_open_calendar_btn_{active_team}",
+            width="stretch",
+            on_click=go_to_tab,
+            args=("Scout",),
+            kwargs={"pending_scout_view": "Calendario"},
+        )
 
     # Regole Lega Opzionali (Capitano / Switch)
     demo_rules_key = f"demo_weekend_rules_{active_team}"

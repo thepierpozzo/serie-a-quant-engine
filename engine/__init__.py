@@ -16,6 +16,17 @@ from engine.coaches import (
     load_coaches_registry,
     normalize_fia_value,
 )
+from engine.fixtures_fdr import (
+    abbreviate_team,
+    build_fallback_schedule,
+    build_fdr_matrix,
+    compute_team_strength_table,
+    evaluate_gk_combination,
+    fetch_fotmob_full_schedule,
+    load_or_build_schedule,
+    rank_gk_pairings,
+    score_fixture_fdr,
+)
 from engine.global_search import (
     parse_role_query,
     search_global_entities,
@@ -446,6 +457,15 @@ __all__ = [
     "compute_momentum_highlights",
     "default_min_pv_for_matchday",
     "resolve_player_ownership",
+    "abbreviate_team",
+    "build_fallback_schedule",
+    "build_fdr_matrix",
+    "compute_team_strength_table",
+    "evaluate_gk_combination",
+    "fetch_fotmob_full_schedule",
+    "load_or_build_schedule",
+    "rank_gk_pairings",
+    "score_fixture_fdr",
     "DEFAULT_USER_PROFILE_PATH",
     "FOOTBALL_QUOTES",
     "create_empty_user_profile",

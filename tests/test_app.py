@@ -681,6 +681,44 @@ class TestStreamlitAppSmoke:
         at.run()
         assert not at.exception and any("q-scout-row" in m.value for m in at.markdown)
 
+        # v5.1 Fase 2 — Scout -> Calendario (Matrice FDR & Griglia Portieri) su Demo pulito (Alpha FC con 3 P)
+        at_cal = AppTest.from_file(app_path, default_timeout=25)
+        at_cal.run()
+        at_cal.button(key="nav_scout").click()
+        at_cal.run()
+        at_cal.selectbox(key="scout_listone_select").select("Calendario")
+        at_cal.run()
+        assert not at_cal.exception, f"Eccezione in Scout -> Calendario: {at_cal.exception}"
+        assert any("q-fdr-table" in m.value for m in at_cal.markdown)
+        for hor in ("Prossime 8", "Prossime 10", "Prossime 5"):
+            at_cal.pills(key="calendar_fdr_horizon_pill").set_value(hor)
+            at_cal.run()
+            assert not at_cal.exception
+        at_cal.pills(key="calendar_fdr_scope_pill").set_value("Solo squadre nella mia rosa")
+        at_cal.run()
+        assert not at_cal.exception and any("q-fdr-table" in m.value for m in at_cal.markdown)
+
+        at_cal.radio(key="calendar_subview_tab").set_value("🧤 Griglia Portieri")
+        at_cal.run()
+        assert not at_cal.exception, f"Eccezione in Griglia Portieri: {at_cal.exception}"
+        gk_md = "\n".join(m.value for m in at_cal.markdown)
+        assert "q-gk-card" in gk_md
+        assert "I tuoi Portieri" in gk_md
+        at_cal.toggle(key="calendar_gk_top10_lowcost").set_value(True)
+        at_cal.run()
+        assert not at_cal.exception and any("q-gk-card" in m.value for m in at_cal.markdown)
+
+        # Pulsante 📅 Calendario & Portieri da Rose -> Formazione
+        at_cal.button(key="nav_rose").click()
+        at_cal.run()
+        at_cal.button(key="rose_hero_btn_rosters_demo").click()
+        at_cal.run()
+        assert not at_cal.exception
+        at_cal.button(key="lineup_open_calendar_btn_Alpha FC").click()
+        at_cal.run()
+        assert not at_cal.exception
+        assert any("q-fdr-table" in m.value for m in at_cal.markdown)
+
     def test_rose_hub_empty_and_multi_league(self) -> None:
         # 1. 0 leghe: empty state + "+ Aggiungi"
         def _hub_empty() -> None:

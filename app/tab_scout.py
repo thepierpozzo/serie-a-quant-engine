@@ -8,10 +8,11 @@ import streamlit as st
 
 from app.app_context import AppContext, open_momentum
 from app.tab_advisor import render_tab_advisor
+from app.tab_calendar import render_calendar_view
 from app.tab_injuries import render_tab_injuries
 from app.tab_listone import render_tab_listone
 
-SCOUT_LISTONE_OPTIONS: list[str] = ["Calciatori", "Allenatori", "Squadre"]
+SCOUT_LISTONE_OPTIONS: list[str] = ["Calciatori", "Allenatori", "Squadre", "Calendario"]
 SCOUT_UTILITY_OPTIONS: tuple[str, ...] = ("Infermeria", "Advisor")
 
 
@@ -132,6 +133,8 @@ def render_tab_scout(ctx: AppContext) -> None:
                     is_demo_mode=ctx.is_demo_mode,
                     on_data_updated=ctx.clear_caches,
                 )
+        elif listone_choice == "Calendario":
+            render_calendar_view(ctx)
         else:
             render_tab_listone(
                 master_df=ctx.master_df,
