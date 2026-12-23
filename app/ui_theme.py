@@ -3679,6 +3679,188 @@ section[data-testid="stSidebar"],
     }
 }
 
+/* ============ v5.2 Fase 2 — Tracker Avversari Asta da 0 OLED ============ */
+.q-table-power-bar {
+    background: #0A0C10;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 11px;
+    padding: 0.56rem 0.78rem;
+    margin-top: 0.58rem;
+}
+.q-table-power-top {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.45rem;
+    margin-bottom: 0.28rem;
+}
+.q-table-power-left {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.45rem;
+}
+.q-tp-badge {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.65rem;
+    font-weight: 800;
+    letter-spacing: 0.05em;
+    border-radius: 999px;
+    padding: 0.14rem 0.56rem;
+    border: 1px solid transparent;
+    white-space: nowrap;
+}
+.q-tp-badge-leader {
+    color: #4ADE80;
+    background: rgba(34, 197, 94, 0.16);
+    border-color: rgba(34, 197, 94, 0.48);
+}
+.q-tp-badge-h2h {
+    color: #FBBF24;
+    background: rgba(217, 155, 38, 0.16);
+    border-color: rgba(217, 155, 38, 0.48);
+}
+.q-tp-badge-challenger {
+    color: #FCA5A5;
+    background: rgba(239, 68, 68, 0.16);
+    border-color: rgba(239, 68, 68, 0.45);
+}
+.q-tp-meta {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.70rem;
+    color: #8B92A0;
+    white-space: nowrap;
+}
+.q-tp-knockout {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.70rem;
+    font-weight: 700;
+    color: #4ADE80;
+    background: rgba(34, 197, 94, 0.10);
+    border: 1px solid rgba(34, 197, 94, 0.35);
+    border-radius: 999px;
+    padding: 0.12rem 0.50rem;
+    white-space: nowrap;
+}
+.q-tp-note {
+    font-size: 0.77rem;
+    color: #D1D5DB;
+    line-height: 1.35;
+}
+.q-opp-table-wrap {
+    overflow-x: auto;
+    background: #0F1115;
+    border: 1px solid rgba(255, 255, 255, 0.09);
+    border-radius: 12px;
+    padding: 0.35rem 0.50rem;
+    margin: 0.25rem 0 0.55rem 0;
+}
+.q-opp-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-family: 'JetBrains Mono', monospace;
+    font-variant-numeric: tabular-nums;
+    font-size: 0.78rem;
+}
+.q-opp-table th {
+    text-align: left;
+    font-size: 0.65rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: #8B92A0;
+    padding: 0.42rem 0.55rem;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.09);
+    white-space: nowrap;
+}
+.q-opp-table th.num,
+.q-opp-table td.num {
+    text-align: center;
+}
+.q-opp-table td {
+    padding: 0.46rem 0.55rem;
+    color: #E5E7EB;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+    white-space: nowrap;
+}
+.q-opp-table tr:last-child td {
+    border-bottom: none;
+}
+.q-opp-row-me td {
+    background: rgba(14, 165, 233, 0.09);
+    color: #FFFFFF;
+    font-weight: 700;
+}
+.q-opp-row-me td:first-child {
+    border-left: 3px solid #38BDF8;
+}
+.q-opp-tu-badge {
+    display: inline-block;
+    margin-left: 0.40rem;
+    font-size: 0.58rem;
+    font-weight: 800;
+    letter-spacing: 0.06em;
+    padding: 0.06rem 0.34rem;
+    border-radius: 5px;
+    background: rgba(14, 165, 233, 0.22);
+    border: 1px solid rgba(56, 189, 248, 0.48);
+    color: #7DD3FC;
+    vertical-align: middle;
+}
+.q-opp-cap-threat {
+    color: #FCA5A5 !important;
+    font-weight: 800 !important;
+}
+.q-opp-slot-zero {
+    color: #4B5563 !important;
+}
+.q-opp-slot-focus {
+    color: #FFFFFF;
+    font-weight: 700;
+}
+
+/* ============ v5.2 Fase 3 — Backtesting & Calibrazione Modello ============ */
+.q-bt-outlier-box {
+    background: #0F1115;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 12px;
+    padding: 0.62rem 0.78rem;
+    margin-top: 0.25rem;
+}
+.q-bt-outlier-title {
+    font-size: 0.72rem;
+    font-weight: 700;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    margin-bottom: 0.38rem;
+}
+.q-bt-outlier-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.50rem;
+    padding: 0.28rem 0;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+    font-size: 0.78rem;
+}
+.q-bt-outlier-row:last-child {
+    border-bottom: none;
+}
+.q-bt-outlier-name {
+    color: #FFFFFF;
+    font-weight: 600;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.q-bt-outlier-meta {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.71rem;
+    color: #8B92A0;
+    white-space: nowrap;
+}
+
 /* Fix globale readability tag/pillole st.multiselect su tema primaryColor=#FFFFFF
    (supporta sia React Aria [data-tag] di Streamlit 1.68+ sia BaseWeb [data-baseweb="tag"]) */
 [data-testid="stMultiSelect"] [data-tag],
@@ -4852,5 +5034,115 @@ def build_trade_proposal_card_html(
         f'<span class="q-tf-kpi-pill">Equit&agrave;: {fair:.0f}/100</span>'
         "</div>"
         f"{reason_html}"
+        "</div>"
+    )
+
+
+def build_opponents_table_html(
+    auction_state: Mapping[str, Any],
+    focus_role: str = "A",
+    my_hard_cap: int = 0,
+) -> str:
+    """Costruisce la tabella OLED `Tabellone Avversari` (crediti, hard cap e slot rimasti per ruolo)."""
+    role_order = ("P", "D", "C", "A")
+    r_focus = str(focus_role or "A").strip().upper()
+    if r_focus not in role_order:
+        r_focus = "A"
+
+    raw_slots = auction_state.get("target_slots") or {"P": 3, "D": 8, "C": 8, "A": 6}
+    targets = {r: max(0, int(raw_slots.get(r, 0) or 0)) for r in role_order}
+    total_target = sum(targets.values()) or 25
+
+    my_name = str(auction_state.get("team_name", "Tu") or "Tu").strip()
+    my_rem = max(0, int(auction_state.get("remaining_credits", 0) or 0))
+    my_taken_by_role = {r: 0 for r in role_order}
+    for pk in auction_state.get("picks", []) or []:
+        pr = str(pk.get("ruolo") or pk.get("R") or "").strip().upper()
+        if pr in my_taken_by_role:
+            my_taken_by_role[pr] += 1
+    my_left_by_role = {r: max(0, targets[r] - my_taken_by_role[r]) for r in role_order}
+    my_taken_total = sum(my_taken_by_role.values())
+    my_left_total = sum(my_left_by_role.values())
+    eff_my_cap = (
+        int(my_hard_cap)
+        if my_hard_cap > 0
+        else (0 if my_left_total <= 0 else max(1, my_rem - max(0, my_left_total - 1)))
+    )
+
+    def _slot_td(left: int, role_k: str) -> str:
+        if left <= 0:
+            return '<td class="num q-opp-slot-zero">0</td>'
+        cls = "num q-opp-slot-focus" if role_k == r_focus else "num"
+        return f'<td class="{cls}">{left}</td>'
+
+    rows_html: list[str] = [
+        '<tr class="q-opp-row-me">'
+        f'<td>{html.escape(my_name)}<span class="q-opp-tu-badge">TU</span></td>'
+        f'<td class="num">{my_rem} cr</td>'
+        f'<td class="num">{eff_my_cap} cr</td>'
+        f'<td class="num">{my_taken_total}/{total_target}</td>'
+        + "".join(_slot_td(my_left_by_role[r], r) for r in role_order)
+        + "</tr>"
+    ]
+
+    opps = auction_state.get("opponents") or {}
+    opp_rows: list[dict[str, Any]] = []
+    if isinstance(opps, Mapping):
+        for k, o_entry in opps.items():
+            if not isinstance(o_entry, Mapping):
+                continue
+            o_name = str(o_entry.get("name") or k).strip()
+            o_rem = max(0, int(o_entry.get("remaining_credits", 0) or 0))
+            o_taken_by_role = {r: 0 for r in role_order}
+            for pk in o_entry.get("picks", []) or []:
+                pr = str(pk.get("role") or pk.get("ruolo") or "").strip().upper()
+                if pr in o_taken_by_role:
+                    o_taken_by_role[pr] += 1
+            o_left_by_role = {r: max(0, targets[r] - o_taken_by_role[r]) for r in role_order}
+            o_taken_total = sum(o_taken_by_role.values())
+            o_left_total = sum(o_left_by_role.values())
+            o_cap = 0 if o_left_total <= 0 else max(1, o_rem - max(0, o_left_total - 1))
+            opp_rows.append(
+                {
+                    "name": o_name,
+                    "rem": o_rem,
+                    "cap": o_cap,
+                    "taken_total": o_taken_total,
+                    "left_by_role": o_left_by_role,
+                    "threat": (o_cap > eff_my_cap and o_left_by_role.get(r_focus, 0) >= 1),
+                }
+            )
+
+    opp_rows.sort(key=lambda x: (-int(x["cap"]), -int(x["rem"]), str(x["name"])))
+    for r_info in opp_rows:
+        cap_cls = "num q-opp-cap-threat" if r_info["threat"] else "num"
+        cap_txt = f"{r_info['cap']} cr" + (" !" if r_info["threat"] else "")
+        rows_html.append(
+            "<tr>"
+            f'<td>{html.escape(r_info["name"])}</td>'
+            f'<td class="num">{r_info["rem"]} cr</td>'
+            f'<td class="{cap_cls}">{cap_txt}</td>'
+            f'<td class="num">{r_info["taken_total"]}/{total_target}</td>'
+            + "".join(_slot_td(r_info["left_by_role"][r], r) for r in role_order)
+            + "</tr>"
+        )
+
+    role_headers = "".join(
+        f'<th class="num" style="color:{ROLE_COLORS.get(r, "#8B92A0")};">'
+        f'{r}{"*" if r == r_focus else ""}</th>'
+        for r in role_order
+    )
+    return (
+        '<div class="q-opp-table-wrap">'
+        '<table class="q-opp-table">'
+        "<thead><tr>"
+        "<th>Squadra</th>"
+        '<th class="num">Crediti</th>'
+        '<th class="num">Hard Cap</th>'
+        '<th class="num">Presi</th>'
+        f"{role_headers}"
+        "</tr></thead>"
+        f'<tbody>{"".join(rows_html)}</tbody>'
+        "</table>"
         "</div>"
     )

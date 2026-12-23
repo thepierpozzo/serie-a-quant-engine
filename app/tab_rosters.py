@@ -399,6 +399,7 @@ def _render_manual_league_builder(
                     team_name=focus_t_check,
                     initial_budget=int(scratch_payload.get("budget_asta", 500) or 500),
                     n_teams=len(draft_teams) or 8,
+                    opponent_names=[t for t in draft_teams if t != focus_t_check],
                 )
                 if is_demo_mode:
                     st.session_state["demo_roster_override"] = scratch_payload

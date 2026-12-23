@@ -300,14 +300,24 @@ class TestStreamlitAppSmoke:
         assert not at.exception, f"Eccezione apertura Impostazioni: {at.exception}"
         settings_md = "\n".join(m.value for m in at.markdown)
         assert "Impostazioni" in settings_md
-        assert "v5.1" in settings_md
+        assert "v5.2" in settings_md
         assert "Aggiornamento Voti (FotMob)" in settings_md
+        assert "Aggiornamenti App (GitHub)" in settings_md
+        assert "Backtesting & Calibrazione Modello" in "\n".join(exp.label for exp in at.expander)
         assert any(b.key == "settings_check_fotmob_btn" for b in at.button)
+        assert any(b.key == "settings_check_github_btn" for b in at.button)
         assert any("Aggiorna Rose da Excel" in exp.label for exp in at.expander)
         assert any(b.key == "settings_open_wizard_btn" for b in at.button)
+        assert "MAE" in settings_md and "Bias (FM - xFM)" in settings_md
 
-        # Clic su Controlla ora con FotMob in Demo Mode (offline-safe, 0 chiamate di rete)
+        # Clic su Controlla ora con FotMob e Controlla aggiornamenti GitHub in Demo Mode (offline-safe)
         at.button(key="settings_check_fotmob_btn").click()
+        at.run()
+        assert not at.exception
+        at.button(key="settings_check_github_btn").click()
+        at.run()
+        assert not at.exception
+        at.slider(key="settings_bt_min_pv").set_value(8)
         at.run()
         assert not at.exception
 
@@ -374,6 +384,22 @@ class TestStreamlitAppSmoke:
         assert "q-auction-analyzer" in scr_md
         assert "Max Bid Dinamica" in scr_md
         assert "q-auction-role-grid" in scr_md
+        assert "q-table-power-bar" in scr_md
+        assert "q-opp-table" in scr_md
+        assert any(b.key == "scratch_opp_buy_btn" for b in at_scr.button)
+
+        # Assegna un giocatore ad un avversario -> sparisce dal pool -> Undo lo ripristina
+        called_before = at_scr.selectbox(key="scratch_called_player").value
+        at_scr.button(key="scratch_opp_buy_btn").click()
+        at_scr.run()
+        assert not at_scr.exception
+        assert called_before not in at_scr.selectbox(key="scratch_called_player").options
+        assert any("1 ad avversari" in m.value for m in at_scr.markdown)
+        at_scr.button(key="scratch_undo_btn").click()
+        at_scr.run()
+        assert not at_scr.exception
+        assert called_before in at_scr.selectbox(key="scratch_called_player").options
+
         at_scr.button(key="scratch_buy_btn").click()
         at_scr.run()
         assert not at_scr.exception

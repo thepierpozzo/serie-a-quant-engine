@@ -12,17 +12,23 @@ from engine.lineup_optimizer import list_roster_files
 from engine.live_auction import (
     clear_auction_state,
     compute_dynamic_max_bid,
+    compute_opponent_hard_cap,
     compute_repair_budget,
+    compute_table_power_summary,
     create_scratch_auction_state,
+    ensure_opponents_initialized,
     evaluate_live_bid,
     get_auction_state_path,
     identify_role_top_players,
+    init_opponents_for_auction,
     load_auction_state,
+    record_opponent_pick,
     record_scratch_pass,
     record_scratch_pick,
     save_auction_state,
     sync_auction_picks_to_rosters,
     undo_last_scratch_action,
+    update_opponent_credits_manual,
 )
 from engine.setup_wizard import get_setup_status
 
@@ -195,5 +201,170 @@ class TestRepairBudget:
         assert b2["total_budget"] == 75
 
     def test_exports_present(self) -> None:
-        for nm in ("save_auction_state", "load_auction_state", "compute_dynamic_max_bid", "evaluate_live_bid", "compute_repair_budget"):
+        for nm in (
+            "save_auction_state",
+            "load_auction_state",
+            "compute_dynamic_max_bid",
+            "evaluate_live_bid",
+            "compute_repair_budget",
+            "init_opponents_for_auction",
+            "ensure_opponents_initialized",
+            "record_opponent_pick",
+            "update_opponent_credits_manual",
+            "compute_opponent_hard_cap",
+            "compute_table_power_summary",
+        ):
             assert hasattr(engine, nm)
+
+
+class TestOpponentsTrackerAndTablePower:
+    def test_init_and_legacy_backward_compat(self, tmp_path: Path) -> None:
+        opps_named = init_opponents_for_auction(
+            league_size=4,
+            initial_credits=500,
+            my_team="Alpha FC",
+            opponent_names=["Alpha FC", "Beta United", "Gamma SC", "Beta United"],
+        )
+        assert list(opps_named.keys()) == ["Beta United", "Gamma SC", "Squadra 2"]
+        assert opps_named["Beta United"]["remaining_credits"] == 500
+        assert opps_named["Beta United"]["picks"] == []
+
+        legacy_state = {
+            "mode": "scratch",
+            "league_slug": "lega_legacy",
+            "team_name": "Alpha FC",
+            "initial_budget": 500,
+            "remaining_credits": 450,
+            "n_teams": 4,
+            "target_slots": {"P": 3, "D": 8, "C": 8, "A": 6},
+            "picks": [],
+            "passed": [],
+            "actions_log": [],
+            "called_count": 0,
+            "completed": False,
+        }
+        upgraded = ensure_opponents_initialized(legacy_state, opponent_names=["Beta United", "Gamma SC", "Delta FC"])
+        assert "opponents" not in legacy_state  # non mutante
+        assert list(upgraded["opponents"].keys()) == ["Beta United", "Gamma SC", "Delta FC"]
+        assert upgraded["taken_by_others"] == []
+
+        # Salvataggio atomico roundtrip su tmp_path
+        p = get_auction_state_path("Lega Legacy", rosters_dir=tmp_path)
+        save_auction_state(upgraded, p)
+        loaded = load_auction_state(p)
+        assert loaded is not None
+        assert set(loaded["opponents"].keys()) == {"Beta United", "Gamma SC", "Delta FC"}
+
+    def test_record_opponent_pick_undo_and_manual_edit(self) -> None:
+        st0 = create_scratch_auction_state(
+            "Lega Demo",
+            "Alpha FC",
+            initial_budget=100,
+            n_teams=3,
+            opponent_names=["Beta United", "Gamma SC"],
+        )
+        st1 = record_opponent_pick(st0, "Beta United", "A_Player_1", "A", "Club 1", 60)
+        assert st0["opponents"]["Beta United"]["remaining_credits"] == 100  # non mutante
+        assert st1["opponents"]["Beta United"]["remaining_credits"] == 40
+        assert st1["taken_by_others"] == ["A_Player_1"]
+        assert st1["called_count"] == 1
+
+        cap_beta = compute_opponent_hard_cap(st1["opponents"]["Beta United"], st1["target_slots"])
+        assert cap_beta["slots_taken_total"] == 1
+        assert cap_beta["slots_left_by_role"]["A"] == 5
+        # 24 slot liberi -> hard_cap = 40 - 23 = 17
+        assert cap_beta["hard_cap"] == 17
+
+        # Duplicate blocked
+        with pytest.raises(ValueError):
+            record_opponent_pick(st1, "Gamma SC", "A_Player_1", "A", "Club 1", 10)
+
+        # Clamping >= 0 + exact Undo restoration
+        st2 = record_opponent_pick(st1, "Beta United", "A_Player_2", "A", "Club 2", 90)
+        assert st2["opponents"]["Beta United"]["remaining_credits"] == 0
+        st3 = undo_last_scratch_action(st2)
+        assert st3["opponents"]["Beta United"]["remaining_credits"] == 40
+        assert st3["taken_by_others"] == ["A_Player_1"]
+        assert st3["called_count"] == 1
+
+        # Correzione manuale crediti + rinomina mantenendo Undo funzionante
+        st4 = update_opponent_credits_manual(st3, "Beta United", new_credits=120, new_name="Beta Nuova")
+        assert "Beta Nuova" in st4["opponents"]
+        assert "Beta United" not in st4["opponents"]
+        assert st4["opponents"]["Beta Nuova"]["remaining_credits"] == 120
+        st5 = undo_last_scratch_action(st4)
+        assert st5["opponents"]["Beta Nuova"]["picks"] == []
+        assert st5["taken_by_others"] == []
+        assert st5["opponents"]["Beta Nuova"]["remaining_credits"] == 100
+
+    def test_table_power_summary_three_scenarios(self) -> None:
+        st = create_scratch_auction_state(
+            "Lega Demo",
+            "Alpha FC",
+            initial_budget=300,
+            n_teams=3,
+            opponent_names=["Beta United", "Gamma SC"],
+        )
+        # 1. CHIP_LEADER con rivali sotto
+        st = update_opponent_credits_manual(st, "Beta United", 136)  # cap = 136 - 24 = 112
+        st = update_opponent_credits_manual(st, "Gamma SC", 114)     # cap = 114 - 24 = 90
+        leader = compute_table_power_summary(st, "A", my_hard_cap=160)
+        assert leader["table_position"] == "CHIP_LEADER"
+        assert leader["richest_rival_name"] == "Beta United"
+        assert leader["richest_rival_hard_cap"] == 112
+        assert leader["knockout_bid"] == 113
+        assert "113" in leader["tactical_note"]
+
+        # 2. HEAD_TO_HEAD
+        h2h = compute_table_power_summary(st, "A", my_hard_cap=110)
+        assert h2h["table_position"] == "HEAD_TO_HEAD"
+        assert h2h["knockout_bid"] is None
+
+        # 3. CHALLENGER
+        st_rich = update_opponent_credits_manual(st, "Gamma SC", 172)  # cap = 148
+        chall = compute_table_power_summary(st_rich, "A", my_hard_cap=95)
+        assert chall["table_position"] == "CHALLENGER"
+        assert chall["rivals_richer_than_me"] == 2
+        assert chall["richest_rival_name"] == "Gamma SC"
+        assert chall["knockout_bid"] is None
+
+        # 4. Nessun rivale aperto nel ruolo -> CHIP_LEADER senza knockout
+        st_full = create_scratch_auction_state(
+            "Lega Demo",
+            "Alpha FC",
+            initial_budget=300,
+            n_teams=2,
+            target_slots={"P": 1, "D": 1, "C": 1, "A": 1},
+            opponent_names=["Beta United"],
+        )
+        st_full = record_opponent_pick(st_full, "Beta United", "A_Player_9", "A", "Club 1", 10)
+        closed = compute_table_power_summary(st_full, "A", my_hard_cap=80)
+        assert closed["rivals_open_count"] == 0
+        assert closed["table_position"] == "CHIP_LEADER"
+        assert closed["knockout_bid"] is None
+
+    def test_chip_leader_tactical_cap_in_dynamic_max_bid(self) -> None:
+        df = _synth_master_df()
+        top_a = df[df["Nome"] == "A_Player_1"].iloc[0]
+        st = create_scratch_auction_state(
+            "Lega Demo",
+            "Alpha FC",
+            initial_budget=500,
+            n_teams=3,
+            opponent_names=["Beta United", "Gamma SC"],
+        )
+        # Rivali poverissimi (cap = 70 e 50) -> knockout a 71 cr
+        st = update_opponent_credits_manual(st, "Beta United", 94)  # 94 - 24 = 70
+        st = update_opponent_credits_manual(st, "Gamma SC", 74)     # 74 - 24 = 50
+        res = compute_dynamic_max_bid(top_a, df, st)
+        assert res["table_context"] is not None
+        assert res["table_context"]["table_position"] == "CHIP_LEADER"
+        assert res["table_context"]["knockout_bid"] == 71
+        assert res["raw_dynamic_max_bid"] > 71
+        assert res["dynamic_max_bid"] == 71
+        assert any("Knockout" in r or "knockout" in r for r in res["reasons"])
+
+        # Retrocompatibilità: senza table context mantiene raw_dynamic_max_bid
+        res_raw = compute_dynamic_max_bid(top_a, df, st, include_table_context=False)
+        assert res_raw["table_context"] is None
+        assert res_raw["dynamic_max_bid"] == res["raw_dynamic_max_bid"]

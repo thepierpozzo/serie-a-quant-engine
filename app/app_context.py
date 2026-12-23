@@ -9,6 +9,7 @@ from typing import Any, Callable
 import pandas as pd
 import streamlit as st
 
+from engine.release_checker import check_app_update
 from engine.update_checker import check_database_freshness
 
 NAV_TABS: tuple[str, ...] = ("Home", "Scout", "Rose", "Cerca")
@@ -61,6 +62,16 @@ def check_freshness_cached(raw_dir_str: str, max_local_g: int) -> dict[str, Any]
     """Controllo FotMob condiviso tra Home e Impostazioni (cache 30 min)."""
     _ = max_local_g
     return check_database_freshness(raw_dir=raw_dir_str, fetch_online=True)
+
+
+@st.cache_data(ttl=21600, show_spinner=False)
+def check_release_cached(current_version: str, repo_dir_str: str) -> dict[str, Any]:
+    """Controllo release GitHub in cache (6 ore)."""
+    return check_app_update(
+        current_version=current_version,
+        repo_dir=Path(repo_dir_str),
+        fetch_online=True,
+    )
 
 
 def go_to_tab(tab: str, **state: Any) -> None:

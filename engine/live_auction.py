@@ -36,6 +36,127 @@ def get_auction_state_path(
     return Path(rosters_dir) / f"{AUCTION_STATE_PREFIX}{safe_slug}.json"
 
 
+def init_opponents_for_auction(
+    league_size: int,
+    initial_credits: int,
+    my_team: str,
+    opponent_names: list[str] | None = None,
+) -> dict[str, dict[str, Any]]:
+    """Inizializza `league_size - 1` avversari usando i nomi della lega o fallback `Squadra 2..N`."""
+    budget = max(1, int(initial_credits))
+    target_count = max(1, int(league_size) - 1)
+    my_low = str(my_team or "").strip().lower()
+
+    cleaned_names: list[str] = []
+    seen_low: set[str] = {my_low} if my_low else set()
+
+    for raw in opponent_names or []:
+        nm = str(raw or "").strip()
+        if not nm:
+            continue
+        low = nm.lower()
+        if low in seen_low:
+            continue
+        seen_low.add(low)
+        cleaned_names.append(nm)
+        if len(cleaned_names) >= target_count:
+            break
+
+    seq = 2
+    while len(cleaned_names) < target_count:
+        cand = f"Squadra {seq}"
+        seq += 1
+        if cand.lower() in seen_low:
+            continue
+        seen_low.add(cand.lower())
+        cleaned_names.append(cand)
+
+    return {
+        nm: {
+            "name": nm,
+            "initial_credits": budget,
+            "remaining_credits": budget,
+            "picks": [],
+        }
+        for nm in cleaned_names
+    }
+
+
+def ensure_opponents_initialized(
+    auction_state: dict[str, Any],
+    opponent_names: list[str] | None = None,
+) -> dict[str, Any]:
+    """Garantisce retrocompatibilità su stati `auction_state_*.json` privi di `opponents` / `taken_by_others`."""
+    updated = copy.deepcopy(auction_state)
+    budget = max(1, int(updated.get("initial_budget", 500) or 500))
+    n_teams = max(2, int(updated.get("n_teams", 8) or 8))
+    my_team = str(updated.get("team_name", "Squadra 1") or "Squadra 1").strip()
+
+    raw_opps = updated.get("opponents")
+    if not isinstance(raw_opps, dict) or not raw_opps:
+        opps = init_opponents_for_auction(
+            league_size=n_teams,
+            initial_credits=budget,
+            my_team=my_team,
+            opponent_names=opponent_names,
+        )
+    else:
+        opps = {}
+        for k, entry in raw_opps.items():
+            if not isinstance(entry, dict):
+                continue
+            opp_name = str(entry.get("name") or k).strip()
+            if not opp_name:
+                continue
+            init_c = max(0, int(entry.get("initial_credits", budget) or budget))
+            rem_c = max(0, int(entry.get("remaining_credits", init_c)))
+            raw_picks = entry.get("picks")
+            norm_picks: list[dict[str, Any]] = []
+            if isinstance(raw_picks, list):
+                for pk in raw_picks:
+                    if not isinstance(pk, dict):
+                        continue
+                    p_nm = str(pk.get("player") or pk.get("nome") or "").strip()
+                    p_r = str(pk.get("role") or pk.get("ruolo") or "").strip().upper()
+                    if not p_nm or p_r not in ROLE_ORDER:
+                        continue
+                    norm_picks.append(
+                        {
+                            "player": p_nm,
+                            "role": p_r,
+                            "team": str(pk.get("team") or pk.get("squadra_serie_a") or "").strip(),
+                            "price": max(0, int(pk.get("price", pk.get("costo", 1)) or 0)),
+                        }
+                    )
+            opps[opp_name] = {
+                "name": opp_name,
+                "initial_credits": init_c,
+                "remaining_credits": rem_c,
+                "picks": norm_picks,
+            }
+
+    updated["opponents"] = opps
+
+    # Ricostruisci/normalizza `taken_by_others` mantenendo l'ordine
+    taken: list[str] = []
+    seen_taken: set[str] = set()
+    raw_taken = updated.get("taken_by_others")
+    if isinstance(raw_taken, list):
+        for nm in raw_taken:
+            clean = str(nm or "").strip()
+            if clean and clean.lower() not in seen_taken:
+                seen_taken.add(clean.lower())
+                taken.append(clean)
+    for opp_entry in opps.values():
+        for pk in opp_entry.get("picks", []):
+            p_nm = str(pk.get("player", "")).strip()
+            if p_nm and p_nm.lower() not in seen_taken:
+                seen_taken.add(p_nm.lower())
+                taken.append(p_nm)
+    updated["taken_by_others"] = taken
+    return updated
+
+
 def create_scratch_auction_state(
     league_slug: str,
     team_name: str,
@@ -43,6 +164,7 @@ def create_scratch_auction_state(
     n_teams: int = 8,
     target_slots: dict[str, int] | None = None,
     role_weights: dict[str, float] | None = None,
+    opponent_names: list[str] | None = None,
 ) -> dict[str, Any]:
     """Crea lo stato iniziale per una sessione di Asta da 0."""
     budget = max(1, int(initial_budget))
@@ -58,18 +180,27 @@ def create_scratch_auction_state(
                 weights[r] = max(0.0, float(role_weights[r]))
     w_sum = sum(weights.values()) or 1.0
     weights = {r: weights[r] / w_sum for r in ROLE_ORDER}
+    clean_team = str(team_name or "Squadra 1").strip()
+    eff_n_teams = max(2, int(n_teams))
 
     return {
         "mode": "scratch",
         "league_slug": slugify_league_name(league_slug),
-        "team_name": str(team_name or "Squadra 1").strip(),
+        "team_name": clean_team,
         "initial_budget": budget,
         "remaining_credits": budget,
-        "n_teams": max(2, int(n_teams)),
+        "n_teams": eff_n_teams,
         "target_slots": slots,
         "role_weights": weights,
         "picks": [],
         "passed": [],
+        "taken_by_others": [],
+        "opponents": init_opponents_for_auction(
+            league_size=eff_n_teams,
+            initial_credits=budget,
+            my_team=clean_team,
+            opponent_names=opponent_names,
+        ),
         "actions_log": [],
         "called_count": 0,
         "completed": False,
@@ -202,8 +333,224 @@ def record_scratch_pass(
     return updated
 
 
+def record_opponent_pick(
+    auction_state: dict[str, Any],
+    opponent_name: str,
+    player_name: str,
+    role: str,
+    club: str,
+    price: int,
+) -> dict[str, Any]:
+    """Registra l'acquisto di un avversario (non-mutante, undo-safe, crediti clamped >= 0)."""
+    updated = ensure_opponents_initialized(auction_state)
+    opps = updated["opponents"]
+    opp_key = str(opponent_name or "").strip()
+    if opp_key not in opps:
+        raise ValueError(f"Avversario '{opp_key}' non trovato nel tabellone asta.")
+
+    clean_name = str(player_name or "").strip()
+    role_u = str(role or "").strip().upper()
+    if not clean_name or role_u not in ROLE_ORDER:
+        raise ValueError("Giocatore o ruolo non valido per l'acquisto avversario.")
+
+    taken_low = {str(p.get("nome", "")).strip().lower() for p in updated.get("picks", [])}
+    for o_entry in opps.values():
+        for pk in o_entry.get("picks", []):
+            taken_low.add(str(pk.get("player", "")).strip().lower())
+    if clean_name.lower() in taken_low:
+        raise ValueError(f"'{clean_name}' è già stato assegnato a una squadra.")
+
+    cost = max(1, int(price))
+    clean_club = str(club or "").strip()
+    opp_entry = opps[opp_key]
+    old_rem = max(0, int(opp_entry.get("remaining_credits", 0)))
+    new_rem = max(0, old_rem - cost)
+    opp_entry["remaining_credits"] = new_rem
+    opp_entry.setdefault("picks", []).append(
+        {
+            "player": clean_name,
+            "role": role_u,
+            "team": clean_club,
+            "price": cost,
+        }
+    )
+
+    taken_list = list(updated.get("taken_by_others", []))
+    if clean_name.lower() not in {str(x).strip().lower() for x in taken_list}:
+        taken_list.append(clean_name)
+    updated["taken_by_others"] = taken_list
+    updated["called_count"] = int(updated.get("called_count", 0)) + 1
+    updated.setdefault("actions_log", []).append(
+        {
+            "type": "opponent_pick",
+            "opponent": opp_key,
+            "nome": clean_name,
+            "ruolo": role_u,
+            "team": clean_club,
+            "costo": cost,
+            "prev_remaining_credits": old_rem,
+        }
+    )
+    updated["updated_at"] = dt.datetime.now(dt.timezone.utc).isoformat()
+    return updated
+
+
+def update_opponent_credits_manual(
+    auction_state: dict[str, Any],
+    opponent_name: str,
+    new_credits: int,
+    new_name: str | None = None,
+) -> dict[str, Any]:
+    """Aggiorna manualmente crediti residui (ed eventualmente nome) di un avversario."""
+    updated = ensure_opponents_initialized(auction_state)
+    opps = updated["opponents"]
+    opp_key = str(opponent_name or "").strip()
+    if opp_key not in opps:
+        raise ValueError(f"Avversario '{opp_key}' non trovato nel tabellone asta.")
+
+    clean_credits = max(0, int(new_credits))
+    target_name = str(new_name).strip() if new_name is not None and str(new_name).strip() else opp_key
+
+    if target_name != opp_key:
+        my_low = str(updated.get("team_name", "")).strip().lower()
+        existing_low = {k.lower() for k in opps.keys() if k != opp_key}
+        if target_name.lower() == my_low or target_name.lower() in existing_low:
+            raise ValueError(f"Nome squadra '{target_name}' già presente nella lega.")
+        new_opps: dict[str, dict[str, Any]] = {}
+        for k, entry in opps.items():
+            if k == opp_key:
+                renamed = dict(entry)
+                renamed["name"] = target_name
+                renamed["remaining_credits"] = clean_credits
+                new_opps[target_name] = renamed
+            else:
+                new_opps[k] = entry
+        updated["opponents"] = new_opps
+        for act in updated.get("actions_log", []):
+            if act.get("type") == "opponent_pick" and act.get("opponent") == opp_key:
+                act["opponent"] = target_name
+    else:
+        opps[opp_key]["remaining_credits"] = clean_credits
+
+    updated["updated_at"] = dt.datetime.now(dt.timezone.utc).isoformat()
+    return updated
+
+
+def compute_opponent_hard_cap(
+    opp_state: Mapping[str, Any],
+    role_slots: Mapping[str, int] | None = None,
+) -> dict[str, Any]:
+    """Calcola crediti residui, slot liberi per reparto e `hard_cap` di un avversario."""
+    targets = {
+        r: max(0, int((role_slots or DEFAULT_CLASSIC_SLOTS).get(r, DEFAULT_CLASSIC_SLOTS[r])))
+        for r in ROLE_ORDER
+    }
+    taken_by_role = {r: 0 for r in ROLE_ORDER}
+    for pk in opp_state.get("picks", []) or []:
+        r = str(pk.get("role") or pk.get("ruolo") or "").strip().upper()
+        if r in taken_by_role:
+            taken_by_role[r] += 1
+    left_by_role = {r: max(0, targets[r] - taken_by_role[r]) for r in ROLE_ORDER}
+    taken_total = sum(taken_by_role.values())
+    left_total = sum(left_by_role.values())
+    rem_credits = max(0, int(opp_state.get("remaining_credits", 0) or 0))
+    hard_cap = 0 if left_total <= 0 else max(1, rem_credits - max(0, left_total - 1))
+    return {
+        "name": str(opp_state.get("name", "")).strip(),
+        "remaining_credits": rem_credits,
+        "slots_taken_total": taken_total,
+        "slots_left_total": left_total,
+        "slots_taken_by_role": taken_by_role,
+        "slots_left_by_role": left_by_role,
+        "target_total": sum(targets.values()),
+        "hard_cap": hard_cap,
+    }
+
+
+def compute_table_power_summary(
+    auction_state: Mapping[str, Any],
+    role: str,
+    my_hard_cap: int,
+) -> dict[str, Any]:
+    """Analizza il potere di fuoco degli avversari ancora aperti sul ruolo `role`."""
+    r_key = str(role or "A").strip().upper()
+    if r_key not in ROLE_ORDER:
+        r_key = "A"
+    role_slots = auction_state.get("target_slots") or DEFAULT_CLASSIC_SLOTS
+    opps = auction_state.get("opponents") or {}
+
+    active_rivals: list[dict[str, Any]] = []
+    if isinstance(opps, Mapping):
+        for name, o_state in opps.items():
+            if not isinstance(o_state, Mapping):
+                continue
+            info = compute_opponent_hard_cap(o_state, role_slots)
+            if not info["name"]:
+                info["name"] = str(name)
+            if info["slots_left_by_role"].get(r_key, 0) >= 1 and info["slots_left_total"] >= 1:
+                active_rivals.append(info)
+
+    active_rivals.sort(key=lambda x: (-int(x["hard_cap"]), -int(x["remaining_credits"]), str(x["name"])))
+    rivals_open_count = len(active_rivals)
+
+    if rivals_open_count == 0:
+        return {
+            "role": r_key,
+            "rivals_open_count": 0,
+            "richest_rival_name": None,
+            "richest_rival_credits": 0,
+            "richest_rival_hard_cap": 0,
+            "rivals_richer_than_me": 0,
+            "table_position": "CHIP_LEADER",
+            "knockout_bid": None,
+            "tactical_note": f"👑 Chip Leader in {r_key}: nessun avversario ha più slot liberi in questo reparto.",
+        }
+
+    richest = active_rivals[0]
+    richest_name = str(richest["name"])
+    richest_credits = int(richest["remaining_credits"])
+    richest_cap = int(richest["hard_cap"])
+    richer_count = sum(1 for r in active_rivals if int(r["hard_cap"]) > int(my_hard_cap))
+    h2h_tol = max(5, int(my_hard_cap * 0.05))
+
+    if my_hard_cap > richest_cap:
+        pos = "CHIP_LEADER"
+        knockout = min(int(my_hard_cap), richest_cap + 1)
+        note = (
+            f"👑 Chip Leader in {r_key}: il rivale più ricco ({richest_name}) "
+            f"si ferma a {richest_cap} cr — knockout a {knockout} cr."
+        )
+    elif abs(int(my_hard_cap) - richest_cap) <= h2h_tol and richer_count <= 1:
+        pos = "HEAD_TO_HEAD"
+        knockout = None
+        note = (
+            f"⚔️ Testa a testa in {r_key}: {richest_name} ha {richest_cap} cr di hard cap "
+            f"({rivals_open_count} rivali aperti)."
+        )
+    else:
+        pos = "CHALLENGER"
+        knockout = None
+        plural = "rivale più ricco" if richer_count == 1 else "rivali più ricchi"
+        note = (
+            f"⚠️ {richer_count} {plural} in {r_key} (top: {richest_name}, {richest_cap} cr) "
+            "— evita aste a rialzo secco."
+        )
+
+    return {
+        "role": r_key,
+        "rivals_open_count": rivals_open_count,
+        "richest_rival_name": richest_name,
+        "richest_rival_credits": richest_credits,
+        "richest_rival_hard_cap": richest_cap,
+        "rivals_richer_than_me": richer_count,
+        "table_position": pos,
+        "knockout_bid": knockout,
+        "tactical_note": note,
+    }
+
+
 def undo_last_scratch_action(state: dict[str, Any]) -> dict[str, Any]:
-    """Annulla l'ultima azione (`pick` o `pass`) ripristinando crediti e slot."""
+    """Annulla l'ultima azione (`pick`, `pass` o `opponent_pick`) ripristinando crediti e slot."""
     updated = copy.deepcopy(state)
     log = list(updated.get("actions_log", []))
     if not log:
@@ -229,6 +576,29 @@ def undo_last_scratch_action(state: dict[str, Any]) -> dict[str, Any]:
                 passed.pop(idx)
                 break
         updated["passed"] = passed
+    elif act_type == "opponent_pick":
+        opp_key = str(last.get("opponent", "")).strip()
+        opps = updated.get("opponents")
+        if isinstance(opps, dict) and opp_key in opps:
+            o_entry = opps[opp_key]
+            o_picks = list(o_entry.get("picks", []))
+            removed_price = int(last.get("costo", 0) or 0)
+            for idx in range(len(o_picks) - 1, -1, -1):
+                if str(o_picks[idx].get("player", "")).strip().lower() == target_name:
+                    removed = o_picks.pop(idx)
+                    removed_price = int(removed.get("price", removed_price) or 0)
+                    break
+            o_entry["picks"] = o_picks
+            if "prev_remaining_credits" in last:
+                o_entry["remaining_credits"] = max(0, int(last["prev_remaining_credits"]))
+            else:
+                o_entry["remaining_credits"] = max(0, int(o_entry.get("remaining_credits", 0)) + removed_price)
+        taken = list(updated.get("taken_by_others", []))
+        for idx in range(len(taken) - 1, -1, -1):
+            if str(taken[idx]).strip().lower() == target_name:
+                taken.pop(idx)
+                break
+        updated["taken_by_others"] = taken
 
     _, _, total_rem = _total_slots_remaining(updated)
     updated["completed"] = total_rem == 0
@@ -286,6 +656,8 @@ def compute_dynamic_max_bid(
     player_row: Mapping[str, Any] | pd.Series,
     master_df: pd.DataFrame,
     auction_state: dict[str, Any],
+    *,
+    include_table_context: bool = True,
 ) -> dict[str, Any]:
     """Calcola in tempo reale `fair_value`, `dynamic_max_bid` e `hard_cap` per Asta da 0.
 
@@ -317,10 +689,12 @@ def compute_dynamic_max_bid(
             "top_in_role": 0,
             "fair_value": 0,
             "dynamic_max_bid": 0,
+            "raw_dynamic_max_bid": 0,
             "hard_cap": 0,
             "role_budget_remaining": 0,
             "surplus_delta": 0,
             "top_boost_delta": 0,
+            "table_context": None,
             "reasons": [f"Reparto {role} già completo ({counts[role]}/{targets[role]})"],
         }
 
@@ -403,6 +777,7 @@ def compute_dynamic_max_bid(
     effective_max = min(float(hard_cap), max(1.0, min(raw_max, max(fair_base * 0.85, role_cap))))
     dynamic_max_bid = max(1, min(hard_cap, int(round(effective_max))))
 
+    raw_dynamic_max_bid = int(dynamic_max_bid)
     reasons: list[str] = []
     if surplus_delta > 0:
         reasons.append(f"+{surplus_delta} cr surplus reparti precedenti")
@@ -415,6 +790,28 @@ def compute_dynamic_max_bid(
         reasons.append(f"Hai già {top_in_role} Top {role} in rosa")
     reasons.append(f"Hard cap: {hard_cap} cr")
 
+    table_context: dict[str, Any] | None = None
+    if include_table_context and isinstance(auction_state.get("opponents"), dict) and auction_state.get("opponents"):
+        table_context = compute_table_power_summary(auction_state, role, hard_cap)
+        ko_bid = table_context.get("knockout_bid")
+        if (
+            table_context.get("table_position") == "CHIP_LEADER"
+            and ko_bid is not None
+            and int(ko_bid) < dynamic_max_bid
+        ):
+            dynamic_max_bid = max(1, int(ko_bid))
+            reasons.insert(
+                0,
+                f"👑 Cap tattico Chip Leader: nessun rivale supera {table_context['richest_rival_hard_cap']} cr (knockout {dynamic_max_bid} cr)",
+            )
+        elif (
+            table_context.get("table_position") == "CHALLENGER"
+            and int(table_context.get("rivals_richer_than_me", 0)) >= 1
+        ):
+            reasons.append(
+                f"⚠️ {table_context['rivals_richer_than_me']} rivali più ricchi in {role} (top: {table_context['richest_rival_hard_cap']} cr)"
+            )
+
     return {
         "player_name": player_name,
         "role": role,
@@ -422,10 +819,12 @@ def compute_dynamic_max_bid(
         "top_in_role": int(top_in_role),
         "fair_value": int(fair_value),
         "dynamic_max_bid": int(dynamic_max_bid),
+        "raw_dynamic_max_bid": raw_dynamic_max_bid,
         "hard_cap": int(hard_cap),
         "role_budget_remaining": int(round(role_budget_remaining)),
         "surplus_delta": int(surplus_delta),
         "top_boost_delta": int(top_boost_delta),
+        "table_context": table_context,
         "reasons": reasons,
     }
 
@@ -455,8 +854,10 @@ def evaluate_live_bid(
         "price": price,
         "fair_value": fair_v,
         "dynamic_max_bid": max_b,
+        "raw_dynamic_max_bid": int(dynamic_result.get("raw_dynamic_max_bid", max_b)),
         "hard_cap": hard_c,
         "delta_vs_max": max_b - price,
+        "table_context": dynamic_result.get("table_context"),
         "reasons": list(dynamic_result.get("reasons") or []),
     }
 

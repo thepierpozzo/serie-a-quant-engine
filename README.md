@@ -1,4 +1,4 @@
-# Serie A Quant Engine v5.1 — Fantasy Football Analytics & Decision Optimizer
+# Serie A Quant Engine v5.2 — Fantasy Football Analytics & Decision Optimizer
 [![CI](https://github.com/thepierpozzo/serie-a-quant-engine/actions/workflows/ci.yml/badge.svg)](https://github.com/thepierpozzo/serie-a-quant-engine/actions/workflows/ci.yml)
 
 A quantitative analytics, Bayesian projection, and stochastic decision-optimization platform for **Italian Serie A Classic Fantasy Football** (`P / D / C / A`).
@@ -21,6 +21,15 @@ Non serve usare il terminale né rinominare manualmente alcun file Excel:
    - **Step 3 — La tua Lega**: importa l'Excel delle rose di Leghe Fantacalcio oppure crea una lega manuale rapida (scegliendo poi tra inserimento manuale o **Asta da 0**).
    - Premi **`Elabora Dati e Avvia l'App`** (o **`Esplora prima con dati Demo`** se vuoi provare subito l'interfaccia senza file locali).
 3. In qualsiasi momento puoi riaprire il pannello Drag & Drop da **`⚙️ Impostazioni` → `Configurazione & Carica File`**.
+
+---
+
+## What's New in v5.2 (Fasi 1–3)
+
+- **🔍 Cercatore Automatico Scambi Win-Win (`engine/trade_finder.py`, `app/tab_trades.py`)**: Sotto-vista **`Scova Scambi (Auto)`** dentro `Scambia` con **Mappa Reparti Tua Rosa** (`SURPLUS` / `EQUILIBRATO` / `BISOGNO`), ricerca veloce `< 0.5s` di scambi `2 vs 2` incrociati e `1 vs 1` con invarianza rigorosa dei ruoli, filtro `PV == 0`/lungodegenti, pitch WhatsApp pronto da copiare (`wrap_lines=True`) e handoff 1-click **`Apri nel Simulatore`**.
+- **🏟️ Tracker Avversari in `Asta da 0` (`engine/live_auction.py`, `app/tab_repair.py`)**: Tracciamento live dei crediti e degli slot residui degli avversari con retrocompatibilità totale sui vecchi `auction_state_*.json`, azione rapida **`Preso da Avversario`** + Undo esatto, **`Tabellone Avversari`** OLED, badge tattico **`CHIP LEADER` / `TESTA A TESTA` / `INSEGUITORE`** e cap tattico **`Knockout Bid`** anti-overpay dentro `compute_dynamic_max_bid`.
+- **📐 Backtesting & Calibrazione Modello (`engine/model_backtest.py`, `app/settings_panel.py`)**: Sezione espandibile in `⚙️ Impostazioni` con `MAE`, `RMSE`, `Bias (FM - xFM)`, `Entro ±0.50`, `Correlazione r`, grafico scatter Plotly Dark OLED (`xFM` vs `FM` con bisettrice `y = x`), breakdown `Precisione per Ruolo` (`P/D/C/A`), segmentazione per fascia e Top 5 sovrastime/sottostime.
+- **🚀 Controllo Aggiornamenti Release GitHub (`engine/release_checker.py`, `app/settings_panel.py`)**: Check semver offline-safe senza username hardcoded (rileva lo slug da `ALGO_GITHUB_REPO` o `.git/config`), disattivato in Demo Mode, con aggiornamento sicuro `git pull --ff-only` solo su repository Git pulito.
 
 ---
 
@@ -102,10 +111,10 @@ Non serve usare il terminale né rinominare manualmente alcun file Excel:
 
 ```text
 ├── app/
-│   ├── main.py                # Streamlit entry point (v5.1), Setup Guidato & Demo fallback
-│   ├── app_context.py         # Shared AppContext, cached FotMob checker & 4-tab Bottom Bar
+│   ├── main.py                # Streamlit entry point (v5.2), Setup Guidato & Demo fallback
+│   ├── app_context.py         # Shared AppContext, cached FotMob & GitHub checkers, 4-tab Bottom Bar
 │   ├── session_profile.py     # Demo/Live wrapper for user profile & league usage tracking
-│   ├── settings_panel.py      # Full-screen ⚙️ Impostazioni (profile, system status, FotMob, files)
+│   ├── settings_panel.py      # Full-screen ⚙️ Impostazioni (profile, status, FotMob, GitHub, backtest)
 │   ├── setup_wizard_ui.py     # OLED 3-step Drag & Drop Setup Guidato & Centro Dati
 │   ├── ui_theme.py            # OLED Dark Scout design system, KPI grids, Scout cards & dark pitch
 │   ├── player_card.py         # Reusable OLED Player Card (2x3 KPIs & matchday availability grid)
@@ -138,7 +147,9 @@ Non serve usare il terminale né rinominare manualmente alcun file Excel:
 │   ├── watchlists.py          # Pure CRUD & JSON persistence for customizable Osservati lists
 │   ├── setup_wizard.py        # Drag & Drop validation, setup status & in-app weekly pipeline
 │   ├── update_checker.py      # Local vs FotMob matchday freshness checker & global current_g
-│   ├── live_auction.py        # Crash-proof atomic auction persistence, dynamic Max Bid & manual budget
+│   ├── release_checker.py     # Offline-safe GitHub release checker & clean git pull --ff-only
+│   ├── model_backtest.py      # Read-only xFM vs FM backtesting, calibration & outlier analysis
+│   ├── live_auction.py        # Crash-proof atomic auction, dynamic Max Bid & opponents tracker
 │   ├── injuries.py            # FotMob unavailability fetcher, disciplinary auto-bans & manual merge
 │   ├── penalties.py           # Automatic 20-club penalty hierarchy, manual overrides & xFM adjustment
 │   ├── probabili.py           # 5-matchday exponential decay availability & FotMob XI signal fetcher
@@ -147,6 +158,7 @@ Non serve usare il terminale né rinominare manualmente alcun file Excel:
 │   ├── monte_carlo.py         # Vectorized 10k-scenario correlated simulator
 │   ├── lineup_optimizer.py    # 7-formation optimizer (Balanced / Safe / Upside + Defense Modifier)
 │   ├── trade_engine.py        # Marginal roster valuation & acceptable trade search
+│   ├── trade_finder.py        # Fast Win-Win 2v2/1v1 trade scanner & WhatsApp pitch generator
 │   └── repair_auction.py      # Free-agent extraction, cut-score engine & VOR repair pricing
 ├── scripts/
 │   ├── weekly_update.py       # End-to-end weekly CLI pipeline
@@ -155,7 +167,7 @@ Non serve usare il terminale né rinominare manualmente alcun file Excel:
 ├── data/
 │   └── demo/                  # Tracked lightweight synthetic dataset (< 110 KB) for instant Demo Mode
 ├── docs/                      # Mathematical & architectural specifications
-└── tests/                     # 240+ unit, integration, Monte Carlo & headless Streamlit AppTest tests
+└── tests/                     # 260+ unit, integration, Monte Carlo & headless Streamlit AppTest tests
 ```
 
 ---

@@ -2,17 +2,26 @@
 
 from __future__ import annotations
 
+import html
 import io
 import time
 from pathlib import Path
 from typing import Any, Callable
 
+import pandas as pd
+import plotly.graph_objects as go
 import streamlit as st
 
-from app.app_context import AppContext, check_freshness_cached, go_to_tab
+from app.app_context import AppContext, check_freshness_cached, check_release_cached, go_to_tab
 from app.session_profile import update_manager_name
-from app.ui_theme import render_oled_kpi_grid
+from app.ui_theme import ROLE_COLORS, render_oled_kpi_grid
 from engine.ingestion import DATA_ROSTERS_DIR
+from engine.model_backtest import compute_model_backtest
+from engine.release_checker import (
+    check_app_update,
+    inspect_git_update_readiness,
+    run_safe_git_fast_forward,
+)
 from engine.roster_importer import diff_rosters, parse_rosters_excel, save_rosters_with_backup
 from engine.setup_wizard import run_weekly_pipeline_in_app
 from engine.update_checker import check_database_freshness
@@ -104,6 +113,231 @@ def _render_roster_excel_upload(ctx: AppContext) -> None:
                     st.rerun()
         except Exception as exc:
             st.error(f"Errore parsing Excel rose: {exc}")
+
+
+def _render_github_updates_section(ctx: AppContext) -> None:
+    st.markdown('<div class="q-home-section-title">Aggiornamenti App (GitHub)</div>', unsafe_allow_html=True)
+    rel_key = "settings_github_release_status"
+    repo_dir = ctx.data_dir.parent
+
+    if rel_key not in st.session_state:
+        if ctx.is_demo_mode or ctx.force_demo_env:
+            st.session_state[rel_key] = {
+                "status": "unchecked",
+                "current_version": ctx.version,
+                "latest_version": None,
+                "release_url": None,
+                "notes_preview": "",
+                "repo_slug": None,
+                "message": "Modalità Demo — controllo GitHub disattivato.",
+            }
+        else:
+            try:
+                st.session_state[rel_key] = check_release_cached(ctx.version, str(repo_dir))
+            except Exception:
+                st.session_state[rel_key] = {
+                    "status": "offline",
+                    "current_version": ctx.version,
+                    "latest_version": None,
+                    "release_url": None,
+                    "notes_preview": "",
+                    "repo_slug": None,
+                    "message": "Impossibile contattare GitHub al momento (modalità offline).",
+                }
+
+    rel_info = st.session_state[rel_key]
+    c_msg, c_btn = st.columns([3.8, 1.8], vertical_alignment="center")
+    with c_msg:
+        r_status = str(rel_info.get("status", "unchecked"))
+        r_msg = str(rel_info.get("message", ""))
+        if r_status == "update_available":
+            st.warning(r_msg)
+            rel_url = rel_info.get("release_url")
+            if rel_url:
+                st.markdown(f"[Apri pagina Release GitHub]({rel_url})")
+            if rel_info.get("notes_preview"):
+                st.caption(str(rel_info["notes_preview"]))
+        elif r_status == "up_to_date":
+            st.success(r_msg)
+        else:
+            st.info(r_msg)
+    with c_btn:
+        if st.button(
+            "🔄 Controlla aggiornamenti",
+            key="settings_check_github_btn",
+            width="stretch",
+        ):
+            if ctx.is_demo_mode or ctx.force_demo_env:
+                st.session_state[rel_key] = {
+                    "status": "unchecked",
+                    "current_version": ctx.version,
+                    "latest_version": None,
+                    "release_url": None,
+                    "notes_preview": "",
+                    "repo_slug": None,
+                    "message": "Modalità Demo — controllo GitHub disattivato.",
+                }
+                st.toast("Modalità Demo offline: nessun controllo GitHub eseguito.")
+            else:
+                st.cache_data.clear()
+                st.session_state[rel_key] = check_app_update(
+                    current_version=ctx.version,
+                    repo_dir=repo_dir,
+                    fetch_online=True,
+                )
+            st.rerun()
+
+    if str(rel_info.get("status")) == "update_available" and not ctx.is_demo_mode and not ctx.force_demo_env:
+        readiness = inspect_git_update_readiness(repo_dir)
+        if readiness["is_git_repo"] and readiness["is_clean"]:
+            if st.button("⬇️ Aggiorna ora (git pull)", key="settings_git_pull_btn", type="primary"):
+                res = run_safe_git_fast_forward(repo_dir)
+                if res["ok"]:
+                    st.success(f"{res['message']} — Riavvia l'app per applicare la nuova versione.")
+                else:
+                    st.error(res["message"])
+        elif not readiness["is_git_repo"]:
+            st.caption(readiness["message"])
+        else:
+            st.caption(readiness["message"])
+
+
+def _render_outlier_box(title: str, color: str, items: list[dict[str, Any]]) -> None:
+    if not items:
+        st.caption(f"{title}: nessun dato.")
+        return
+    rows_html = []
+    for item in items:
+        nm = html.escape(str(item.get("Nome", "—")))
+        role = html.escape(str(item.get("R", "?")))
+        club = html.escape(str(item.get("Squadra", "")))
+        xfm = float(item.get("xFM", 0.0))
+        fm = float(item.get("FM", 0.0))
+        err = float(item.get("Errore", 0.0))
+        rows_html.append(
+            '<div class="q-bt-outlier-row">'
+            f'<span class="q-bt-outlier-name">[{role}] {nm} <span style="color:#8B92A0;font-weight:400;">({club})</span></span>'
+            f'<span class="q-bt-outlier-meta">FM {fm:.2f} vs {xfm:.2f} (<span style="color:{color};font-weight:700;">{err:+.2f}</span>)</span>'
+            "</div>"
+        )
+    st.markdown(
+        '<div class="q-bt-outlier-box">'
+        f'<div class="q-bt-outlier-title" style="color:{color};">{html.escape(title)}</div>'
+        f'{"".join(rows_html)}'
+        "</div>",
+        unsafe_allow_html=True,
+    )
+
+
+def _render_model_backtest_expander(ctx: AppContext) -> None:
+    with st.expander("📐 Backtesting & Calibrazione Modello (xFM vs FM)", expanded=False):
+        bt_min_pv = int(
+            st.slider(
+                "Min. presenze (PV)",
+                min_value=1,
+                max_value=15,
+                value=5,
+                step=1,
+                key="settings_bt_min_pv",
+            )
+        )
+        bt = compute_model_backtest(ctx.master_df, min_pv=bt_min_pv, top_outliers=5)
+        ov = bt["overall"]
+        n_pl = int(ov.get("n_players", 0))
+        if n_pl == 0:
+            st.info("Campione insufficiente per calcolare il backtesting (xFM vs FM).")
+            return
+
+        r_val = ov.get("pearson_r")
+        r_str = f"{float(r_val):.2f}" if r_val is not None else "—"
+        render_oled_kpi_grid(
+            [
+                {"label": "MAE", "value": f"{float(ov['mae']):.2f}", "sub": f"RMSE {float(ov['rmse']):.2f}"},
+                {"label": "Bias (FM - xFM)", "value": f"{float(ov['bias']):+.2f}", "sub": f"{n_pl} gioc. (PV≥{ov['min_pv_used']})"},
+                {"label": "Entro ±0.50", "value": f"{float(ov['within_050_pct']):.1f}%", "sub": f"±0.25: {float(ov['within_025_pct']):.1f}%"},
+                {"label": "Correlazione r", "value": r_str, "sub": "xFM vs FM"},
+            ],
+            cols=4,
+        )
+        st.caption(f"💡 {bt['calibration_hint']}")
+
+        sc_df = bt["scatter_df"]
+        if not sc_df.empty:
+            fig = go.Figure()
+            min_ax = float(min(sc_df["xFM"].min(), sc_df["FM"].min())) - 0.25
+            max_ax = float(max(sc_df["xFM"].max(), sc_df["FM"].max())) + 0.25
+            fig.add_trace(
+                go.Scatter(
+                    x=[min_ax, max_ax],
+                    y=[min_ax, max_ax],
+                    mode="lines",
+                    name="Perfetta (y = x)",
+                    line={"color": "rgba(255,255,255,0.35)", "width": 1.4, "dash": "dash"},
+                    hoverinfo="skip",
+                )
+            )
+            for role in ("P", "D", "C", "A"):
+                sub = sc_df[sc_df["R"] == role]
+                if sub.empty:
+                    continue
+                custom = list(
+                    zip(
+                        sub["Nome"].astype(str),
+                        sub["Squadra"].astype(str),
+                        sub["PV"].astype(int),
+                        sub["Errore"].astype(float),
+                    )
+                )
+                fig.add_trace(
+                    go.Scatter(
+                        x=sub["xFM"],
+                        y=sub["FM"],
+                        mode="markers",
+                        name=role,
+                        marker={"size": 7, "color": ROLE_COLORS.get(role, "#94A3B8"), "opacity": 0.85},
+                        customdata=custom,
+                        hovertemplate=(
+                            "<b>%{customdata[0]}</b> (%{customdata[1]})<br>"
+                            "PV: %{customdata[2]} · xFM: %{x:.2f} · FM: %{y:.2f}<br>"
+                            "Errore (FM-xFM): %{customdata[3]:+.2f}<extra></extra>"
+                        ),
+                    )
+                )
+            fig.update_layout(
+                height=340,
+                margin={"l": 18, "r": 18, "t": 22, "b": 18},
+                paper_bgcolor="rgba(0,0,0,0)",
+                plot_bgcolor="#0B0D11",
+                font={"color": "#D1D5DB", "size": 11},
+                xaxis={"title": "xFM Atteso", "gridcolor": "rgba(255,255,255,0.06)", "zeroline": False},
+                yaxis={"title": "FM Reale", "gridcolor": "rgba(255,255,255,0.06)", "zeroline": False},
+                legend={"orientation": "h", "yanchor": "bottom", "y": 1.02, "xanchor": "right", "x": 1.0},
+            )
+            st.plotly_chart(fig, width="stretch", config={"displayModeBar": False})
+
+        if bt["by_role"]:
+            st.markdown("**Precisione per Ruolo**")
+            role_df = pd.DataFrame(bt["by_role"])[
+                ["role", "n", "mean_xfm", "mean_fm", "mae", "rmse", "bias", "pearson_r"]
+            ].rename(
+                columns={
+                    "role": "Ruolo",
+                    "n": "N",
+                    "mean_xfm": "xFM Medio",
+                    "mean_fm": "FM Media",
+                    "mae": "MAE",
+                    "rmse": "RMSE",
+                    "bias": "Bias",
+                    "pearson_r": "r",
+                }
+            )
+            st.dataframe(role_df, hide_index=True, width="stretch")
+
+        c_over, c_under = st.columns(2)
+        with c_over:
+            _render_outlier_box("Top 5 Sovrastime (FM < xFM)", "#FCA5A5", bt["top_overestimated"])
+        with c_under:
+            _render_outlier_box("Top 5 Sottostime (FM > xFM)", "#4ADE80", bt["top_underestimated"])
 
 
 def render_settings(ctx: AppContext, ready_for_live: bool) -> None:
@@ -247,6 +481,8 @@ def render_settings(ctx: AppContext, ready_for_live: bool) -> None:
                 )
             st.rerun()
 
+    _render_github_updates_section(ctx)
+
     # File & dataset
     st.markdown('<div class="q-home-section-title">File & Dataset</div>', unsafe_allow_html=True)
     if st.session_state.pop("settings_dataset_refreshed", False):
@@ -268,6 +504,8 @@ def render_settings(ctx: AppContext, ready_for_live: bool) -> None:
                 st.session_state.pop(fresh_key, None)
                 st.session_state["settings_dataset_refreshed"] = True
             st.rerun()
+
+    _render_model_backtest_expander(ctx)
 
     with st.expander("Dettagli Pipeline & Cache", expanded=False):
         st.markdown(ctx.pipeline_details_md)

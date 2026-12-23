@@ -13,6 +13,7 @@ import streamlit as st
 from app.app_context import open_rose_view
 from app.ui_theme import (
     ROLE_PILL_LABELS,
+    build_opponents_table_html,
     build_scout_player_row_html,
     render_auction_role_pills,
     render_empty_state,
@@ -25,16 +26,20 @@ from engine.live_auction import (
     DEFAULT_CLASSIC_SLOTS,
     DEFAULT_ROLE_BUDGET_WEIGHTS,
     compute_dynamic_max_bid,
+    compute_opponent_hard_cap,
     compute_repair_budget,
     create_scratch_auction_state,
+    ensure_opponents_initialized,
     evaluate_live_bid,
     get_auction_state_path,
     load_auction_state,
+    record_opponent_pick,
     record_scratch_pass,
     record_scratch_pick,
     save_auction_state,
     sync_auction_picks_to_rosters,
     undo_last_scratch_action,
+    update_opponent_credits_manual,
 )
 from engine.matchup import DEFAULT_CALENDARIO_PATH
 from engine.metrics import ROLE_ORDER
@@ -93,6 +98,33 @@ def _render_analyzer_card(player_row: pd.Series, eval_res: dict[str, Any]) -> No
         for r in eval_res.get("reasons", [])
     )
 
+    tc = eval_res.get("table_context")
+    table_bar_html = ""
+    if isinstance(tc, dict):
+        pos = str(tc.get("table_position", "HEAD_TO_HEAD")).upper()
+        if pos == "CHIP_LEADER":
+            tp_cls, tp_lbl = "q-tp-badge-leader", "👑 CHIP LEADER"
+        elif pos == "CHALLENGER":
+            tp_cls, tp_lbl = "q-tp-badge-challenger", "⚠️ INSEGUITORE"
+        else:
+            tp_cls, tp_lbl = "q-tp-badge-h2h", "⚔️ TESTA A TESTA"
+        open_cnt = int(tc.get("rivals_open_count", 0) or 0)
+        ko_bid = tc.get("knockout_bid")
+        ko_html = f'<span class="q-tp-knockout">Knockout: {int(ko_bid)} cr</span>' if ko_bid is not None else ""
+        note_html = html.escape(str(tc.get("tactical_note", "") or ""))
+        table_bar_html = (
+            '<div class="q-table-power-bar">'
+            '<div class="q-table-power-top">'
+            '<div class="q-table-power-left">'
+            f'<span class="q-tp-badge {tp_cls}">{tp_lbl}</span>'
+            f'<span class="q-tp-meta">Rivali aperti in {ruolo}: {open_cnt}</span>'
+            "</div>"
+            f"{ko_html}"
+            "</div>"
+            f'<div class="q-tp-note">{note_html}</div>'
+            "</div>"
+        )
+
     st.markdown(
         '<div class="q-auction-analyzer">'
         '<div class="q-analyzer-head">'
@@ -117,6 +149,7 @@ def _render_analyzer_card(player_row: pd.Series, eval_res: dict[str, Any]) -> No
         "</div>"
         "</div>"
         f'<div class="q-analyzer-reasons">{chips}</div>'
+        f"{table_bar_html}"
         "</div>",
         unsafe_allow_html=True,
     )
@@ -148,16 +181,25 @@ def _render_scratch_auction_view(
     rem_cred = int(state.get("remaining_credits", init_bud))
     picks = list(state.get("picks", []))
     passed = list(state.get("passed", []))
-    called = int(state.get("called_count", len(picks) + len(passed)))
+    opps_map = dict(state.get("opponents", {}) or {})
+    taken_by_others_set = {str(x).strip().lower() for x in (state.get("taken_by_others", []) or []) if str(x).strip()}
+    for o_entry in opps_map.values():
+        if isinstance(o_entry, dict):
+            for pk in o_entry.get("picks", []) or []:
+                p_nm = str(pk.get("player") or "").strip().lower()
+                if p_nm:
+                    taken_by_others_set.add(p_nm)
+    called = int(state.get("called_count", len(picks) + len(passed) + len(taken_by_others_set)))
     targets = {r: int(state.get("target_slots", DEFAULT_CLASSIC_SLOTS).get(r, DEFAULT_CLASSIC_SLOTS[r])) for r in ROLE_ORDER}
     total_target = sum(targets.values()) or 25
 
+    left_sub = f"{len(taken_by_others_set)} ad avversari" if taken_by_others_set else "Giocatori passati"
     render_oled_kpi_grid(
         [
             {"label": "Crediti", "value": f"{rem_cred}/{init_bud}", "sub": f"Spesi {init_bud - rem_cred} cr"},
             {"label": "Presi", "value": f"{len(picks)}/{total_target}", "sub": f"Mancano {max(0, total_target - len(picks))}"},
             {"label": "Chiamati", "value": str(called), "sub": "Totale chiamate"},
-            {"label": "Lasciati", "value": str(len(passed)), "sub": "Giocatori passati"},
+            {"label": "Lasciati", "value": str(len(passed)), "sub": left_sub},
         ],
         cols=4,
     )
@@ -178,10 +220,11 @@ def _render_scratch_auction_view(
     )
     st.caption(f"Budget residuo stimato per reparto — {role_bud_chips}")
 
-    # Pool giocatori disponibili (esclude già presi; opzione per includere passati)
+    # Pool giocatori disponibili (esclude i tuoi presi, i passati e gli acquistati dagli avversari)
     picked_lower = {str(p.get("nome", "")).strip().lower() for p in picks}
     passed_lower = {str(x).strip().lower() for x in passed}
-    pool_df = master_df[~master_df["Nome"].astype(str).str.strip().str.lower().isin(picked_lower)].copy()
+    unavailable_lower = picked_lower | taken_by_others_set
+    pool_df = master_df[~master_df["Nome"].astype(str).str.strip().str.lower().isin(unavailable_lower)].copy()
 
     fc1, fc2 = st.columns([0.9, 2.6], vertical_alignment="bottom")
     with fc1:
@@ -190,6 +233,15 @@ def _render_scratch_auction_view(
         pool_df = pool_df[pool_df["R"].astype(str).str.upper() == call_role]
     pool_df = pool_df[~pool_df["Nome"].astype(str).str.strip().str.lower().isin(passed_lower)]
     pool_df = pool_df.sort_values(by=["Overall", "xFM"], ascending=[False, False]).reset_index(drop=True)
+
+    focus_role = "A" if call_role == "Tutti" else str(call_role)
+    total_rem_slots = max(0, total_target - len(picks))
+    my_hard_cap = 0 if total_rem_slots <= 0 else max(1, rem_cred - max(0, total_rem_slots - 1))
+    max_opp_rem = max(
+        (int(o.get("remaining_credits", 0) or 0) for o in opps_map.values() if isinstance(o, dict)),
+        default=0,
+    )
+    bid_input_max = max(1, rem_cred, max_opp_rem)
 
     if pool_df.empty:
         render_empty_state("", "Nessun giocatore disponibile", "Cambia filtro ruolo o annulla l'ultima azione.")
@@ -204,15 +256,17 @@ def _render_scratch_auction_view(
                 key="scratch_called_player",
             )
         p_row = pool_df[pool_df["Nome"].astype(str) == called_name].iloc[0]
+        focus_role = str(p_row["R"]).strip().upper()
         dyn = compute_dynamic_max_bid(p_row, master_df, state)
+        my_hard_cap = int(dyn.get("hard_cap", my_hard_cap))
 
         default_price = max(1, min(max(1, dyn["hard_cap"]), dyn["fair_value"])) if dyn["hard_cap"] > 0 else 1
         bid_price = int(
             st.number_input(
                 "Prezzo di chiusura / offerta attuale (cr)",
                 min_value=1,
-                max_value=max(1, rem_cred) if rem_cred > 0 else 1,
-                value=min(default_price, max(1, rem_cred) if rem_cred > 0 else 1),
+                max_value=bid_input_max,
+                value=min(default_price, bid_input_max),
                 step=1,
                 key="scratch_bid_price",
             )
@@ -222,13 +276,13 @@ def _render_scratch_auction_view(
 
         b1, b2, b3 = st.columns([1.4, 1.4, 1.0])
         with b1:
-            can_buy = rem_cred >= bid_price and counts_by_role.get(str(p_row["R"]), 0) < targets.get(str(p_row["R"]), 0)
+            can_buy = rem_cred >= bid_price and counts_by_role.get(focus_role, 0) < targets.get(focus_role, 0)
             if st.button("✅ Preso (salva)", key="scratch_buy_btn", type="primary", width="stretch", disabled=not can_buy):
                 new_state = record_scratch_pick(
                     state,
                     {
                         "nome": str(p_row["Nome"]),
-                        "ruolo": str(p_row["R"]),
+                        "ruolo": focus_role,
                         "squadra_serie_a": str(p_row.get("Squadra", "")),
                         "id_fantacalcio": int(p_row.get("Id", 0) or 0),
                     },
@@ -248,7 +302,7 @@ def _render_scratch_auction_view(
                 st.rerun()
         with b2:
             if st.button("⏭️ Lascia (salva)", key="scratch_pass_btn", width="stretch"):
-                new_state = record_scratch_pass(state, str(p_row["Nome"]), str(p_row["R"]))
+                new_state = record_scratch_pass(state, str(p_row["Nome"]), focus_role)
                 _persist_scratch_state(
                     new_state,
                     is_demo_mode=is_demo_mode,
@@ -281,6 +335,127 @@ def _render_scratch_auction_view(
                 )
                 st.toast("Ultima azione annullata.")
                 st.rerun()
+
+        # Azione rapida: Assegna ad Avversario
+        opp_infos = [
+            compute_opponent_hard_cap(o_entry, targets)
+            for o_entry in opps_map.values()
+            if isinstance(o_entry, dict)
+        ]
+        opp_infos.sort(
+            key=lambda x: (
+                0 if int(x["slots_left_by_role"].get(focus_role, 0)) > 0 else 1,
+                -int(x["hard_cap"]),
+                str(x["name"]),
+            )
+        )
+        if opp_infos:
+            opp_names_sorted = [str(o["name"]) for o in opp_infos]
+            opp_labels = {
+                str(o["name"]): (
+                    f"{o['name']} ({o['remaining_credits']} cr · {focus_role} rim. {o['slots_left_by_role'].get(focus_role, 0)})"
+                    if int(o["slots_left_by_role"].get(focus_role, 0)) > 0
+                    else f"{o['name']} ({o['remaining_credits']} cr · {focus_role} pieno)"
+                )
+                for o in opp_infos
+            }
+            opp_select_key = f"scratch_assign_opp_select_{called}_{focus_role}"
+            if st.session_state.get(opp_select_key) not in opp_names_sorted:
+                st.session_state[opp_select_key] = opp_names_sorted[0]
+            oa1, oa2 = st.columns([2.4, 1.4], vertical_alignment="bottom")
+            with oa1:
+                assigned_opp = st.selectbox(
+                    "🏷️ Assegna ad Avversario",
+                    options=opp_names_sorted,
+                    format_func=lambda nm: opp_labels.get(nm, nm),
+                    key=opp_select_key,
+                )
+            with oa2:
+                if st.button(
+                    "🏷️ Preso da Avversario",
+                    key="scratch_opp_buy_btn",
+                    width="stretch",
+                ):
+                    try:
+                        new_state = record_opponent_pick(
+                            state,
+                            opponent_name=str(assigned_opp),
+                            player_name=str(p_row["Nome"]),
+                            role=focus_role,
+                            club=str(p_row.get("Squadra", "")),
+                            price=bid_price,
+                        )
+                        _persist_scratch_state(
+                            new_state,
+                            is_demo_mode=is_demo_mode,
+                            ss_key=ss_key,
+                            state_path=state_path,
+                            roster_data=roster_data,
+                            active_team=active_team,
+                            roster_path=roster_path,
+                            on_rosters_changed=on_rosters_changed,
+                        )
+                        st.toast(f"{p_row['Nome']} assegnato a {assigned_opp} ({bid_price} cr).")
+                        st.rerun()
+                    except ValueError as exc:
+                        st.error(str(exc))
+
+    # Tabellone Avversari OLED
+    with st.expander("🏟️ Tabellone Avversari", expanded=True):
+        st.markdown(
+            build_opponents_table_html(state, focus_role=focus_role, my_hard_cap=my_hard_cap),
+            unsafe_allow_html=True,
+        )
+        st.caption(
+            f"Colonna **{focus_role}*** = slot rimasti nel ruolo del giocatore chiamato. "
+            "In rosso con `!` i rivali con Hard Cap superiore al tuo ancora aperti su quel reparto."
+        )
+        if opps_map:
+            with st.expander("✏️ Correggi crediti / rinomina avversario", expanded=False):
+                opp_keys = list(opps_map.keys())
+                ed1, ed2, ed3 = st.columns([1.4, 1.0, 1.3])
+                with ed1:
+                    edit_opp = st.selectbox("Avversario", options=opp_keys, key="scratch_edit_opp_name")
+                cur_opp_cr = int((opps_map.get(edit_opp) or {}).get("remaining_credits", 0) or 0)
+                with ed2:
+                    edit_credits = int(
+                        st.number_input(
+                            "Crediti residui",
+                            min_value=0,
+                            max_value=5000,
+                            value=max(0, cur_opp_cr),
+                            step=1,
+                            key=f"scratch_edit_opp_cr_{slugify_league_name(str(edit_opp))}",
+                        )
+                    )
+                with ed3:
+                    edit_new_name = st.text_input(
+                        "Nuovo nome (opz.)",
+                        value=str(edit_opp),
+                        key=f"scratch_edit_opp_lbl_{slugify_league_name(str(edit_opp))}",
+                    )
+                if st.button("Salva modifica avversario", key="scratch_save_opp_edit_btn"):
+                    try:
+                        new_state = update_opponent_credits_manual(
+                            state,
+                            opponent_name=str(edit_opp),
+                            new_credits=edit_credits,
+                            new_name=edit_new_name,
+                        )
+                        _persist_scratch_state(
+                            new_state,
+                            is_demo_mode=is_demo_mode,
+                            ss_key=ss_key,
+                            state_path=state_path,
+                            roster_data=roster_data,
+                            active_team=active_team,
+                            roster_path=roster_path,
+                            on_rosters_changed=on_rosters_changed,
+                        )
+                        st.toast("Avversario aggiornato!")
+                        st.rerun()
+                    except ValueError as exc:
+                        st.error(str(exc))
 
     with st.expander(f"La mia rosa presa finora ({len(picks)})", expanded=False):
         if not picks:
@@ -659,14 +834,18 @@ def render_tab_repair(
     )
 
     if is_scratch:
+        opp_names = [t for t in teams_available if t != active_team]
         if saved_state is None or saved_state.get("team_name") != active_team:
             saved_state = create_scratch_auction_state(
                 league_slug=slug,
                 team_name=active_team,
                 initial_budget=int(roster_data.get("budget_asta", 500) or 500),
                 n_teams=max(2, len(teams_available)),
+                opponent_names=opp_names,
             )
-            st.session_state[ss_key] = saved_state
+        else:
+            saved_state = ensure_opponents_initialized(saved_state, opponent_names=opp_names)
+        st.session_state[ss_key] = saved_state
         _render_scratch_auction_view(
             master_df=master_df,
             roster_data=roster_data,
