@@ -1624,21 +1624,30 @@ def render_tab_listone(
     changelog_path: Path | str | None = DEFAULT_CHANGELOG_PATH,
     is_demo_mode: bool = False,
     calendario_path: Path | str = DEFAULT_CALENDARIO_PATH,
+    only_view: str | None = None,
 ) -> None:
-    """Renderizza la Tab 1 OLED: Calciatori, Squadre, Allenatori, Confronto 1 vs 1."""
+    """Renderizza le viste Listone OLED: Calciatori, Squadre, Allenatori, Osservati, Confronto 1 vs 1.
+
+    Con `only_view` valorizzato (es. dalla navigazione v5.0) mostra direttamente quella vista
+    senza il selettore interno.
+    """
     view_players = "Calciatori"
     view_teams = "Squadre"
     view_coaches = "Allenatori"
     view_watchlists = "Osservati"
     view_compare = "Confronto 1 vs 1"
-    selected_view = st.radio(
-        "Vista Listone",
-        options=[view_players, view_teams, view_coaches, view_watchlists, view_compare],
-        index=0,
-        horizontal=True,
-        key="listone_view_mode",
-        label_visibility="collapsed",
-    )
+    all_views = [view_players, view_teams, view_coaches, view_watchlists, view_compare]
+    if only_view in all_views:
+        selected_view = str(only_view)
+    else:
+        selected_view = st.radio(
+            "Vista Listone",
+            options=all_views,
+            index=0,
+            horizontal=True,
+            key="listone_view_mode",
+            label_visibility="collapsed",
+        )
 
     work_df = master_df.copy()
     current_g = detect_current_matchday(work_df)

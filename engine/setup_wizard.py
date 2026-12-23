@@ -46,7 +46,7 @@ from engine.roster_importer import (
 logger = logging.getLogger(__name__)
 
 NON_ROSTER_JSON_NAMES: frozenset[str] = frozenset(
-    {"watchlists.json", "live_auction_state.json"}
+    {"watchlists.json", "live_auction_state.json", "user_profile.json"}
 )
 
 FORMAT_LABELS: dict[str, str] = {
@@ -383,14 +383,20 @@ def save_manual_quick_league(
     }
 
 
-def _list_valid_roster_jsons(rosters_dir: Path) -> list[Path]:
-    if not rosters_dir.exists():
+def list_league_files(rosters_dir: Path | str = DATA_ROSTERS_DIR) -> list[Path]:
+    """Elenca i JSON di lega validi escludendo file di servizio (watchlist, profilo, asta live)."""
+    base = Path(rosters_dir)
+    if not base.exists():
         return []
     return sorted(
         f
-        for f in rosters_dir.glob("*.json")
+        for f in base.glob("*.json")
         if not f.name.startswith(".") and f.name.lower() not in NON_ROSTER_JSON_NAMES
     )
+
+
+def _list_valid_roster_jsons(rosters_dir: Path) -> list[Path]:
+    return list_league_files(rosters_dir)
 
 
 def get_setup_status(data_dir: Path | str = PROJECT_ROOT / "data") -> dict[str, Any]:

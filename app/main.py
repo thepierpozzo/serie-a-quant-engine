@@ -1,12 +1,14 @@
-"""Dashboard interattiva Streamlit — Serie A Quant Engine (Classic)."""
+"""Dashboard interattiva Streamlit — Serie A Quant Engine (Classic) v5.0.
+
+Navigazione: Home Hub + barra fissa in basso a 4 tab (`Home`, `Scout`, `Rose`, `Cerca`),
+pannello `⚙️ Impostazioni` al posto della vecchia sidebar.
+"""
 
 from __future__ import annotations
 
 import datetime as dt
-import io
 import os
 import sys
-import time
 from pathlib import Path
 from typing import Any
 
@@ -18,26 +20,23 @@ if str(PROJECT_ROOT) not in sys.path:
 import pandas as pd
 import streamlit as st
 
+from app.app_context import NAV_TABS, AppContext, render_bottom_nav
+from app.session_profile import load_profile
+from app.settings_panel import render_settings
 from app.setup_wizard_ui import render_setup_wizard
-from app.tab_advisor import render_tab_advisor
-from app.tab_injuries import render_tab_injuries
-from app.tab_lineup import render_tab_lineup
-from app.tab_listone import render_tab_listone
-from app.tab_repair import render_tab_repair
-from app.tab_rosters import render_tab_rosters
-from app.tab_trades import render_tab_trades
-from app.ui_theme import inject_custom_css, render_hero_header, render_pill_strip
+from app.tab_home import render_home
+from app.tab_rose import render_tab_rose
+from app.tab_scout import render_tab_scout
+from app.tab_search import render_tab_search
+from app.ui_theme import inject_custom_css
 from engine.ingestion import (
     DATA_PROCESSED_DIR,
     DATA_ROSTERS_DIR,
-    DEFAULT_LISTONE_PATH,
-    DEFAULT_VOTI_DIR,
 )
 from engine.injuries import DEFAULT_INFORTUNI_PATH, STATO_DISPONIBILE
 from engine.lineup_optimizer import (
     compute_league_department_summary,
     extract_team_player_names,
-    list_roster_files,
     load_roster_file,
 )
 from engine.listone_changelog import DEFAULT_CHANGELOG_PATH
@@ -48,15 +47,8 @@ from engine.metrics import (
     recompute_metrics_after_penalty_update,
 )
 from engine.penalties import DEFAULT_RIGORISTI_PATH
-from engine.roster_importer import (
-    diff_rosters,
-    parse_rosters_excel,
-    save_rosters_with_backup,
-)
-from engine.setup_wizard import (
-    resolve_voti_giornata_number,
-    run_weekly_pipeline_in_app,
-)
+from engine.setup_wizard import list_league_files
+from engine.user_profile import get_top_used_leagues
 from scripts.generate_demo_data import (
     DEMO_CALENDARIO_PATH,
     DEMO_CHANGELOG_PATH,
@@ -69,23 +61,35 @@ from scripts.generate_demo_data import (
 
 DATA_DIR: Path = PROJECT_ROOT / "data"
 MASTER_PARQUET_PATH: Path = DATA_PROCESSED_DIR / "master_listone.parquet"
-APP_VERSION: str = "v4.2"
+APP_VERSION: str = "v5.0"
+DEFAULT_MANAGER_NAME: str = "Fantallenatore"
+
+
+def _env_force_demo() -> bool:
+    return os.environ.get("QUANT_DEMO_MODE", "").strip().lower() in ("1", "true", "yes")
+
+
+def _session_demo_mode() -> bool:
+    """True se l'utente è rientrato in Demo Mode dalle Impostazioni durante la sessione."""
+    try:
+        return bool(st.session_state.get("session_demo_mode", False))
+    except Exception:
+        return False
 
 
 def _can_save_first_live_league(is_demo_mode: bool) -> bool:
     """True solo quando l'app è in Demo Mode automatico perché `data/rosters/` è vuota ma `master_listone.parquet` esiste."""
     if not is_demo_mode:
         return False
-    force_demo = os.environ.get("QUANT_DEMO_MODE", "").strip().lower() in ("1", "true", "yes")
-    if force_demo:
+    if _env_force_demo():
         return False
-    return bool(MASTER_PARQUET_PATH.exists() and not list_roster_files(DATA_ROSTERS_DIR))
+    return bool(MASTER_PARQUET_PATH.exists() and not list_league_files(DATA_ROSTERS_DIR))
 
 
 def _resolve_runtime_paths() -> tuple[Path, list[Path], Path, bool]:
     """Risolve i percorsi dati: locali se presenti, altrimenti fallback automatico in Demo Mode."""
-    force_demo = os.environ.get("QUANT_DEMO_MODE", "").strip().lower() in ("1", "true", "yes")
-    local_rosters = list_roster_files(DATA_ROSTERS_DIR)
+    force_demo = _env_force_demo() or _session_demo_mode()
+    local_rosters = list_league_files(DATA_ROSTERS_DIR)
     if not force_demo and MASTER_PARQUET_PATH.exists() and local_rosters:
         return MASTER_PARQUET_PATH, local_rosters, DEFAULT_CALENDARIO_PATH, False
 
@@ -188,13 +192,32 @@ def _count_fia_coverage(master_df: pd.DataFrame) -> tuple[int, int, int]:
     return teams_active, total_teams, players_active
 
 
-def _resolve_voti_filename(uploaded_name: str, raw_bytes: bytes) -> str:
-    """Determina il nome file `gXX.xlsx` dal nome file caricato o dall'intestazione Excel."""
-    g_num = resolve_voti_giornata_number(uploaded_name, raw_bytes)
-    if g_num is not None:
-        return f"g{g_num:02d}.xlsx"
-    safe_name = Path(uploaded_name).name
-    return safe_name if safe_name.lower().endswith(".xlsx") else f"{safe_name}.xlsx"
+def _collect_league_cards(
+    roster_files: list[Path],
+    active_stem: str,
+    active_roster_data: dict[str, Any],
+) -> list[dict[str, Any]]:
+    """Costruisce i dati delle card `Le tue rose` (lega, squadra utente, n. giocatori)."""
+    cards: list[dict[str, Any]] = []
+    for f in roster_files:
+        try:
+            data = active_roster_data if f.stem == active_stem else _load_roster_cached(str(f), f.stat().st_mtime)
+            rose = data.get("rose", {}) or {}
+            team = str(data.get("squadra_utente") or (next(iter(rose), "") if rose else ""))
+            players = len(rose.get(team, []) or [])
+            league_name = str(data.get("nome_lega") or data.get("league_name") or f.stem)
+        except Exception:
+            continue
+        cards.append(
+            {
+                "stem": f.stem,
+                "league_name": league_name,
+                "team": team,
+                "players": players,
+                "is_active": f.stem == active_stem,
+            }
+        )
+    return cards
 
 
 def main() -> None:
@@ -202,14 +225,12 @@ def main() -> None:
         page_title=f"Serie A Quant Engine {APP_VERSION} — Classic",
         page_icon="⚽",
         layout="wide",
-        initial_sidebar_state="expanded",
+        initial_sidebar_state="collapsed",
     )
     inject_custom_css()
 
-    force_demo_env = os.environ.get("QUANT_DEMO_MODE", "").strip().lower() in ("1", "true", "yes")
-    is_ready_for_live = bool(
-        MASTER_PARQUET_PATH.exists() and bool(list_roster_files(DATA_ROSTERS_DIR))
-    )
+    force_demo_env = _env_force_demo()
+    is_ready_for_live = bool(MASTER_PARQUET_PATH.exists() and bool(list_league_files(DATA_ROSTERS_DIR)))
     opened_from_dashboard = bool(st.session_state.get("open_setup_wizard", False))
     auto_first_launch_wizard = (
         not force_demo_env
@@ -226,71 +247,9 @@ def main() -> None:
         return
 
     active_parquet_path, roster_files, active_cal_path, is_demo_mode = _resolve_runtime_paths()
-
-    # Sidebar: sezione Sorgenti Dati
-    with st.sidebar:
-        st.markdown('<div class="q-sidebar-section">Sorgenti Dati</div>', unsafe_allow_html=True)
-        if is_demo_mode:
-            st.info("**Demo Mode — Synthetic Dataset**")
-        listone_source_slot = st.container()
-
-        if st.button(
-            "Configurazione & Carica File",
-            key="sidebar_open_wizard_btn",
-            width="stretch",
-        ):
-            st.session_state["open_setup_wizard"] = True
-            st.rerun()
-
-        refresh_btn = st.button(
-            "Aggiorna Dataset Settimanale",
-            type="secondary" if is_demo_mode else "primary",
-            key="sidebar_refresh_btn",
-            disabled=is_demo_mode,
-            width="stretch",
-        )
-        if refresh_btn and not is_demo_mode:
-            with st.spinner("Aggiornamento dataset in corso..."):
-                run_weekly_pipeline_in_app(data_dir=DATA_DIR)
-                _clear_all_caches()
-            st.success("Dataset aggiornato con successo!")
-
-        with st.expander("Carica nuovi Excel settimanali", expanded=False):
-            up_listone = st.file_uploader(
-                "Listone (Fantacalcio.it / FantaMaster — listone_corrente.xlsx)",
-                type=["xlsx"],
-                key="upload_listone_xlsx",
-            )
-            up_voti = st.file_uploader(
-                "Voti Giornata (es. g14.xlsx)",
-                type=["xlsx"],
-                accept_multiple_files=True,
-                key="upload_voti_xlsx",
-            )
-            if st.button(
-                "Salva e Aggiorna Tutto",
-                key="upload_save_refresh_btn",
-                disabled=(up_listone is None and not up_voti),
-                width="stretch",
-            ):
-                saved_files: list[str] = []
-                if up_listone is not None:
-                    DEFAULT_LISTONE_PATH.parent.mkdir(parents=True, exist_ok=True)
-                    DEFAULT_LISTONE_PATH.write_bytes(up_listone.getvalue())
-                    saved_files.append(DEFAULT_LISTONE_PATH.name)
-                if up_voti:
-                    DEFAULT_VOTI_DIR.mkdir(parents=True, exist_ok=True)
-                    for vf in up_voti:
-                        raw_b = vf.getvalue()
-                        target_name = _resolve_voti_filename(vf.name, raw_b)
-                        (DEFAULT_VOTI_DIR / target_name).write_bytes(raw_b)
-                        saved_files.append(f"voti_giornate/{target_name}")
-                with st.spinner("Salvataggio e ricalcolo pipeline in corso..."):
-                    run_weekly_pipeline_in_app(data_dir=DATA_DIR)
-                    _clear_all_caches()
-                st.success("Aggiornato con: " + ", ".join(saved_files))
-
-        rosters_upload_slot = st.container()
+    profile_path = DATA_ROSTERS_DIR / "user_profile.json"
+    profile = load_profile(is_demo_mode, profile_path)
+    manager_name = str(profile.get("manager_name") or "").strip() or DEFAULT_MANAGER_NAME
 
     parquet_mtime = active_parquet_path.stat().st_mtime
     master_df = _load_master_listone(str(active_parquet_path), parquet_mtime)
@@ -317,220 +276,101 @@ def main() -> None:
         )
         demo_mutated = True
 
-    adv_source = _detect_advanced_source(master_df)
-    listone_source = _detect_listone_source(master_df)
-    listone_badge_label = "Listone: FantaMaster" if listone_source == "fantamaster" else "Listone: Fantacalcio.it"
-    listone_badge_tone = "purple" if listone_source == "fantamaster" else "emerald"
-    with listone_source_slot:
-        render_pill_strip([(listone_badge_label, listone_badge_tone)])
-    last_updated_str = dt.datetime.fromtimestamp(parquet_mtime).strftime("%d/%m/%Y %H:%M")
-
     if not roster_files:
         st.error("Nessun file lega disponibile né in `data/rosters/` né in `data/demo/`.")
         return
 
-    with st.sidebar:
-        st.markdown('<div class="q-sidebar-section">Stato Lega</div>', unsafe_allow_html=True)
-        league_labels = {f.stem: f for f in roster_files}
-        pending_league = st.session_state.pop("pending_league_select", None)
-        if pending_league and pending_league in league_labels:
-            st.session_state["sidebar_league_select"] = pending_league
-        elif (
-            "sidebar_league_select" in st.session_state
-            and st.session_state["sidebar_league_select"] not in league_labels
-        ):
-            st.session_state["sidebar_league_select"] = next(iter(league_labels.keys()))
+    # Lega attiva persistente (senza widget di sidebar)
+    league_labels = {f.stem: f for f in roster_files}
+    pending_league = st.session_state.pop("pending_league_select", None)
+    if pending_league and pending_league in league_labels:
+        st.session_state["active_league_stem"] = pending_league
+    selected_league_stem = st.session_state.get("active_league_stem")
+    if selected_league_stem not in league_labels:
+        top = get_top_used_leagues(list(league_labels.keys()), profile, limit=1)
+        selected_league_stem = top[0] if top else next(iter(league_labels.keys()))
+        st.session_state["active_league_stem"] = selected_league_stem
 
-        pending_toast = st.session_state.pop("pending_league_toast", None)
-        if pending_toast:
-            st.toast(pending_toast)
+    pending_toast = st.session_state.pop("pending_league_toast", None)
+    if pending_toast:
+        st.toast(pending_toast)
 
-        selected_league_stem = st.selectbox(
-            "Lega attiva",
-            options=list(league_labels.keys()),
-            index=0,
-            key="sidebar_league_select",
+    selected_roster_path = league_labels[selected_league_stem]
+    roster_mtime = selected_roster_path.stat().st_mtime
+    roster_data = _load_roster_cached(str(selected_roster_path), roster_mtime)
+    if is_demo_mode and st.session_state.get("demo_roster_override") is not None:
+        roster_data = st.session_state["demo_roster_override"]
+        demo_mutated = True
+
+    teams_available = list(roster_data.get("rose", {}).keys())
+    default_team = roster_data.get("squadra_utente")
+    default_team = default_team if default_team in teams_available else (teams_available[0] if teams_available else "")
+    team_map = dict(st.session_state.get("active_team_map", {}))
+    if st.session_state.pop("pending_team_reset", False):
+        team_map.pop(selected_league_stem, None)
+    active_team = team_map.get(selected_league_stem)
+    if active_team not in teams_available:
+        active_team = default_team
+    team_map[selected_league_stem] = active_team
+    st.session_state["active_team_map"] = team_map
+
+    mod_map = dict(st.session_state.get("mod_difesa_map", {}))
+    modificatore_difesa = bool(mod_map.get(selected_league_stem, roster_data.get("modificatore_difesa", True)))
+
+    # Statistiche di stato (Impostazioni)
+    adv_source = _detect_advanced_source(master_df)
+    listone_source = _detect_listone_source(master_df)
+    listone_badge_label = "Listone: FantaMaster" if listone_source == "fantamaster" else "Listone: Fantacalcio.it"
+    last_updated_str = dt.datetime.fromtimestamp(parquet_mtime).strftime("%d/%m/%Y %H:%M")
+
+    source_badges = {
+        "understat": "🟢 Understat Live (xG/xA)",
+        "fotmob_live": "🟢 FotMob Live (xG/xA)",
+        "fotmob_cache": "🟢 FotMob Cache (xG/xA)",
+        "fbref": "🔵 FBref CSV (Piano B xG/xA)",
+        "demo_synthetic": "🧪 Demo Synthetic (xG/xA)",
+        "fallback": "🟡 Fallback (Shrinkage)",
+    }
+    us_badge = source_badges.get(adv_source, f"🟡 {adv_source}")
+    matched_active, active_total, matched_total = _count_advanced_matches(master_df)
+    match_line = (
+        f"\n- **Match xG/xA**: `{matched_active}/{active_total}` PV≥1 (`{matched_total}` tot)"
+        if adv_source != "fallback"
+        else ""
+    )
+    fia_teams, total_teams, fia_players = _count_fia_coverage(master_df)
+    fia_badge = (
+        f"🟢 Attivo (`{fia_teams}/{total_teams}` tecnici, `{fia_players}/{len(master_df)}` gioc.)"
+        if fia_players > 0
+        else "🟡 Inattivo (`0.0`)"
+    )
+    cal_meta = get_calendario_metadata(calendario_path=active_cal_path)
+    cal_badge = (
+        f"📅 Giornata `{cal_meta['giornata']}` ({cal_meta['fonte']})"
+        if cal_meta["disponibile"] and cal_meta["giornata"] is not None
+        else "⚪ Non caricato"
+    )
+    pipeline_details_md = (
+        f"- **Formato Listone**: {listone_badge_label}\n"
+        f"- **Sorgente xG/xA**: {us_badge}{match_line}\n"
+        f"- **FIA Allenatori**: {fia_badge}\n"
+        f"- **Calendario Matchup**: {cal_badge}\n"
+        f"- **Ultimo aggiornamento**: `{last_updated_str}`"
+    )
+    inj_unav_total = (
+        int((master_df["stato_infermeria"].astype(str) != STATO_DISPONIBILE).sum())
+        if "stato_infermeria" in master_df.columns
+        else 0
+    )
+    my_unav_cnt = 0
+    if "stato_infermeria" in master_df.columns:
+        my_names_l = {n.strip().lower() for n in extract_team_player_names(roster_data, active_team)}
+        my_unav_cnt = int(
+            (
+                master_df["Nome"].astype(str).str.strip().str.lower().isin(my_names_l)
+                & (master_df["stato_infermeria"].astype(str) != STATO_DISPONIBILE)
+            ).sum()
         )
-        selected_roster_path = league_labels[selected_league_stem]
-        roster_mtime = selected_roster_path.stat().st_mtime
-        roster_data = _load_roster_cached(str(selected_roster_path), roster_mtime)
-        if is_demo_mode and st.session_state.get("demo_roster_override") is not None:
-            roster_data = st.session_state["demo_roster_override"]
-            demo_mutated = True
-
-        with rosters_upload_slot:
-            with st.expander("Aggiorna Rose da Excel", expanded=False):
-                up_rosters_xlsx = st.file_uploader(
-                    "Carica Excel Rose (.xlsx)",
-                    type=["xlsx", "xls"],
-                    key="upload_rosters_excel",
-                )
-                if up_rosters_xlsx is not None:
-                    try:
-                        parsed_rosters = parse_rosters_excel(
-                            excel_source=io.BytesIO(up_rosters_xlsx.getvalue()),
-                            master_df=master_df,
-                            existing_rosters=roster_data,
-                        )
-                        roster_diff = diff_rosters(roster_data, parsed_rosters)
-                        n_chg = int(roster_diff["total_changes"])
-                        if n_chg == 0:
-                            st.info("Nessuna modifica rilevata rispetto alle rose attuali.")
-                        else:
-                            st.success(f"Rilevate **{n_chg}** variazioni:")
-                            preview_lines = roster_diff["summary_lines"][:10]
-                            if preview_lines:
-                                st.markdown("\n".join(f"- {ln}" for ln in preview_lines))
-                            if len(roster_diff["summary_lines"]) > 10:
-                                st.caption(f"...e altre {len(roster_diff['summary_lines']) - 10} modifiche.")
-
-                        if st.button(
-                            "Applica Aggiornamento Rose",
-                            type="primary",
-                            key="apply_roster_update_btn",
-                            width="stretch",
-                        ):
-                            if is_demo_mode:
-                                st.session_state["demo_roster_override"] = parsed_rosters
-                                st.toast("Rose aggiornate nella sessione Demo.")
-                                st.rerun()
-                            else:
-                                max_old_xls_ts = 0.0
-                                for cand_dir in (DATA_ROSTERS_DIR, DEFAULT_LISTONE_PATH.parent):
-                                    if cand_dir.exists():
-                                        for xf in cand_dir.iterdir():
-                                            if xf.is_file() and xf.suffix.lower() in (".xlsx", ".xls"):
-                                                max_old_xls_ts = max(max_old_xls_ts, xf.stat().st_mtime)
-                                parsed_rosters["source_updated_at"] = round(
-                                    max(time.time(), max_old_xls_ts + 3.0),
-                                    3,
-                                )
-                                parsed_rosters["source_filename"] = str(up_rosters_xlsx.name)
-                                _, bak_p = save_rosters_with_backup(
-                                    parsed_rosters,
-                                    target_path=selected_roster_path,
-                                )
-                                _clear_all_caches()
-                                st.toast(
-                                    f"Rose salvate in {selected_roster_path.name}"
-                                    + (f" (backup: {bak_p.name})" if bak_p else "")
-                                )
-                                st.rerun()
-                    except Exception as exc:
-                        st.error(f"Errore parsing Excel rose: {exc}")
-
-        teams_available = list(roster_data.get("rose", {}).keys())
-        default_team = roster_data.get("squadra_utente")
-        default_team_idx = teams_available.index(default_team) if default_team in teams_available else 0
-        team_select_key = f"sidebar_team_select_{selected_league_stem}"
-        pending_team_reset = st.session_state.pop("pending_team_reset", False)
-        if teams_available and (
-            pending_team_reset
-            or (
-                team_select_key in st.session_state
-                and st.session_state[team_select_key] not in teams_available
-            )
-        ):
-            st.session_state[team_select_key] = teams_available[default_team_idx]
-        active_team = st.selectbox(
-            "Squadra attiva",
-            options=teams_available,
-            index=default_team_idx,
-            key=team_select_key,
-        )
-
-        modificatore_difesa = st.toggle(
-            "Modificatore Difesa",
-            value=bool(roster_data.get("modificatore_difesa", True)),
-            key=f"sidebar_mod_difesa_{selected_league_stem}",
-        )
-
-        source_badges = {
-            "understat": "🟢 Understat Live (xG/xA)",
-            "fotmob_live": "🟢 FotMob Live (xG/xA)",
-            "fotmob_cache": "🟢 FotMob Cache (xG/xA)",
-            "fbref": "🔵 FBref CSV (Piano B xG/xA)",
-            "demo_synthetic": "🧪 Demo Synthetic (xG/xA)",
-            "fallback": "🟡 Fallback (Shrinkage)",
-        }
-        us_badge = source_badges.get(adv_source, f"🟡 {adv_source}")
-        matched_active, active_total, matched_total = _count_advanced_matches(master_df)
-        match_line = (
-            f"\n- **Match xG/xA**: `{matched_active}/{active_total}` PV≥1 (`{matched_total}` tot)"
-            if adv_source != "fallback"
-            else ""
-        )
-        fia_teams, total_teams, fia_players = _count_fia_coverage(master_df)
-        fia_badge = (
-            f"🟢 Attivo (`{fia_teams}/{total_teams}` tecnici, `{fia_players}/{len(master_df)}` gioc.)"
-            if fia_players > 0
-            else "🟡 Inattivo (`0.0`)"
-        )
-        cal_meta = get_calendario_metadata(calendario_path=active_cal_path)
-        cal_badge = (
-            f"📅 Giornata `{cal_meta['giornata']}` ({cal_meta['fonte']})"
-            if cal_meta["disponibile"] and cal_meta["giornata"] is not None
-            else "⚪ Non caricato"
-        )
-        inj_unav_total = (
-            int((master_df["stato_infermeria"].astype(str) != STATO_DISPONIBILE).sum())
-            if "stato_infermeria" in master_df.columns
-            else 0
-        )
-
-        my_unav_cnt = 0
-        if "stato_infermeria" in master_df.columns:
-            my_names_l = {n.strip().lower() for n in extract_team_player_names(roster_data, active_team)}
-            my_unav_cnt = int(
-                (
-                    master_df["Nome"].astype(str).str.strip().str.lower().isin(my_names_l)
-                    & (master_df["stato_infermeria"].astype(str) != STATO_DISPONIBILE)
-                ).sum()
-            )
-
-        st.markdown(
-            f"""
-<div class="q-sidebar-stats">
-  <div class="q-sidebar-stat-row">
-    <span>Giornata corrente</span>
-    <span class="q-sidebar-stat-val">G = {current_g} / 38</span>
-  </div>
-  <div class="q-sidebar-stat-row">
-    <span>Infermeria Serie A</span>
-    <span class="q-sidebar-stat-val">{inj_unav_total} ({my_unav_cnt} in rosa)</span>
-  </div>
-  <div class="q-sidebar-stat-row">
-    <span>Listone attivo</span>
-    <span class="q-sidebar-stat-val">{len(master_df)} gioc.</span>
-  </div>
-  <div class="q-sidebar-stat-row">
-    <span>Versione</span>
-    <span class="q-sidebar-stat-val">{APP_VERSION}</span>
-  </div>
-</div>
-            """,
-            unsafe_allow_html=True,
-        )
-
-        with st.expander("Dettagli Pipeline & Cache", expanded=False):
-            st.markdown(
-                f"- **Formato Listone**: {listone_badge_label}\n"
-                f"- **Sorgente xG/xA**: {us_badge}{match_line}\n"
-                f"- **FIA Allenatori**: {fia_badge}\n"
-                f"- **Calendario Matchup**: {cal_badge}\n"
-                f"- **Ultimo aggiornamento**: `{last_updated_str}`"
-            )
-
-        st.markdown('<div class="q-sidebar-section">Guida Rapida</div>', unsafe_allow_html=True)
-        with st.expander("Legenda Badge & Indicatori", expanded=False):
-            st.markdown(
-                "- 🎯 **Rigorista**: 1° rigorista designato (impatto `xFM`)\n"
-                "- 🟨 **Diffidato**: 4° giallo, a rischio squalifica\n"
-                "- 🏥 **Infermeria**: infortunato / squalificato / in dubbio\n"
-                "- **© / VC**: Capitano e Vicecapitano (opzionale)\n"
-                "- 🔄 **Switch**: sostituzione automatica pre-match (opzionale)\n"
-                "- **Under/Over < 0**: Buy-Low (rende meno degli `xG/xA`)"
-            )
 
     if demo_mutated:
         league_summary = compute_league_department_summary(
@@ -547,110 +387,55 @@ def main() -> None:
             modificatore_difesa=modificatore_difesa,
         )
 
-    next_g = min(int(current_g) + 1, 38)
-    render_hero_header(
-        title="Serie A Quant Engine",
-        subtitle="Bayesian Projections, Stochastic Lineup Optimization & Market Analytics",
-        matchday_label=f"G{current_g} -> G{next_g}",
-        is_demo=is_demo_mode,
-        extra_badges=[
-            APP_VERSION,
-            active_team,
-            f"Mod. {'ON' if modificatore_difesa else 'OFF'}",
-            f"Infermeria: {my_unav_cnt}",
-        ],
+    ctx = AppContext(
+        master_df=master_df,
+        roster_data=roster_data,
+        roster_files=roster_files,
+        selected_roster_path=selected_roster_path,
+        league_stem=selected_league_stem,
+        active_team=active_team,
+        modificatore_difesa=modificatore_difesa,
+        league_summary=league_summary,
+        parquet_path=active_parquet_path,
+        calendario_path=active_cal_path,
+        infortuni_path=active_infortuni_path,
+        rigoristi_path=active_rigoristi_path,
+        changelog_path=active_changelog_path,
+        is_demo_mode=is_demo_mode,
+        force_demo_env=force_demo_env,
+        current_g=int(current_g),
+        inj_unav_total=inj_unav_total,
+        my_unav_cnt=my_unav_cnt,
+        listone_badge_label=listone_badge_label,
+        pipeline_details_md=pipeline_details_md,
+        clear_caches=_clear_all_caches,
+        version=APP_VERSION,
+        data_dir=DATA_DIR,
+        leagues=_collect_league_cards(roster_files, selected_league_stem, roster_data),
+        manager_name=manager_name,
+        profile=profile,
+        can_save_first_live_league=_can_save_first_live_league(is_demo_mode),
     )
 
-    tab1, tab2, tab3, tab4, tab5, tab6, tab7 = st.tabs(
-        [
-            "Listone",
-            "Rose",
-            "Formazione & MC",
-            "Scambi",
-            "Riparazione",
-            "Infermeria",
-            "Consigli",
-        ]
-    )
+    nav = st.session_state.get("nav_tab", "Home")
+    if nav not in NAV_TABS:
+        nav = "Home"
+    show_settings = bool(st.session_state.get("show_settings", False))
 
-    with tab1:
-        render_tab_listone(
-            master_df=master_df,
-            all_rostered_names=league_summary["all_rostered_names"],
-            default_budget=int(roster_data.get("budget_asta", 500)),
-            changelog_path=active_changelog_path,
-            is_demo_mode=is_demo_mode,
-            calendario_path=active_cal_path,
-        )
+    view_slot = st.empty()
+    with view_slot.container(key=f"app_view_{'settings' if show_settings else nav.lower()}"):
+        if show_settings:
+            render_settings(ctx, ready_for_live=is_ready_for_live)
+        elif nav == "Scout":
+            render_tab_scout(ctx)
+        elif nav == "Rose":
+            render_tab_rose(ctx)
+        elif nav == "Cerca":
+            render_tab_search(ctx)
+        else:
+            render_home(ctx)
 
-    with tab2:
-        render_tab_rosters(
-            master_df=master_df,
-            roster_data=roster_data,
-            roster_path=selected_roster_path,
-            active_team=active_team,
-            league_summary=league_summary,
-            on_rosters_changed=_clear_all_caches,
-            is_demo_mode=is_demo_mode,
-            all_roster_files=roster_files,
-            can_save_first_live_league=_can_save_first_live_league(is_demo_mode),
-        )
-
-    with tab3:
-        render_tab_lineup(
-            master_df=master_df,
-            roster_data=roster_data,
-            active_team=active_team,
-            modificatore_difesa=modificatore_difesa,
-            calendario_path=active_cal_path,
-            is_demo_mode=is_demo_mode,
-        )
-
-    with tab4:
-        render_tab_trades(
-            master_df=master_df,
-            roster_data=roster_data,
-            active_team=active_team,
-            modificatore_difesa=modificatore_difesa,
-            calendario_path=active_cal_path,
-            roster_path=selected_roster_path,
-            is_demo_mode=is_demo_mode,
-            on_rosters_changed=_clear_all_caches,
-        )
-
-    with tab5:
-        render_tab_repair(
-            master_df=master_df,
-            roster_data=roster_data,
-            active_team=active_team,
-            is_demo_mode=is_demo_mode,
-            calendario_path=active_cal_path,
-        )
-
-    with tab6:
-        render_tab_injuries(
-            master_df=master_df,
-            roster_data=roster_data,
-            active_team=active_team,
-            all_rostered_names=league_summary["all_rostered_names"],
-            infortuni_path=active_infortuni_path,
-            parquet_path=None if is_demo_mode else active_parquet_path,
-            is_demo_mode=is_demo_mode,
-            on_data_updated=_clear_all_caches,
-        )
-
-    with tab7:
-        render_tab_advisor(
-            master_df=master_df,
-            roster_data=roster_data,
-            active_team=active_team,
-            modificatore_difesa=modificatore_difesa,
-            calendario_path=active_cal_path,
-            rigoristi_path=active_rigoristi_path,
-            parquet_path=None if is_demo_mode else active_parquet_path,
-            is_demo_mode=is_demo_mode,
-            on_data_updated=_clear_all_caches,
-        )
+    render_bottom_nav()
 
 
 if __name__ == "__main__":

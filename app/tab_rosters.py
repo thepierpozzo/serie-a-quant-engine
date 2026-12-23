@@ -730,21 +730,29 @@ def render_tab_rosters(
     is_demo_mode: bool = False,
     all_roster_files: list[Path] | None = None,
     can_save_first_live_league: bool = False,
+    forced_view: str | None = None,
 ) -> None:
-    """Renderizza la Tab 2: reparti rosa attiva, radar lega, gestione multi-rosa e compositore manuale."""
+    """Renderizza reparti rosa attiva, radar lega, gestione multi-rosa e compositore manuale.
+
+    Con `forced_view` (`"overview"` | `"builder"`) la vista è scelta dalla navigazione v5.0
+    e il selettore interno non viene mostrato.
+    """
     view_overview = "📊 Analisi Rose & Multi-Rosa"
     view_builder = "🛠️ Componi Lega Manualmente"
-    pending_view = st.session_state.pop("pending_rosters_view", None)
-    if pending_view in (view_overview, view_builder):
-        st.session_state["rosters_view_mode"] = pending_view
-    selected_view = st.radio(
-        "Vista Rose",
-        options=[view_overview, view_builder],
-        index=0,
-        horizontal=True,
-        key="rosters_view_mode",
-        label_visibility="collapsed",
-    )
+    if forced_view in ("overview", "builder"):
+        selected_view = view_overview if forced_view == "overview" else view_builder
+    else:
+        pending_view = st.session_state.pop("pending_rosters_view", None)
+        if pending_view in (view_overview, view_builder):
+            st.session_state["rosters_view_mode"] = pending_view
+        selected_view = st.radio(
+            "Vista Rose",
+            options=[view_overview, view_builder],
+            index=0,
+            horizontal=True,
+            key="rosters_view_mode",
+            label_visibility="collapsed",
+        )
 
     if selected_view == view_overview:
         _render_roster_overview(

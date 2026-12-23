@@ -1726,6 +1726,296 @@ hr {
         grid-template-columns: 1fr;
     }
 }
+
+/* ============ v5.0 — App shell: niente sidebar, Home Hub, Bottom Nav ============ */
+header[data-testid="stHeader"] {
+    display: none !important;
+}
+section[data-testid="stSidebar"],
+[data-testid="stSidebar"],
+[data-testid="stSidebarCollapsedControl"],
+[data-testid="collapsedControl"],
+[data-testid="stSidebarCollapseButton"] {
+    display: none !important;
+}
+.block-container {
+    padding-top: 1.35rem !important;
+    padding-bottom: 112px !important;
+    max-width: 1180px;
+}
+
+/* Bottom navigation fissa */
+.st-key-bottom_nav_bar {
+    position: fixed !important;
+    bottom: 0;
+    left: 0;
+    right: 0;
+    z-index: 999;
+    background: rgba(5, 6, 8, 0.97);
+    border-top: 1px solid rgba(255, 255, 255, 0.10);
+    padding: 0.42rem 0.9rem calc(0.42rem + env(safe-area-inset-bottom, 0px)) 0.9rem;
+    backdrop-filter: blur(10px);
+}
+.st-key-bottom_nav_bar [data-testid="stHorizontalBlock"] {
+    max-width: 640px;
+    margin: 0 auto;
+    gap: 0.35rem;
+}
+.st-key-bottom_nav_bar .stButton > button:not([kind="primary"]) {
+    width: 100%;
+    min-height: 48px;
+    border: 1px solid transparent !important;
+    border-radius: 14px !important;
+    background: transparent !important;
+    color: #8B92A0 !important;
+    font-size: 0.74rem !important;
+    font-weight: 600 !important;
+    box-shadow: none !important;
+}
+.st-key-bottom_nav_bar .stButton > button p {
+    font-size: 0.74rem !important;
+    font-weight: 600 !important;
+    color: inherit !important;
+}
+.st-key-bottom_nav_bar .stButton > button:not([kind="primary"]):hover {
+    color: #E5E7EB !important;
+    background: rgba(255, 255, 255, 0.05) !important;
+    border-color: rgba(255, 255, 255, 0.08) !important;
+}
+.st-key-bottom_nav_bar .stButton > button[kind="primary"] {
+    width: 100%;
+    min-height: 48px;
+    border-radius: 14px !important;
+    background: #171A21 !important;
+    color: #FFFFFF !important;
+    border: 1px solid rgba(255, 255, 255, 0.22) !important;
+    font-size: 0.74rem !important;
+    font-weight: 700 !important;
+    box-shadow: none !important;
+}
+
+/* Home header */
+.q-home-header {
+    display: flex;
+    align-items: center;
+    gap: 0.85rem;
+    padding: 0.25rem 0;
+}
+.q-home-avatar {
+    width: 52px;
+    height: 52px;
+    border-radius: 999px;
+    background: #171A21;
+    border: 1px solid rgba(255, 255, 255, 0.20);
+    color: #FFFFFF;
+    font-size: 1.25rem;
+    font-weight: 800;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+}
+.q-home-name {
+    font-size: 1.45rem;
+    font-weight: 800;
+    color: #FFFFFF;
+    letter-spacing: -0.02em;
+    line-height: 1.15;
+}
+.q-home-sub {
+    display: inline-block;
+    margin-top: 0.22rem;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.70rem;
+    font-weight: 600;
+    color: #8B92A0;
+    background: #111318;
+    border: 1px solid rgba(255, 255, 255, 0.10);
+    border-radius: 999px;
+    padding: 0.14rem 0.58rem;
+}
+.st-key-home_settings_btn .stButton > button {
+    width: 46px;
+    height: 46px;
+    min-height: 46px;
+    padding: 0;
+    border-radius: 999px !important;
+    background: #111318 !important;
+    border: 1px solid rgba(255, 255, 255, 0.14) !important;
+    color: #FFFFFF !important;
+    font-size: 1.15rem;
+    float: right;
+}
+.st-key-home_settings_btn .stButton > button:hover {
+    background: #171A21 !important;
+    border-color: rgba(255, 255, 255, 0.28) !important;
+}
+
+/* Citazione del giorno */
+.q-quote {
+    background: #0F1115;
+    border: 1px solid #1E222A;
+    border-left: 3px solid rgba(255, 255, 255, 0.35);
+    border-radius: 12px;
+    padding: 0.72rem 1rem;
+    margin: 0.55rem 0 1.0rem 0;
+}
+.q-quote-text {
+    font-size: 0.94rem;
+    font-style: italic;
+    color: #E5E7EB;
+    line-height: 1.42;
+}
+.q-quote-author {
+    margin-top: 0.28rem;
+    font-size: 0.74rem;
+    font-weight: 600;
+    color: #8B92A0;
+    letter-spacing: 0.03em;
+}
+
+/* Prompt nome */
+.q-name-prompt-title {
+    font-size: 0.92rem;
+    font-weight: 700;
+    color: #FFFFFF;
+}
+.q-name-prompt-sub {
+    font-size: 0.78rem;
+    color: #8B92A0;
+}
+
+/* Section header */
+.q-home-section-title {
+    font-size: 0.74rem;
+    font-weight: 700;
+    letter-spacing: 0.10em;
+    text-transform: uppercase;
+    color: #8B92A0;
+    margin: 0.9rem 0 0.5rem 0;
+}
+
+/* Card cliccabili: bottone invisibile sovrapposto all'intera card */
+[class*="st-key-tool_card_"],
+[class*="st-key-league_card_"] {
+    position: relative;
+}
+[class*="st-key-tool_card_"] [data-testid="stElementContainer"]:has(button),
+[class*="st-key-league_card_"] [data-testid="stElementContainer"]:has(button) {
+    position: absolute;
+    inset: 0;
+    width: 100% !important;
+    height: 100% !important;
+    z-index: 2;
+}
+[class*="st-key-tool_card_"] [data-testid="stButton"],
+[class*="st-key-league_card_"] [data-testid="stButton"] {
+    width: 100% !important;
+    height: 100% !important;
+}
+[class*="st-key-tool_card_"] button,
+[class*="st-key-league_card_"] button {
+    width: 100% !important;
+    height: 100% !important;
+    min-height: 100% !important;
+    opacity: 0 !important;
+    cursor: pointer;
+}
+.q-home-card {
+    background: #111318;
+    border: 1px solid rgba(255, 255, 255, 0.09);
+    border-radius: 16px;
+    padding: 0.95rem 0.9rem;
+    min-height: 118px;
+    display: flex;
+    flex-direction: column;
+    gap: 0.32rem;
+    transition: background 0.14s ease, border-color 0.14s ease;
+}
+[class*="st-key-tool_card_"]:hover .q-home-card,
+[class*="st-key-league_card_"]:hover .q-home-card {
+    background: #171A21;
+    border-color: rgba(255, 255, 255, 0.28);
+}
+.q-home-card-ico {
+    width: 34px;
+    height: 34px;
+    border-radius: 10px;
+    background: #171A21;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    color: #FFFFFF;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.84rem;
+    font-weight: 800;
+}
+.q-home-card-title {
+    font-size: 0.96rem;
+    font-weight: 700;
+    color: #FFFFFF;
+}
+.q-home-card-sub {
+    font-size: 0.74rem;
+    color: #8B92A0;
+    line-height: 1.32;
+}
+.q-home-league-card {
+    border-left: 4px solid #3B82F6;
+}
+.q-home-league-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+}
+.q-home-league-team {
+    font-size: 1.02rem;
+    font-weight: 800;
+    color: #FFFFFF;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.q-home-league-name {
+    font-size: 0.78rem;
+    color: #8B92A0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.q-home-badge {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.62rem;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    color: #D1D5DB;
+    background: #171A21;
+    border: 1px solid rgba(255, 255, 255, 0.10);
+    border-radius: 999px;
+    padding: 0.12rem 0.48rem;
+}
+.q-home-badge-active {
+    color: #86EFAC;
+    border-color: rgba(34, 197, 94, 0.40);
+}
+
+/* Pulsanti "ghost" (Mostra tutte, ← Home, ← Torna indietro) */
+.st-key-home_show_all_btn .stButton > button,
+.st-key-home_tool_back_btn .stButton > button,
+.st-key-settings_back_btn .stButton > button {
+    background: transparent !important;
+    border: 1px solid transparent !important;
+    color: #D1D5DB !important;
+    box-shadow: none !important;
+}
+.st-key-home_show_all_btn .stButton > button:hover,
+.st-key-home_tool_back_btn .stButton > button:hover,
+.st-key-settings_back_btn .stButton > button:hover {
+    color: #FFFFFF !important;
+    background: rgba(255, 255, 255, 0.05) !important;
+    border-color: rgba(255, 255, 255, 0.12) !important;
+}
 </style>
         """,
         unsafe_allow_html=True,

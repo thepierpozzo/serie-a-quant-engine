@@ -1,0 +1,89 @@
+"""Contesto condiviso dell'app v5.0 e stato di navigazione (Home / Scout / Rose / Cerca)."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Callable
+
+import pandas as pd
+import streamlit as st
+
+NAV_TABS: tuple[str, ...] = ("Home", "Scout", "Rose", "Cerca")
+NAV_ICONS: dict[str, str] = {
+    "Home": ":material/home:",
+    "Scout": ":material/sports_soccer:",
+    "Rose": ":material/groups:",
+    "Cerca": ":material/search:",
+}
+
+VIEW_ROSE_OVERVIEW = "📊 Analisi Rose & Multi-Rosa"
+VIEW_ROSE_BUILDER = "🛠️ Componi Lega Manualmente"
+
+
+@dataclass
+class AppContext:
+    """Dati calcolati una volta per run e passati alle viste."""
+
+    master_df: pd.DataFrame
+    roster_data: dict[str, Any]
+    roster_files: list[Path]
+    selected_roster_path: Path
+    league_stem: str
+    active_team: str
+    modificatore_difesa: bool
+    league_summary: dict[str, Any]
+    parquet_path: Path
+    calendario_path: Path
+    infortuni_path: Path
+    rigoristi_path: Path
+    changelog_path: Path
+    is_demo_mode: bool
+    force_demo_env: bool
+    current_g: int
+    inj_unav_total: int
+    my_unav_cnt: int
+    listone_badge_label: str
+    pipeline_details_md: str
+    clear_caches: Callable[[], None]
+    version: str
+    data_dir: Path
+    leagues: list[dict[str, Any]] = field(default_factory=list)
+    manager_name: str = "Fantallenatore"
+    profile: dict[str, Any] = field(default_factory=dict)
+    can_save_first_live_league: bool = False
+
+
+def go_to_tab(tab: str, **state: Any) -> None:
+    """Callback di navigazione: cambia tab, chiude Impostazioni/Strumenti e applica stato extra."""
+    st.session_state["nav_tab"] = tab if tab in NAV_TABS else "Home"
+    st.session_state["show_settings"] = False
+    st.session_state["home_tool"] = None
+    for k, v in state.items():
+        st.session_state[k] = v
+
+
+def open_rose_view(builder: bool = False) -> None:
+    """Callback: apre la tab Rose sulla vista Analisi o Componi/Modifica."""
+    go_to_tab(
+        "Rose",
+        pending_rosters_view=VIEW_ROSE_BUILDER if builder else VIEW_ROSE_OVERVIEW,
+    )
+
+
+def render_bottom_nav() -> None:
+    """Barra di navigazione fissa in basso a 4 tab."""
+    current = st.session_state.get("nav_tab", "Home")
+    with st.container(key="bottom_nav_bar"):
+        cols = st.columns(len(NAV_TABS))
+        for col, tab in zip(cols, NAV_TABS):
+            with col:
+                st.button(
+                    tab,
+                    key=f"nav_{tab.lower()}",
+                    icon=NAV_ICONS[tab],
+                    type="primary" if tab == current else "secondary",
+                    width="stretch",
+                    on_click=go_to_tab,
+                    args=(tab,),
+                )

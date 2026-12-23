@@ -102,7 +102,7 @@ class TestEngineUIHelpers:
 
 
 class TestStreamlitAppSmoke:
-    def test_app_loads_all_seven_tabs_without_exceptions(
+    def test_app_loads_home_and_four_bottom_tabs_without_exceptions(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         app_path = Path(__file__).resolve().parent.parent / "app" / "main.py"
@@ -110,8 +110,11 @@ class TestStreamlitAppSmoke:
 
         real_master = Path("data/processed/master_listone.parquet")
         real_rosters_dir = Path("data/rosters")
-        has_local_live = real_master.exists() and real_rosters_dir.exists() and any(
-            real_rosters_dir.glob("*.json")
+        non_roster = {"watchlists.json", "live_auction_state.json", "user_profile.json"}
+        has_local_live = (
+            real_master.exists()
+            and real_rosters_dir.exists()
+            and any(f.name not in non_roster for f in real_rosters_dir.glob("*.json"))
         )
         if not has_local_live:
             monkeypatch.setenv("QUANT_DEMO_MODE", "1")
@@ -120,40 +123,61 @@ class TestStreamlitAppSmoke:
         at.run()
 
         assert not at.exception, f"Eccezione durante il caricamento di app/main.py: {at.exception}"
-        assert len(at.tabs) == 7
+        assert len(at.tabs) == 0
 
-        tab_labels = [t.label for t in at.tabs]
-        assert any("Listone" in lbl for lbl in tab_labels)
-        assert any("Rose" in lbl for lbl in tab_labels)
-        assert any("Formazione" in lbl for lbl in tab_labels)
-        assert any("Scambi" in lbl for lbl in tab_labels)
-        assert any("Riparazione" in lbl for lbl in tab_labels)
-        assert any("Infermeria" in lbl for lbl in tab_labels)
-        assert any("Consigli" in lbl for lbl in tab_labels)
+        # Bottom Navigation Bar a 4 tab
+        btn_keys = {b.key for b in at.button}
+        for nav_key in ("nav_home", "nav_scout", "nav_rose", "nav_cerca"):
+            assert nav_key in btn_keys
 
-        # Verifica componenti Design System v2.9 (Hero Header, KPI Cards, Campo Tattico 2D)
-        all_md = "\n".join(m.value for m in at.markdown)
-        assert "q-hero" in all_md
-        assert "q-kpi-grid" in all_md
-        assert "q-pitch-wrap" in all_md
+        # Elementi Home Hub (header nome, citazione, 4 Strumenti, Le tue rose)
+        home_md = "\n".join(m.value for m in at.markdown)
+        assert "q-home-header" in home_md
+        assert "q-quote" in home_md
+        assert "q-home-league-card" in home_md
+        for tool_key in ("tool_asta", "tool_scambia", "tool_osservati", "tool_confronta"):
+            assert tool_key in btn_keys
 
-        # Verifica stato sidebar
-        sidebar_md = "\n".join(m.value for m in at.sidebar.markdown)
-        assert re.search(r"G = \d+ / 38", sidebar_md)
-        assert "Infermeria Serie A" in sidebar_md
-
-        # Verifica interazione Tab 1 (filtro ruolo + Stato Lega solo svincolati)
+        # Navigazione tab Scout + viste interne
+        at.button(key="nav_scout").click()
+        at.run()
+        assert not at.exception, f"Eccezione in tab Scout: {at.exception}"
+        assert any("q-scout-row" in m.value for m in at.markdown)
         at.selectbox(key="listone_role_filter").select("A")
         at.selectbox(key="listone_league_status").select("🟢 Solo Svincolati")
         at.run()
         assert not at.exception
+        for sub_view in ("Squadre", "Allenatori", "Infermeria", "Advisor"):
+            at.radio(key="scout_view_mode").set_value(sub_view)
+            at.run()
+            assert not at.exception, f"Eccezione in Scout -> {sub_view}: {at.exception}"
 
-        # Verifica interazione Tab 4 (clic su "Analizza Scambi") e presenza intoccabili
-        assert any("Intoccabili" in ms.label for ms in at.multiselect)
-        at.button(key="run_trades_btn").click()
+        # Navigazione tab Rose + viste interne
+        at.button(key="nav_rose").click()
+        at.run()
+        assert not at.exception, f"Eccezione in tab Rose: {at.exception}"
+        at.radio(key="rose_view_mode").set_value("Formazione & MC")
+        at.run()
+        assert not at.exception, f"Eccezione in Rose -> Formazione & MC: {at.exception}"
+        assert any("q-pitch-wrap" in m.value for m in at.markdown)
+        at.radio(key="rose_view_mode").set_value("Componi / Modifica Lega")
+        at.run()
+        assert not at.exception, f"Eccezione in Rose -> Componi / Modifica Lega: {at.exception}"
+
+        # Navigazione tab Cerca globale
+        at.button(key="nav_cerca").click()
+        at.run()
+        assert not at.exception, f"Eccezione in tab Cerca: {at.exception}"
+        at.text_input(key="global_search_q").input("ro")
+        at.run()
+        assert not at.exception, f"Eccezione in ricerca globale: {at.exception}"
+        assert any("q-scout-row" in m.value for m in at.markdown)
+
+        # Ritorno a Home
+        at.button(key="nav_home").click()
         at.run()
         assert not at.exception
-        assert len(at.expander) >= 2  # expander rosa manuale + almeno una proposta di scambio
+        assert any("q-home-header" in m.value for m in at.markdown)
 
     def test_demo_mode_full_app_and_fallback(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -202,168 +226,72 @@ class TestStreamlitAppSmoke:
             assert col in demo_df.columns
         assert int((demo_df["stato_infermeria"] != "Disponibile").sum()) >= 8
 
-        # Verifica rendering end-to-end dell'app in Demo Mode su tutte le 7 tab
+        # Verifica rendering end-to-end v5.0 in Demo Mode
         monkeypatch.setenv("QUANT_DEMO_MODE", "1")
         app_path = Path(__file__).resolve().parent.parent / "app" / "main.py"
         at = AppTest.from_file(app_path, default_timeout=25)
         at.run()
         assert not at.exception, f"Eccezione in Demo Mode: {at.exception}"
-        assert len(at.tabs) == 7
-        assert any("Demo Mode" in info.value for info in at.sidebar.info)
-        assert any("Aggiorna Rose da Excel" in exp.label for exp in at.sidebar.expander)
-        assert any("Trend Stagionale Giocatore" in md.value for md in at.markdown)
-        assert any("Storico Variazioni Listone" in exp.label for exp in at.expander)
-        assert any("Scheda Giocatore" in md.value for md in at.markdown)
-        assert any("q-kpi-grid-6" in md.value for md in at.markdown)
-        assert any("Intoccabili" in ms.label for ms in at.multiselect)
+        assert len(at.tabs) == 0
 
-        # Verifica interazione Tab 1 OLED (Vista Card Scout default + switch Tabella)
-        all_demo_md = "\n".join(m.value for m in at.markdown)
-        assert "q-scout-row" in all_demo_md
-        at.radio(key="listone_display_mode").set_value("Vista Tabella")
-        at.run()
-        assert not at.exception, f"Eccezione switch Vista Tabella: {at.exception}"
+        home_md = "\n".join(m.value for m in at.markdown)
+        assert "Fantallenatore" in home_md
+        assert "Demo Mode" in home_md
+        assert "q-quote" in home_md
+        assert "Alpha FC" in home_md
+        for tool_key in ("tool_asta", "tool_scambia", "tool_osservati", "tool_confronta"):
+            assert any(b.key == tool_key for b in at.button)
 
-        # Verifica vista Squadre Serie A (Prossima / Rosa / Stagione)
-        at.radio(key="listone_view_mode").set_value("Squadre")
+        # Pannello ⚙️ Impostazioni + Setup Guidato + ritorno
+        at.button(key="home_settings_btn").click()
         at.run()
-        assert not at.exception, f"Eccezione in vista Squadre (Demo Mode): {at.exception}"
-        squadre_prossima_md = "\n".join(m.value for m in at.markdown)
-        assert "q-dark-pitch" in squadre_prossima_md
-        assert "All." in squadre_prossima_md
+        assert not at.exception, f"Eccezione apertura Impostazioni: {at.exception}"
+        settings_md = "\n".join(m.value for m in at.markdown)
+        assert "Impostazioni" in settings_md
+        assert "v5.0" in settings_md
+        assert any("Aggiorna Rose da Excel" in exp.label for exp in at.expander)
+        assert any(b.key == "settings_open_wizard_btn" for b in at.button)
 
-        at.radio(key="team_detail_subview").set_value("Rosa")
+        at.button(key="settings_open_wizard_btn").click()
         at.run()
-        assert not at.exception, f"Eccezione in Squadre -> Rosa: {at.exception}"
-        assert any("q-scout-row" in md.value for md in at.markdown)
+        assert not at.exception, f"Eccezione apertura Setup Guidato: {at.exception}"
+        wiz_md = "\n".join(m.value for m in at.markdown)
+        assert "Setup Guidato & Centro Dati" in wiz_md
+        assert "q-wizard-steps" in wiz_md
+        assert any(ti.key == "wizard_manager_name" for ti in at.text_input)
 
-        at.radio(key="team_detail_subview").set_value("Stagione")
+        at.button(key="wizard_back_to_dashboard_btn").click()
         at.run()
-        assert not at.exception, f"Eccezione in Squadre -> Stagione: {at.exception}"
-        assert any("q-oled-kpi-grid" in md.value for md in at.markdown)
+        assert not at.exception, f"Eccezione ritorno da Setup Guidato: {at.exception}"
+        assert any("Impostazioni" in m.value for m in at.markdown)
 
-        # Verifica vista Allenatori (Stagione <-> Impatto & Statistiche)
-        at.radio(key="listone_view_mode").set_value("Allenatori")
+        at.button(key="settings_back_btn").click()
         at.run()
-        assert not at.exception, f"Eccezione in vista Allenatori (Demo Mode): {at.exception}"
-        coaches_season_md = "\n".join(m.value for m in at.markdown)
-        assert "q-coach-row" in coaches_season_md
-        assert "Formazione tipo" in coaches_season_md
-        assert "q-dark-pitch" in coaches_season_md
+        assert not at.exception, f"Eccezione chiusura Impostazioni: {at.exception}"
+        assert any("q-home-header" in m.value for m in at.markdown)
 
-        at.radio(key="coach_detail_subview").set_value("Impatto & Statistiche")
+        # Strumento 1 da Home: Asta Live + Live Auction War Room + ← Home
+        at.button(key="tool_asta").click()
         at.run()
-        assert not at.exception, f"Eccezione in Allenatori -> Impatto & Statistiche: {at.exception}"
-        coaches_stats_md = "\n".join(m.value for m in at.markdown)
-        assert "Modulo più utilizzato" in coaches_stats_md
-        assert "q-fia-grid" in coaches_stats_md
-
-        # Torna a Calciatori per test ordinamento/slot FIA e filtri v3.1
-        at.radio(key="listone_view_mode").set_value("Calciatori")
-        at.run()
-        assert not at.exception
-        at.selectbox(key="listone_sort_by").select("FIA")
-        at.selectbox(key="scout_stat_1").select("FIA")
-        at.run()
-        assert not at.exception, f"Eccezione in ordinamento FIA (Demo Mode): {at.exception}"
-        at.selectbox(key="listone_sort_by").select("Overall")
-        at.selectbox(key="scout_stat_1").select("FM")
-        at.run()
-        assert not at.exception
-
-        # Verifica interazione Tab 1 v3.1 (Stato Lega + Tag Rapidi + Changelog filter in Demo Mode)
-        at.selectbox(key="listone_league_status").select("🟢 Solo Svincolati")
-        at.multiselect(key="listone_quick_tags").select("⚡ Bug di Listone")
-        at.selectbox(key="listone_changelog_type_filter").select("Cambi Quotazione")
-        at.run()
-        assert not at.exception, f"Eccezione nei filtri v3.1 Tab 1 (Demo Mode): {at.exception}"
-
-        # Verifica attivazione Capitano/Vice e Switch in Tab 3 (Demo Mode)
-        at.checkbox(key="opt_use_captain_Alpha FC").check()
-        at.checkbox(key="opt_use_switch_Alpha FC").check()
-        at.run()
-        assert not at.exception, f"Eccezione con Capitano + Switch in Demo Mode: {at.exception}"
-        assert any("Capitano" in md.value for md in at.markdown)
-        assert any("Switch" in md.value for md in at.markdown)
-
-        # Verifica attivazione Live Auction War Room in Tab 5 (Demo Mode) + HUD OLED v4.1
+        assert not at.exception, f"Eccezione apertura Asta Live: {at.exception}"
+        assert any("Asta Live" in m.value for m in at.markdown)
         at.radio(key="repair_view_mode").set_value("⚡ Live Auction War Room")
         at.run()
         assert not at.exception, f"Eccezione in Live Auction War Room (Demo Mode): {at.exception}"
-        assert any("Radar Avversari" in md.value for md in at.markdown)
-        tab5_md = "\n".join(m.value for m in at.markdown)
-        assert "q-auction-role-grid" in tab5_md
+        asta_md = "\n".join(m.value for m in at.markdown)
+        assert "Radar Avversari" in asta_md
+        assert "q-auction-role-grid" in asta_md
         for hud_lbl in ("Crediti", "Chiamati", "Presi", "Lasciati"):
-            assert hud_lbl in tab5_md
+            assert hud_lbl in asta_md
+        at.button(key="home_tool_back_btn").click()
+        at.run()
+        assert not at.exception and any("q-home-header" in m.value for m in at.markdown)
 
-        # Verifica striscia "Le mie squadre" in Tab 2
-        assert any("q-league-card" in md.value for md in at.markdown)
-        assert any(b.key == "rosters_new_league_btn" for b in at.button)
-
-        # Verifica Componi Lega Manualmente in Tab 2 (Demo Mode end-to-end)
-        at.radio(key="rosters_view_mode").set_value("🛠️ Componi Lega Manualmente")
+        # Strumento 2 da Home: Scambia + Intoccabili + flusso 2-clic Demo + ← Home
+        at.button(key="tool_scambia").click()
         at.run()
-        assert not at.exception, f"Eccezione in Componi Lega Manualmente (Demo Mode): {at.exception}"
-        assert any("Step 1 — Impostazioni Lega" in md.value for md in at.markdown)
-
-        at.button(key="mb_apply_step1_btn").click()
-        at.run()
-        assert not at.exception, f"Eccezione in creazione bozza manuale (Demo Mode): {at.exception}"
-        assert any("Step 2 — Composizione Rose" in md.value for md in at.markdown)
-
-        at.button(key="mb_add_player_btn").click()
-        at.run()
-        assert not at.exception, f"Eccezione in aggiunta giocatore bozza manuale (Demo Mode): {at.exception}"
-
-        at.button(key="mb_save_activate_btn").click()
-        at.run()
-        assert not at.exception, f"Eccezione in salvataggio lega Demo: {at.exception}"
-        assert at.session_state["demo_roster_override"] is not None
-        assert at.session_state["demo_roster_override"]["source_filename"] == "manual_builder"
-
-        # Test Modifica Rapida Rosa Esistente in Tab 2 (Demo Mode)
-        at.button(key="quick_edit_active_league_btn").click()
-        at.run()
-        assert not at.exception, f"Eccezione in modifica rapida lega Demo: {at.exception}"
-        assert at.session_state["rosters_view_mode"] == "🛠️ Componi Lega Manualmente"
-        assert at.session_state["manual_league_draft"] is not None
-        assert at.session_state["mb_active_team"] in at.session_state["manual_league_draft"]["rose"]
-        assert any("Step 2 — Composizione Rose" in md.value for md in at.markdown)
-
-        # Test Osservati (CRUD in Demo Mode senza toccare data/rosters/)
-        at.radio(key="listone_view_mode").set_value("Osservati")
-        at.run()
-        assert not at.exception, f"Eccezione in Osservati (Demo Mode): {at.exception}"
-        assert any("Nessuna lista" in md.value for md in at.markdown)
-        at.text_input(key="wl_new_list_name").input("Target Demo")
-        at.button(key="wl_create_btn").click()
-        at.run()
-        assert not at.exception
-        at.button(key="wl_add_player_btn").click()
-        at.run()
-        assert not at.exception
-        assert any("q-scout-row" in md.value for md in at.markdown)
-        at.button(key="wl_delete_list_btn").click()
-        at.run()
-        assert not at.exception
-
-        # Test Confronto Diretto 1 vs 1 in Tab 1 (Demo Mode: Prossima giornata <-> Stagione)
-        at.radio(key="listone_view_mode").set_value("Confronto 1 vs 1")
-        at.run()
-        assert not at.exception, f"Eccezione in Confronto 1 vs 1 (Demo Mode): {at.exception}"
-        assert any("Confronto Diretto 1 vs 1" in sh.value for sh in at.subheader)
-        assert any("q-cmp-sym-row" in md.value for md in at.markdown)
-        assert any("Verdetto 1 vs 1" in md.value for md in at.markdown)
-        at.radio(key="cmp_subview_mode").set_value("Stagione")
-        at.run()
-        assert not at.exception, f"Eccezione in Confronto -> Stagione: {at.exception}"
-        assert any("MVnoB" in md.value for md in at.markdown)
-
-        # Test Flusso 2-clic Conferma & Applica Scambio in Tab 4 (Demo Mode)
-        # Re-inizializza un'app pulita in Demo Mode con le rose complete
-        at_trade = AppTest.from_file(app_path, default_timeout=25)
-        at_trade.run()
-        assert not at_trade.exception
+        assert not at.exception, f"Eccezione apertura Scambia: {at.exception}"
+        assert any("Intoccabili" in ms.label for ms in at.multiselect)
 
         demo_rosters_now = load_roster_file(roster_files[0])
         teams_t = list(demo_rosters_now["rose"].keys())
@@ -379,48 +307,176 @@ class TestStreamlitAppSmoke:
 
         p_out = _pick_role(t_a, "C")
         p_in = _pick_role(t_b, "C")
-
-        at_trade.selectbox(key="manual_trade_opp").select(t_b)
-        at_trade.multiselect(key="manual_trade_out").select(p_out)
-        at_trade.multiselect(key="manual_trade_in").select(p_in)
-        at_trade.button(key="eval_manual_trade_btn").click()
-        at_trade.run()
-        assert not at_trade.exception, f"Eccezione in valutazione scambio manuale: {at_trade.exception}"
-
-        # Clic 1: arma preview conferma
-        at_trade.button(key="trade_arm_apply_manual").click()
-        at_trade.run()
-        assert not at_trade.exception, f"Eccezione al clic 1 applicazione scambio: {at_trade.exception}"
-        assert any("Conferma definitiva scambio" in w.value for w in at_trade.warning)
-
-        # Clic 2: conferma definitiva in Demo Mode (nessuna scrittura su disco)
-        at_trade.button(key="trade_commit_apply_manual").click()
-        at_trade.run()
-        assert not at_trade.exception, f"Eccezione al clic 2 conferma scambio: {at_trade.exception}"
-        overridden = at_trade.session_state["demo_roster_override"]
+        at.selectbox(key="manual_trade_opp").select(t_b)
+        at.multiselect(key="manual_trade_out").select(p_out)
+        at.multiselect(key="manual_trade_in").select(p_in)
+        at.button(key="eval_manual_trade_btn").click()
+        at.run()
+        assert not at.exception, f"Eccezione in valutazione scambio manuale: {at.exception}"
+        at.button(key="trade_arm_apply_manual").click()
+        at.run()
+        assert not at.exception
+        assert any("Conferma definitiva scambio" in w.value for w in at.warning)
+        at.button(key="trade_commit_apply_manual").click()
+        at.run()
+        assert not at.exception
+        overridden = at.session_state["demo_roster_override"]
         assert overridden is not None
         names_a = [p["nome"] for p in overridden["rose"][t_a]]
         names_b = [p["nome"] for p in overridden["rose"][t_b]]
         assert p_in in names_a and p_out not in names_a
         assert p_out in names_b and p_in not in names_b
 
-        # Verifica apertura Setup Guidato OLED dalla sidebar e ritorno alla dashboard
-        at_wiz = AppTest.from_file(app_path, default_timeout=25)
-        at_wiz.run()
-        assert not at_wiz.exception
-        assert len(at_wiz.tabs) == 7
-        at_wiz.sidebar.button(key="sidebar_open_wizard_btn").click()
-        at_wiz.run()
-        assert not at_wiz.exception, f"Eccezione apertura Setup Guidato: {at_wiz.exception}"
-        assert len(at_wiz.tabs) == 0
-        wiz_md = "\n".join(m.value for m in at_wiz.markdown)
-        assert "Setup Guidato & Centro Dati" in wiz_md
-        assert "q-wizard-steps" in wiz_md
+        at.button(key="home_tool_back_btn").click()
+        at.run()
+        assert not at.exception and any("q-home-header" in m.value for m in at.markdown)
 
-        at_wiz.button(key="wizard_back_to_dashboard_btn").click()
-        at_wiz.run()
-        assert not at_wiz.exception, f"Eccezione ritorno alla Dashboard: {at_wiz.exception}"
-        assert len(at_wiz.tabs) == 7
+        # Strumento 3 da Home: Osservati (CRUD in Demo Mode) + ← Home
+        at.button(key="tool_osservati").click()
+        at.run()
+        assert not at.exception, f"Eccezione in Osservati (Demo Mode): {at.exception}"
+        assert any("Nessuna lista" in md.value for md in at.markdown)
+        at.text_input(key="wl_new_list_name").input("Target Demo")
+        at.button(key="wl_create_btn").click()
+        at.run()
+        assert not at.exception
+        at.button(key="wl_add_player_btn").click()
+        at.run()
+        assert not at.exception
+        assert any("q-scout-row" in md.value for md in at.markdown)
+        at.button(key="wl_delete_list_btn").click()
+        at.run()
+        assert not at.exception
+        at.button(key="home_tool_back_btn").click()
+        at.run()
+        assert not at.exception and any("q-home-header" in m.value for m in at.markdown)
+
+        # Strumento 4 da Home: Confronta 1 vs 1 (Prossima giornata <-> Stagione) + ← Home
+        at.button(key="tool_confronta").click()
+        at.run()
+        assert not at.exception, f"Eccezione in Confronta (Demo Mode): {at.exception}"
+        assert any("Confronto Diretto 1 vs 1" in sh.value for sh in at.subheader)
+        assert any("q-cmp-sym-row" in md.value for md in at.markdown)
+        assert any("Verdetto 1 vs 1" in md.value for md in at.markdown)
+        at.radio(key="cmp_subview_mode").set_value("Stagione")
+        at.run()
+        assert not at.exception, f"Eccezione in Confronto -> Stagione: {at.exception}"
+        assert any("MVnoB" in md.value for md in at.markdown)
+        at.button(key="home_tool_back_btn").click()
+        at.run()
+        assert not at.exception and any("q-home-header" in m.value for m in at.markdown)
+
+        # Tab Scout: Card Scout <-> Tabella, Squadre, Allenatori, ordinamento FIA
+        at.button(key="nav_scout").click()
+        at.run()
+        assert not at.exception
+        assert any("q-scout-row" in m.value for m in at.markdown)
+        at.radio(key="listone_display_mode").set_value("Vista Tabella")
+        at.run()
+        assert not at.exception
+        at.selectbox(key="listone_sort_by").select("FIA")
+        at.selectbox(key="scout_stat_1").select("FIA")
+        at.run()
+        assert not at.exception
+        at.radio(key="scout_view_mode").set_value("Squadre")
+        at.run()
+        assert not at.exception and any("q-dark-pitch" in m.value for m in at.markdown)
+        at.radio(key="team_detail_subview").set_value("Rosa")
+        at.run()
+        assert not at.exception and any("q-scout-row" in m.value for m in at.markdown)
+        at.radio(key="team_detail_subview").set_value("Stagione")
+        at.run()
+        assert not at.exception and any("q-oled-kpi-grid" in m.value for m in at.markdown)
+        at.radio(key="scout_view_mode").set_value("Allenatori")
+        at.run()
+        assert not at.exception and any("q-coach-row" in m.value for m in at.markdown)
+        at.radio(key="coach_detail_subview").set_value("Impatto & Statistiche")
+        at.run()
+        assert not at.exception and any("q-fia-grid" in m.value for m in at.markdown)
+
+        # Tab Rose: Analisi Rose + Formazione (Capitano/Switch) + Compositore Manuale
+        at.button(key="nav_rose").click()
+        at.run()
+        assert not at.exception
+        assert any("q-league-card" in md.value for md in at.markdown)
+        at.radio(key="rose_view_mode").set_value("Formazione & MC")
+        at.run()
+        assert not at.exception
+        at.checkbox(key="opt_use_captain_Alpha FC").check()
+        at.checkbox(key="opt_use_switch_Alpha FC").check()
+        at.run()
+        assert not at.exception
+        assert any("Capitano" in md.value for md in at.markdown)
+        assert any("Switch" in md.value for md in at.markdown)
+
+        at.radio(key="rose_view_mode").set_value("Componi / Modifica Lega")
+        at.run()
+        assert not at.exception
+        assert any("Step 1 — Impostazioni Lega" in md.value for md in at.markdown)
+        at.button(key="mb_apply_step1_btn").click()
+        at.run()
+        assert not at.exception and any("Step 2 — Composizione Rose" in md.value for md in at.markdown)
+        at.button(key="mb_add_player_btn").click()
+        at.run()
+        assert not at.exception
+        at.button(key="mb_save_activate_btn").click()
+        at.run()
+        assert not at.exception
+        assert at.session_state["demo_roster_override"]["source_filename"] == "manual_builder"
+
+    def test_home_my_rosters_empty_state_and_multi_league(self) -> None:
+        # 1. Empty state (0 leghe): mostra "+ Inserisci" e nessun "Mostra tutte"
+        def _render_empty() -> None:
+            from app.tab_home import render_my_rosters_section
+
+            render_my_rosters_section([], {"manager_name": None, "league_usage": {}}, is_demo=True)
+
+        at_empty = AppTest.from_function(_render_empty, default_timeout=20)
+        at_empty.run()
+        assert not at_empty.exception
+        assert any("Nessuna rosa ancora" in m.value for m in at_empty.markdown)
+        assert any(b.key == "home_add_league_btn" for b in at_empty.button)
+        assert not any(b.key == "home_show_all_btn" for b in at_empty.button)
+
+        # 2. Una sola lega: nessun "Mostra tutte"
+        def _render_one() -> None:
+            from app.tab_home import render_my_rosters_section
+
+            leagues = [{"stem": "solo", "league_name": "Solo Lega", "team": "Alpha FC", "players": 25, "is_active": True}]
+            render_my_rosters_section(leagues, {"manager_name": None, "league_usage": {}}, is_demo=True)
+
+        at_one = AppTest.from_function(_render_one, default_timeout=20)
+        at_one.run()
+        assert not at_one.exception
+        assert not any(b.key == "home_show_all_btn" for b in at_one.button)
+        assert any(b.key == "home_league_solo" for b in at_one.button)
+
+        # 3. Più di 1 lega (4 leghe): mostra "Mostra tutte ›" e top 3 più usate
+        def _render_many() -> None:
+            from app.tab_home import render_my_rosters_section
+
+            leagues = [
+                {"stem": "l1", "league_name": "Lega 1", "team": "Team 1", "players": 25, "is_active": False},
+                {"stem": "l2", "league_name": "Lega 2", "team": "Team 2", "players": 25, "is_active": True},
+                {"stem": "l3", "league_name": "Lega 3", "team": "Team 3", "players": 25, "is_active": False},
+                {"stem": "l4", "league_name": "Lega 4", "team": "Team 4", "players": 25, "is_active": False},
+            ]
+            profile = {
+                "manager_name": "Tester",
+                "league_usage": {
+                    "l4": {"count": 5, "last_used": "2026-02-01T00:00:00+00:00"},
+                    "l2": {"count": 3, "last_used": "2026-02-01T00:00:00+00:00"},
+                    "l3": {"count": 2, "last_used": "2026-02-01T00:00:00+00:00"},
+                },
+            }
+            render_my_rosters_section(leagues, profile, is_demo=True)
+
+        at_many = AppTest.from_function(_render_many, default_timeout=20)
+        at_many.run()
+        assert not at_many.exception
+        assert any(b.key == "home_show_all_btn" for b in at_many.button)
+        league_btns = {b.key for b in at_many.button if b.key and b.key.startswith("home_league_")}
+        assert league_btns == {"home_league_l4", "home_league_l2", "home_league_l3"}
 
     def test_first_launch_auto_wizard_and_demo_bypass(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -448,5 +504,9 @@ class TestStreamlitAppSmoke:
         at.button(key="wizard_explore_demo_btn").click()
         at.run()
         assert not at.exception, f"Eccezione bypass Demo Mode da wizard: {at.exception}"
-        assert len(at.tabs) == 7
-        assert any("Demo Mode" in info.value for info in at.sidebar.info)
+        assert len(at.tabs) == 0
+        home_md = "\n".join(m.value for m in at.markdown)
+        assert "Demo Mode" in home_md
+        assert "q-home-header" in home_md
+        for nav_key in ("nav_home", "nav_scout", "nav_rose", "nav_cerca"):
+            assert any(b.key == nav_key for b in at.button)

@@ -10,6 +10,7 @@ from typing import Callable
 
 import streamlit as st
 
+from app.session_profile import load_profile, update_manager_name
 from app.ui_theme import render_hero_header
 from engine.roster_importer import parse_rosters_excel
 from engine.setup_wizard import (
@@ -41,6 +42,12 @@ def _render_step_card_header(step_num: int, title: str, desc: str, done: bool) -
         """,
         unsafe_allow_html=True,
     )
+
+
+def _save_wizard_name(is_demo: bool, profile_path: Path) -> None:
+    name = str(st.session_state.get("wizard_manager_name", "") or "").strip()
+    if name:
+        update_manager_name(is_demo, name, profile_path)
 
 
 def render_setup_wizard(
@@ -85,6 +92,17 @@ def render_setup_wizard(
 
     raw_dir = data_dir / "raw"
     rosters_dir = data_dir / "rosters"
+    profile_path = rosters_dir / "user_profile.json"
+
+    # Nome Fantallenatore (profilo locale; in Demo forzata solo in sessione)
+    st.text_input(
+        "Nome Fantallenatore",
+        value=str(load_profile(is_demo_env_forced, profile_path).get("manager_name") or ""),
+        placeholder="Come ti chiami, Mister?",
+        key="wizard_manager_name",
+        on_change=_save_wizard_name,
+        args=(is_demo_env_forced, profile_path),
+    )
 
     status = get_setup_status(data_dir)
 
