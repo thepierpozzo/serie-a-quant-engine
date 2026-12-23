@@ -5,15 +5,26 @@ from __future__ import annotations
 import html
 from typing import Any
 
+import pandas as pd
 import streamlit as st
 
-from app.app_context import AppContext, check_freshness_cached, go_to_tab, open_rose_view
+from app.app_context import AppContext, check_freshness_cached, go_to_tab, open_momentum, open_rose_view
 from app.session_profile import register_league_use, update_manager_name
 from app.tab_listone import render_tab_listone
 from app.tab_repair import render_tab_repair
 from app.tab_trades import render_tab_trades
 from app.ui_theme import render_empty_state
+from engine.ingestion import DEFAULT_VOTI_DIR, load_voti_giornate
+from engine.momentum import build_momentum_boards, compute_momentum_highlights
 from engine.user_profile import get_top_used_leagues, pick_random_quote
+
+
+@st.cache_data(show_spinner=False)
+def _load_voti_for_home(voti_dir_str: str) -> pd.DataFrame:
+    try:
+        return load_voti_giornate(voti_dir_str)
+    except Exception:
+        return pd.DataFrame()
 
 
 def _open_setup_wizard() -> None:
@@ -271,6 +282,52 @@ def _render_tool_page(ctx: AppContext, tool: str) -> None:
             )
 
 
+def _render_momentum_card(ctx: AppContext) -> None:
+    """Card orizzontale compatta OLED `🔥 Momentum & Occasioni` con 2 micro-badge live."""
+    voti_df = pd.DataFrame() if ctx.is_demo_mode else _load_voti_for_home(str(DEFAULT_VOTI_DIR))
+    boards = build_momentum_boards(
+        ctx.master_df,
+        voti_df=voti_df,
+        current_giornata=ctx.current_g,
+        league_rosters=ctx.roster_data,
+        active_team=ctx.active_team,
+        top_n=3,
+    )
+    hl = compute_momentum_highlights(boards)
+    badges: list[str] = []
+    hot = hl.get("in_fiamme")
+    if hot:
+        badges.append(
+            f'<span class="q-momentum-badge-hot">🔥 In fiamme: {html.escape(hot["nome"])} ({html.escape(hot["metric_value"])})</span>'
+        )
+    buy = hl.get("buy_low")
+    if buy:
+        badges.append(
+            f'<span class="q-momentum-badge-buy">💎 Buy-Low: {html.escape(buy["nome"])} ({html.escape(buy["metric_value"])})</span>'
+        )
+
+    c_card, c_btn = st.columns([5.2, 1.0], vertical_alignment="center")
+    with c_card:
+        st.markdown(
+            '<div class="q-momentum-home-card">'
+            "<div>"
+            '<div class="q-momentum-home-title">🔥 Momentum &amp; Occasioni</div>'
+            '<div class="q-momentum-home-sub">In Fiamme, Buy-Low, Sell-High e In Calo sulla tua lega</div>'
+            "</div>"
+            f'<div class="q-momentum-home-badges">{"".join(badges)}</div>'
+            "</div>",
+            unsafe_allow_html=True,
+        )
+    with c_btn:
+        st.button(
+            "Apri ›",
+            key="home_open_momentum_btn",
+            width="stretch",
+            on_click=open_momentum,
+            args=("home",),
+        )
+
+
 def render_home(ctx: AppContext) -> None:
     """Schermata Home (default all'avvio)."""
     tool = st.session_state.get("home_tool")
@@ -283,4 +340,6 @@ def render_home(ctx: AppContext) -> None:
     _render_quote()
     _render_update_banner(ctx)
     _render_tools()
+    st.markdown('<div style="height:0.45rem;"></div>', unsafe_allow_html=True)
+    _render_momentum_card(ctx)
     render_my_rosters_section(ctx.leagues, ctx.profile, ctx.is_demo_mode)

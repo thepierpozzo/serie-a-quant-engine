@@ -64,14 +64,33 @@ def check_freshness_cached(raw_dir_str: str, max_local_g: int) -> dict[str, Any]
 
 
 def go_to_tab(tab: str, **state: Any) -> None:
-    """Callback di navigazione: cambia tab, chiude Impostazioni/Strumenti e applica stato extra."""
+    """Callback di navigazione: cambia tab, chiude Impostazioni/Strumenti/Momentum e applica stato extra."""
     st.session_state["nav_tab"] = tab if tab in NAV_TABS else "Home"
     st.session_state["show_settings"] = False
+    st.session_state["show_momentum"] = False
     st.session_state["home_tool"] = None
     if tab == "Rose" and "rose_screen" not in state:
         st.session_state["rose_screen"] = "hub"
     for k, v in state.items():
         st.session_state[k] = v
+
+
+def open_momentum(return_to: str = "home") -> None:
+    """Callback: apre la vista `Momentum & Occasioni` ricordando il punto di rientro."""
+    dest = "scout" if str(return_to).strip().lower() == "scout" else "home"
+    st.session_state["momentum_return_to"] = dest
+    st.session_state["show_momentum"] = True
+    st.session_state["show_settings"] = False
+    st.session_state["home_tool"] = None
+    st.session_state["momentum_focused_player"] = None
+
+
+def close_momentum() -> None:
+    """Callback: chiude `Momentum & Occasioni` e torna esattamente a `Home` o `Scout`."""
+    ret = str(st.session_state.get("momentum_return_to") or "home").strip().lower()
+    st.session_state["show_momentum"] = False
+    st.session_state["momentum_focused_player"] = None
+    st.session_state["nav_tab"] = "Scout" if ret == "scout" else "Home"
 
 
 def open_rose_view(

@@ -3009,6 +3009,157 @@ section[data-testid="stSidebar"],
     padding: 0.18rem 0.48rem;
     white-space: nowrap;
 }
+
+/* ============ v5.1 Fase 1 — Hub Momentum & Occasioni OLED ============ */
+.q-momentum-home-card {
+    background: linear-gradient(90deg, rgba(249, 115, 22, 0.10) 0%, rgba(17, 19, 24, 0.96) 45%, rgba(34, 197, 94, 0.08) 100%);
+    border: 1px solid rgba(255, 255, 255, 0.11);
+    border-left: 4px solid #F97316;
+    border-radius: 16px;
+    padding: 0.82rem 1.05rem;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.65rem;
+}
+.q-momentum-home-title {
+    font-size: 0.98rem;
+    font-weight: 800;
+    color: #FFFFFF;
+    letter-spacing: -0.015em;
+}
+.q-momentum-home-sub {
+    font-size: 0.74rem;
+    color: #8B92A0;
+    margin-top: 0.12rem;
+}
+.q-momentum-home-badges {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.42rem;
+}
+.q-momentum-badge-hot {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.70rem;
+    font-weight: 700;
+    color: #FDBA74;
+    background: rgba(249, 115, 22, 0.14);
+    border: 1px solid rgba(249, 115, 22, 0.40);
+    border-radius: 999px;
+    padding: 0.18rem 0.60rem;
+    white-space: nowrap;
+}
+.q-momentum-badge-buy {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.70rem;
+    font-weight: 700;
+    color: #86EFAC;
+    background: rgba(34, 197, 94, 0.14);
+    border: 1px solid rgba(34, 197, 94, 0.40);
+    border-radius: 999px;
+    padding: 0.18rem 0.60rem;
+    white-space: nowrap;
+}
+.st-key-home_open_momentum_btn .stButton > button {
+    border-radius: 12px !important;
+    min-height: 46px !important;
+    background: #171A21 !important;
+    border: 1px solid rgba(255, 255, 255, 0.18) !important;
+    color: #FFFFFF !important;
+    font-weight: 700 !important;
+    white-space: nowrap !important;
+}
+.st-key-home_open_momentum_btn .stButton > button:hover {
+    background: #1F242E !important;
+    border-color: rgba(249, 115, 22, 0.60) !important;
+}
+.st-key-scout_open_momentum_btn .stButton > button {
+    border-radius: 999px !important;
+    min-height: 36px !important;
+    padding: 0.22rem 0.68rem !important;
+    font-size: 0.76rem !important;
+    background: rgba(249, 115, 22, 0.12) !important;
+    border: 1px solid rgba(249, 115, 22, 0.36) !important;
+    color: #FDBA74 !important;
+    white-space: nowrap !important;
+}
+.st-key-scout_open_momentum_btn .stButton > button:hover {
+    background: rgba(249, 115, 22, 0.22) !important;
+    border-color: rgba(249, 115, 22, 0.62) !important;
+    color: #FFFFFF !important;
+}
+.q-own-pill {
+    display: inline-flex;
+    align-items: center;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.58rem;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    border-radius: 999px;
+    padding: 0.06rem 0.40rem;
+    margin-left: 0.36rem;
+    vertical-align: middle;
+    text-transform: uppercase;
+    white-space: nowrap;
+}
+.q-own-pill-my {
+    color: #38BDF8;
+    background: rgba(56, 189, 248, 0.15);
+    border: 1px solid rgba(56, 189, 248, 0.38);
+}
+.q-own-pill-fa {
+    color: #86EFAC;
+    background: rgba(34, 197, 94, 0.14);
+    border: 1px solid rgba(34, 197, 94, 0.38);
+}
+.q-own-pill-opp {
+    color: #9CA3AF;
+    background: #1B1F27;
+    border: 1px solid rgba(255, 255, 255, 0.10);
+}
+.q-val-emerald { color: #86EFAC !important; }
+.q-val-rose { color: #FCA5A5 !important; }
+.q-val-amber { color: #FCD34D !important; }
+.q-val-muted { color: #9CA3AF !important; }
+.st-key-momentum_back_btn .stButton > button,
+.st-key-momentum_back_from_profile_btn .stButton > button {
+    background: transparent !important;
+    border: 1px solid rgba(255, 255, 255, 0.12) !important;
+    color: #D1D5DB !important;
+    border-radius: 999px !important;
+    white-space: nowrap !important;
+}
+.st-key-momentum_back_btn .stButton > button:hover,
+.st-key-momentum_back_from_profile_btn .stButton > button:hover {
+    background: rgba(255, 255, 255, 0.06) !important;
+    color: #FFFFFF !important;
+}
+.st-key-momentum_settings_btn .stButton > button {
+    width: 42px;
+    height: 42px;
+    min-height: 42px;
+    padding: 0;
+    border-radius: 999px !important;
+    background: #111318 !important;
+    border: 1px solid rgba(255, 255, 255, 0.14) !important;
+    color: #FFFFFF !important;
+    font-size: 1.08rem;
+    float: right;
+}
+.st-key-momentum_open_profile_btn .stButton > button {
+    background: #0284C7 !important;
+    border: 1px solid #0EA5E9 !important;
+    color: #FFFFFF !important;
+    font-weight: 700 !important;
+    border-radius: 10px !important;
+}
+.st-key-momentum_open_profile_btn .stButton > button:hover {
+    background: #0EA5E9 !important;
+    border-color: #38BDF8 !important;
+    opacity: 1 !important;
+}
 </style>
         """,
         unsafe_allow_html=True,
@@ -3941,6 +4092,84 @@ def build_elenco_player_row_html(
         '<div class="q-scout-stat-box">'
         f'<div class="q-scout-stat-val">{html.escape(str(xtit_val))}</div>'
         '<div class="q-scout-stat-lbl">XTIT</div>'
+        "</div>"
+        "</div>"
+    )
+
+
+def build_momentum_player_row_html(
+    nome: str,
+    ruolo: str,
+    squadra: str,
+    ownership: str,
+    box1: tuple[str, str, str],
+    box2: tuple[str, str, str],
+    box3: tuple[str, str, str],
+    is_selected: bool = False,
+    pv_val: int | None = None,
+) -> str:
+    """Costruisce una card giocatore OLED per `Momentum & Occasioni` con pillola possesso e 3 box metrici.
+
+    Ciascun box è una tupla `(label, value, tone)` dove `tone` è in `{"white", "emerald", "rose", "amber", "muted"}`.
+    """
+    r_key = str(ruolo or "").strip().upper()
+    role_color = ROLE_COLORS.get(r_key, "#8B92A0")
+    initials = html.escape(_player_initials(nome))
+    nome_esc = html.escape(str(nome or "—"))
+    squadra_esc = html.escape(str(squadra or "—"))
+
+    own_raw = str(ownership or "ALL").strip()
+    own_html = ""
+    if own_raw == "MY_TEAM":
+        own_html = '<span class="q-own-pill q-own-pill-my">MIA ROSA</span>'
+    elif own_raw == "FREE_AGENT":
+        own_html = '<span class="q-own-pill q-own-pill-fa">SVINCOLATO</span>'
+    elif own_raw.startswith("OWNED:"):
+        opp_name = own_raw.split(":", 1)[1].strip() or "AVV."
+        own_html = f'<span class="q-own-pill q-own-pill-opp">{html.escape(opp_name)}</span>'
+
+    pv_html = f' &middot; PV {int(pv_val)}' if pv_val is not None else ""
+
+    def _tone_cls(tone: str) -> str:
+        t = str(tone or "white").strip().lower()
+        if t == "emerald":
+            return " q-val-emerald"
+        if t == "rose":
+            return " q-val-rose"
+        if t == "amber":
+            return " q-val-amber"
+        if t == "muted":
+            return " q-val-muted"
+        return ""
+
+    b1_lbl, b1_val, b1_tone = box1
+    b2_lbl, b2_val, b2_tone = box2
+    b3_lbl, b3_val, b3_tone = box3
+    active_cls = " q-scout-row-active" if is_selected else ""
+
+    return (
+        f'<div class="q-scout-row{active_cls}" style="border-left-color:{role_color};">'
+        '<div class="q-scout-identity">'
+        f'<div class="q-scout-avatar" style="border-color:{role_color}55;">{initials}</div>'
+        '<div class="q-scout-meta">'
+        '<div class="q-scout-name-line">'
+        f'<span class="q-scout-name" title="{nome_esc}">{nome_esc}</span>'
+        f"{own_html}"
+        "</div>"
+        f'<div class="q-scout-sub">{html.escape(r_key or "?")} &middot; {squadra_esc}{pv_html}</div>'
+        "</div>"
+        "</div>"
+        '<div class="q-scout-stat-box">'
+        f'<div class="q-scout-stat-val{_tone_cls(b1_tone)}">{html.escape(str(b1_val))}</div>'
+        f'<div class="q-scout-stat-lbl">{html.escape(str(b1_lbl))}</div>'
+        "</div>"
+        '<div class="q-scout-stat-box">'
+        f'<div class="q-scout-stat-val{_tone_cls(b2_tone)}">{html.escape(str(b2_val))}</div>'
+        f'<div class="q-scout-stat-lbl">{html.escape(str(b2_lbl))}</div>'
+        "</div>"
+        '<div class="q-scout-main-box">'
+        f'<div class="q-scout-main-val{_tone_cls(b3_tone)}">{html.escape(str(b3_val))}</div>'
+        f'<div class="q-scout-main-lbl">{html.escape(str(b3_lbl))}</div>'
         "</div>"
         "</div>"
     )

@@ -215,6 +215,12 @@ from engine.live_auction import (
     sync_auction_picks_to_rosters,
     undo_last_scratch_action,
 )
+from engine.momentum import (
+    build_momentum_boards,
+    compute_momentum_highlights,
+    default_min_pv_for_matchday,
+    resolve_player_ownership,
+)
 from engine.scout_metrics import (
     SCOUT_INDICATOR_BY_KEY,
     SCOUT_INDICATOR_CATALOG,
@@ -436,6 +442,10 @@ __all__ = [
     "format_scout_indicator_value",
     "parse_role_query",
     "search_global_entities",
+    "build_momentum_boards",
+    "compute_momentum_highlights",
+    "default_min_pv_for_matchday",
+    "resolve_player_ownership",
     "DEFAULT_USER_PROFILE_PATH",
     "FOOTBALL_QUOTES",
     "create_empty_user_profile",

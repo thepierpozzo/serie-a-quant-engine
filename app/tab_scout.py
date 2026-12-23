@@ -6,7 +6,7 @@ import html
 
 import streamlit as st
 
-from app.app_context import AppContext
+from app.app_context import AppContext, open_momentum
 from app.tab_advisor import render_tab_advisor
 from app.tab_injuries import render_tab_injuries
 from app.tab_listone import render_tab_listone
@@ -42,9 +42,9 @@ def render_tab_scout(ctx: AppContext) -> None:
     if utility_view not in SCOUT_UTILITY_OPTIONS:
         utility_view = None
 
-    # Header OLED compatto: selettore listone a sinistra, pillole Infermeria/Advisor + ⚙️ a destra
-    c_sel, c_gap, c_inf, c_adv, c_gear = st.columns(
-        [1.8, 2.2, 0.95, 0.85, 0.45],
+    # Header OLED compatto: selettore listone a sinistra, pillole Momentum/Infermeria/Advisor + ⚙️ a destra
+    c_sel, c_gap, c_mom, c_inf, c_adv, c_gear = st.columns(
+        [1.65, 1.35, 1.25, 0.95, 0.85, 0.45],
         vertical_alignment="center",
     )
     _ = c_gap
@@ -55,6 +55,14 @@ def render_tab_scout(ctx: AppContext) -> None:
             key="scout_listone_select",
             label_visibility="collapsed",
             on_change=_clear_utility_view,
+        )
+    with c_mom:
+        st.button(
+            "🔥 Momentum",
+            key="scout_open_momentum_btn",
+            width="stretch",
+            on_click=open_momentum,
+            args=("scout",),
         )
     with c_inf:
         st.button(

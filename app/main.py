@@ -20,11 +20,12 @@ if str(PROJECT_ROOT) not in sys.path:
 import pandas as pd
 import streamlit as st
 
-from app.app_context import NAV_TABS, AppContext, render_bottom_nav
+from app.app_context import NAV_TABS, AppContext, close_momentum, render_bottom_nav
 from app.session_profile import load_profile
 from app.settings_panel import render_settings
 from app.setup_wizard_ui import render_setup_wizard
 from app.tab_home import render_home
+from app.tab_momentum import render_momentum_view
 from app.tab_rose import render_tab_rose
 from app.tab_scout import render_tab_scout
 from app.tab_search import render_tab_search
@@ -425,13 +426,19 @@ def main() -> None:
     if nav not in NAV_TABS:
         nav = "Home"
     show_settings = bool(st.session_state.get("show_settings", False))
+    show_momentum = bool(st.session_state.get("show_momentum", False))
 
     render_bottom_nav()
 
+    slot_name = "settings" if show_settings else ("momentum" if show_momentum else nav.lower())
     view_slot = st.empty()
-    with view_slot.container(key=f"app_view_{'settings' if show_settings else nav.lower()}"):
+    with view_slot.container(key=f"app_view_{slot_name}"):
         if show_settings:
             render_settings(ctx, ready_for_live=is_ready_for_live)
+        elif show_momentum:
+            ret_to = str(st.session_state.get("momentum_return_to") or "home").strip().lower()
+            back_lbl = "Torna a Scout" if ret_to == "scout" else "Home"
+            render_momentum_view(ctx, back_label=back_lbl, on_back=close_momentum)
         elif nav == "Scout":
             render_tab_scout(ctx)
         elif nav == "Rose":

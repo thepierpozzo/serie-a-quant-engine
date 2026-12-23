@@ -622,6 +622,65 @@ class TestStreamlitAppSmoke:
         assert "demo_watchlists" in at.session_state
         assert len(at.session_state["demo_watchlists"]["lists"]) >= 1
 
+        # v5.1 Fase 1 — Hub Momentum & Occasioni (da Home e da Scout, 100% Demo Mode)
+        at.button(key="nav_home").click()
+        at.run()
+        assert not at.exception
+        home_mom_md = "\n".join(m.value for m in at.markdown)
+        assert "q-momentum-home-card" in home_mom_md
+        assert "In fiamme:" in home_mom_md
+        assert "Buy-Low:" in home_mom_md
+        assert any(b.key == "home_open_momentum_btn" for b in at.button)
+
+        at.button(key="home_open_momentum_btn").click()
+        at.run()
+        assert not at.exception, f"Eccezione apertura Momentum da Home: {at.exception}"
+        assert any(b.key == "momentum_back_btn" and "Home" in b.label for b in at.button)
+        assert any("q-own-pill" in m.value for m in at.markdown)
+
+        # Switch tra le 4 sotto-tab + filtri ruolo e ambito
+        for tab_lbl in ("💎 Buy-Low", "📈 Sell-High", "❄️ In Calo", "🔥 In Fiamme"):
+            at.radio(key="momentum_board_tab").set_value(tab_lbl)
+            at.run()
+            assert not at.exception, f"Eccezione in Momentum -> {tab_lbl}: {at.exception}"
+
+        at.pills(key="momentum_role_pill").set_value("A")
+        at.pills(key="momentum_scope_pill").set_value("Mia Rosa")
+        at.run()
+        assert not at.exception
+        at.pills(key="momentum_role_pill").set_value("Tutti")
+        at.pills(key="momentum_scope_pill").set_value("Tutti")
+        at.run()
+        assert not at.exception
+
+        # Profilo completo inline + ritorno + + Osservati in Demo Mode
+        at.button(key="momentum_open_profile_btn").click()
+        at.run()
+        assert not at.exception and any("q-player-card" in m.value for m in at.markdown)
+        at.button(key="momentum_back_from_profile_btn").click()
+        at.run()
+        assert not at.exception
+        at.button(key="momentum_watchlist_btn").click()
+        at.run()
+        assert not at.exception
+
+        # Rientro ← Home
+        at.button(key="momentum_back_btn").click()
+        at.run()
+        assert not at.exception and any("q-home-header" in m.value for m in at.markdown)
+
+        # Ingresso da Scout -> 🔥 Momentum -> rientro ← Torna a Scout
+        at.button(key="nav_scout").click()
+        at.run()
+        assert not at.exception
+        at.button(key="scout_open_momentum_btn").click()
+        at.run()
+        assert not at.exception
+        assert any(b.key == "momentum_back_btn" and "Torna a Scout" in b.label for b in at.button)
+        at.button(key="momentum_back_btn").click()
+        at.run()
+        assert not at.exception and any("q-scout-row" in m.value for m in at.markdown)
+
     def test_rose_hub_empty_and_multi_league(self) -> None:
         # 1. 0 leghe: empty state + "+ Aggiungi"
         def _hub_empty() -> None:
