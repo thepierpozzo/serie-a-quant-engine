@@ -1,4 +1,4 @@
-"""Dashboard interattiva Streamlit — Serie A Quant Engine (Classic) v5.0.
+"""Dashboard interattiva Streamlit — Serie A Quant Engine (Classic) v5.1.
 
 Navigazione: Home Hub + barra fissa in basso a 4 tab (`Home`, `Scout`, `Rose`, `Cerca`),
 pannello `⚙️ Impostazioni` al posto della vecchia sidebar.
@@ -62,7 +62,7 @@ from scripts.generate_demo_data import (
 
 DATA_DIR: Path = PROJECT_ROOT / "data"
 MASTER_PARQUET_PATH: Path = DATA_PROCESSED_DIR / "master_listone.parquet"
-APP_VERSION: str = "v5.0"
+APP_VERSION: str = "v5.1"
 DEFAULT_MANAGER_NAME: str = "Fantallenatore"
 
 

@@ -1,4 +1,4 @@
-# Serie A Quant Engine v5.0 — Fantasy Football Analytics & Decision Optimizer
+# Serie A Quant Engine v5.1 — Fantasy Football Analytics & Decision Optimizer
 [![CI](https://github.com/thepierpozzo/serie-a-quant-engine/actions/workflows/ci.yml/badge.svg)](https://github.com/thepierpozzo/serie-a-quant-engine/actions/workflows/ci.yml)
 
 A quantitative analytics, Bayesian projection, and stochastic decision-optimization platform for **Italian Serie A Classic Fantasy Football** (`P / D / C / A`).
@@ -21,6 +21,15 @@ Non serve usare il terminale né rinominare manualmente alcun file Excel:
    - **Step 3 — La tua Lega**: importa l'Excel delle rose di Leghe Fantacalcio oppure crea una lega manuale rapida (scegliendo poi tra inserimento manuale o **Asta da 0**).
    - Premi **`Elabora Dati e Avvia l'App`** (o **`Esplora prima con dati Demo`** se vuoi provare subito l'interfaccia senza file locali).
 3. In qualsiasi momento puoi riaprire il pannello Drag & Drop da **`⚙️ Impostazioni` → `Configurazione & Carica File`**.
+
+---
+
+## What's New in v5.1 (Fasi 1–3)
+
+- **🔥 Hub `Momentum & Occasioni` (`engine/momentum.py`, `app/tab_momentum.py`)**: Classifiche azionabili *In Fiamme*, *Buy-Low*, *Sell-High* e *In Calo* basate sugli indicatori di `engine/scout_metrics.py`, pillole possesso (`MIA ROSA` / `SVINCOLATO` / club avversario), filtri ruolo/ambito/`Min. PV`, accessibili in 1 click da **Home** (card anteprima live) e da **Scout**.
+- **🗓️ Calendario FDR & 🧤 Griglia Portieri (`engine/fixtures_fdr.py`, `app/tab_calendar.py`)**: Matrice di difficoltà `1..5` su `5 / 8 / 10` giornate con Top 5 più facili/duri e filtro rosa, più **Griglia Portieri** (valutazione porta in rosa, *Trova Partner*, *Top 10 Coppie* con filtro *Low-Cost* e fallback deterministico offline-safe).
+- **📤 Card PNG OLED per WhatsApp (`engine/share_cards.py`)**: Generazione pure-Python (`Pillow`, zero nuove dipendenze) di card `1080×1350` ad alto contrasto pronte da condividere per **`Formazione`** (campo, 11 titolari, panchina, `xFM atteso`) e **`Confronta 1 vs 1`**.
+- **🔄 Sync 1-Click Probabili Formazioni & Indisponibili (`engine/probable_lineups.py`)**: Sincronizza `p_voto` nell'`Editor Weekend` da infermeria/squalificati locali + segnali online (offline-safe in Demo Mode), preservando gli override manuali dell'utente e mostrando alert compatti sopra il campo.
 
 ---
 
@@ -93,19 +102,21 @@ Non serve usare il terminale né rinominare manualmente alcun file Excel:
 
 ```text
 ├── app/
-│   ├── main.py                # Streamlit entry point (v5.0), Setup Guidato & Demo fallback
+│   ├── main.py                # Streamlit entry point (v5.1), Setup Guidato & Demo fallback
 │   ├── app_context.py         # Shared AppContext, cached FotMob checker & 4-tab Bottom Bar
 │   ├── session_profile.py     # Demo/Live wrapper for user profile & league usage tracking
 │   ├── settings_panel.py      # Full-screen ⚙️ Impostazioni (profile, system status, FotMob, files)
 │   ├── setup_wizard_ui.py     # OLED 3-step Drag & Drop Setup Guidato & Centro Dati
 │   ├── ui_theme.py            # OLED Dark Scout design system, KPI grids, Scout cards & dark pitch
 │   ├── player_card.py         # Reusable OLED Player Card (2x3 KPIs & matchday availability grid)
-│   ├── tab_home.py            # Home Hub (header, quote, FotMob banner, 4 Tools, top 3 rosters)
-│   ├── tab_scout.py           # Scout header (Calciatori/Allenatori/Squadre + Infermeria/Advisor)
-│   ├── tab_listone.py         # Scout 16-indicator explorer, Filtra drawer, Club/Coach/1v1/Watchlists
+│   ├── tab_home.py            # Home Hub (header, quote, FotMob banner, 4 Tools, Momentum card, rosters)
+│   ├── tab_momentum.py        # 🔥 Momentum & Occasioni hub (In Fiamme / Buy-Low / Sell-High / In Calo)
+│   ├── tab_calendar.py        # 🗓️ Matrice FDR & 🧤 Griglia Portieri (offline-safe)
+│   ├── tab_scout.py           # Scout header (Calciatori/Allenatori/Squadre/Calendario + Momentum/Utility)
+│   ├── tab_listone.py         # Scout 16-indicator explorer, Filtra drawer, Club/Coach/1v1 (+PNG)/Watchlists
 │   ├── tab_rose.py            # Rose router (Le mie squadre Hub, 3-tab detail, empty-league bivio)
 │   ├── tab_rosters.py         # Roster management, manual builder, export & league analytics
-│   ├── tab_lineup.py          # Module selector cards, dark tactical pitch, bench grid & Monte Carlo
+│   ├── tab_lineup.py          # Module cards, pitch, bench, Monte Carlo, Sync Probabili & Share PNG
 │   ├── tab_search.py          # Global OLED Ricerca (players, roles, clubs, coaches & quick actions)
 │   ├── tab_trades.py          # Marginal-impact 1x1/2x2 trade radar, untouchables & live apply
 │   ├── tab_repair.py          # Split Asta da 0 (dynamic Max Bid) & Asta di Riparazione (manual credits)
@@ -116,6 +127,10 @@ Non serve usare il terminale né rinominare manualmente alcun file Excel:
 │   ├── metrics.py             # Bayesian xMV/xFM, FIA, EMA Forma, Overall, PCA Classic, volatility
 │   ├── scout_metrics.py       # Read-only 16-indicator catalog, Slot, MVnoB, Forma/Trend & filters
 │   ├── global_search.py       # Pure-Python accent-insensitive search & Italian role parser
+│   ├── momentum.py            # Read-only Momentum boards (In Fiamme / Buy-Low / Sell-High / In Calo)
+│   ├── fixtures_fdr.py        # FDR difficulty matrix, fallback round-robin schedule & GK pairings
+│   ├── share_cards.py         # Pure-Python Pillow OLED PNG share cards (Lineup & Compare 1v1)
+│   ├── probable_lineups.py    # Offline-safe probable lineups & unavailable sync + manual merge
 │   ├── coaches.py             # Coaches registry fallback & read-only per-role FIA calculation
 │   ├── player_profile.py      # Classic stats enrichment, player card, MVnoB, 1v1 & team profiles
 │   ├── roster_importer.py     # Manual league builder, Excel sync, untouchables & atomic trade apply
@@ -140,7 +155,7 @@ Non serve usare il terminale né rinominare manualmente alcun file Excel:
 ├── data/
 │   └── demo/                  # Tracked lightweight synthetic dataset (< 110 KB) for instant Demo Mode
 ├── docs/                      # Mathematical & architectural specifications
-└── tests/                     # 200+ unit, integration, Monte Carlo & headless Streamlit AppTest tests
+└── tests/                     # 240+ unit, integration, Monte Carlo & headless Streamlit AppTest tests
 ```
 
 ---

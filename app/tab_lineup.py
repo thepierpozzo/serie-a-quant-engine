@@ -25,8 +25,14 @@ from app.ui_theme import (
     render_scout_player_list,
     style_plotly_figure,
 )
-from engine.injuries import is_definitely_unavailable
+from engine.injuries import DEFAULT_INFORTUNI_PATH, is_definitely_unavailable, load_injuries
 from engine.lineup_optimizer import extract_team_player_names, optimize_weekend_lineup
+from engine.probable_lineups import (
+    apply_availability_to_session_overrides,
+    build_availability_overrides,
+    fetch_probable_lineups_online,
+)
+from engine.share_cards import render_lineup_share_png
 from engine.matchup import (
     DEFAULT_CALENDARIO_PATH,
     MATCHUP_AUTO_LABEL,
@@ -112,6 +118,7 @@ def render_tab_lineup(
     is_demo_mode: bool = False,
     next_g: int | None = None,
     show_header: bool = True,
+    infortuni_path: Path | str | None = DEFAULT_INFORTUNI_PATH,
 ) -> None:
     """Renderizza la vista Formazione OLED: card moduli, campo tattico, panchina 4-col, Elenco e MC."""
     if show_header:
@@ -121,8 +128,8 @@ def render_tab_lineup(
     calendario_df = load_calendario_quote(calendario_path)
     cal_meta = get_calendario_metadata(calendario_df)
 
-    # Sotto-selettore sottolineato: Formazione | Elenco + scorciatoia Calendario & Portieri
-    c_sub, c_cal = st.columns([4.2, 1.8], vertical_alignment="center")
+    # Sotto-selettore sottolineato: Formazione | Elenco + barra azioni compatta
+    c_sub, c_cal, c_sync, c_png = st.columns([2.2, 1.55, 1.35, 1.35], vertical_alignment="center")
     with c_sub:
         subview = st.radio(
             "Modalità Formazione",
@@ -141,6 +148,15 @@ def render_tab_lineup(
             args=("Scout",),
             kwargs={"pending_scout_view": "Calendario"},
         )
+    with c_sync:
+        sync_clicked = st.button(
+            "🔄 Sync Probabili",
+            key=f"lineup_sync_probabili_btn_{active_team}",
+            width="stretch",
+            disabled=(subview == "Elenco"),
+        )
+    with c_png:
+        png_placeholder = st.empty()
 
     # Regole Lega Opzionali (Capitano / Switch)
     demo_rules_key = f"demo_weekend_rules_{active_team}"
@@ -201,12 +217,66 @@ def render_tab_lineup(
         if "p_start" in roster_view.columns:
             roster_view.loc[unav_mask, "p_start"] = 0.0
 
+    # ── Sync 1-Click Probabili Formazioni & Squalificati/Indisponibili ──────
+    sync_ov_key = f"weekend_synced_ov_{active_team}"
+    sync_meta_key = f"weekend_sync_meta_{active_team}"
+    sync_ver_key = f"weekend_sync_ver_{active_team}"
+    manual_keys_key = f"weekend_manual_keys_{active_team}"
+
+    if sync_clicked:
+        inj_df = pd.DataFrame()
+        if infortuni_path is not None:
+            try:
+                inj_df = load_injuries(infortuni_path)
+            except Exception:
+                inj_df = pd.DataFrame()
+        ext_status: dict[str, dict[str, Any]] = {}
+        if not is_demo_mode:
+            squadre_rosa = sorted(
+                {str(s).strip() for s in roster_view["Squadra"].dropna().astype(str).tolist() if str(s).strip()}
+            )
+            ext_status = fetch_probable_lineups_online(teams=squadre_rosa)
+        sync_res = build_availability_overrides(
+            roster_view,
+            injuries_df=inj_df,
+            external_status=ext_status,
+        )
+        existing_ov = dict(st.session_state.get(sync_ov_key) or {})
+        manual_keys = set(st.session_state.get(manual_keys_key) or set())
+        merged_ov = apply_availability_to_session_overrides(
+            existing_ov,
+            sync_res["p_voto_overrides"],
+            manual_keys=manual_keys,
+            preserve_manual=True,
+        )
+        st.session_state[sync_ov_key] = merged_ov
+        st.session_state[sync_meta_key] = sync_res
+        st.session_state[sync_ver_key] = int(st.session_state.get(sync_ver_key, 0)) + 1
+        sum_info = sync_res["summary"]
+        st.toast(
+            f"Sync completato: {sum_info['unavailable_count']} indisp., "
+            f"{sum_info['doubtful_count']} in dubbio/ballottaggio."
+        )
+
+    active_synced_ov: dict[str, float] = dict(st.session_state.get(sync_ov_key) or {})
+    if active_synced_ov and not roster_view.empty:
+        roster_view = roster_view.copy()
+        for nm_k, pv_v in active_synced_ov.items():
+            mask_nm = roster_view["Nome"].astype(str).str.strip() == nm_k
+            if mask_nm.any():
+                roster_view.loc[mask_nm, "p_voto"] = float(pv_v)
+                if "p_start" in roster_view.columns:
+                    roster_view.loc[mask_nm, "p_start"] = roster_view.loc[mask_nm, "p_start"].clip(upper=float(pv_v))
+
+    sync_ver = int(st.session_state.get(sync_ver_key, 0))
+
     # Sotto-vista Elenco: immediata e pulita (senza attendere Monte Carlo)
     if subview == "Elenco":
         _render_elenco_subview(roster_view)
         return
 
-    # Contenitori ordinati: 1) Card Moduli + Campo + Panchina 4-col -> 2) Expander MC & Editor
+    # Contenitori ordinati: 1) Sync banner + Card Moduli + Campo + Panchina 4-col -> 2) Expander MC & Editor
+    sync_banner_slot = st.empty()
     main_slot = st.container()
     mc_expander = st.expander("Analisi Monte Carlo & Editor Weekend", expanded=False)
 
@@ -332,8 +402,16 @@ def render_tab_lineup(
             column_config=col_cfg,
             height=340,
             width="stretch",
-            key=f"weekend_editor_{active_team}_{int(use_switch)}_{inj_sig}",
+            key=f"weekend_editor_{active_team}_{int(use_switch)}_{inj_sig}_{sync_ver}",
         )
+
+    # Traccia eventuali modifiche manuali dell'utente su p_voto
+    manual_keys_set: set[str] = set(st.session_state.get(manual_keys_key) or set())
+    for orig_r, edit_r in zip(editor_df.to_dict(orient="records"), edited_df.to_dict(orient="records")):
+        nm_e = str(edit_r["Nome"]).strip()
+        if abs(float(edit_r["p_voto"]) - float(orig_r["p_voto"])) > 1e-4:
+            manual_keys_set.add(nm_e)
+    st.session_state[manual_keys_key] = manual_keys_set
 
     probabili_override: dict[str, float] = {}
     p_start_override: dict[str, float] | None = {} if use_switch else None
@@ -431,6 +509,52 @@ def render_tab_lineup(
         # 3. Sezione Panchina (griglia OLED 4 colonne)
         st.markdown('<div class="q-home-section-title">Panchina</div>', unsafe_allow_html=True)
         render_bench_grid(active_res.get("panchina_ordinata") or [])
+
+    # Banner compatto alert sync sopra il campo (solo se rilevati indisponibili/ballottaggi)
+    sync_meta = st.session_state.get(sync_meta_key)
+    if isinstance(sync_meta, dict) and sync_meta.get("alerts"):
+        alerts_all = [a for a in sync_meta["alerts"] if a.get("severity") in ("danger", "warning")]
+        if alerts_all:
+            xi_names = {str(t.get("nome", "")).strip().lower() for t in active_res.get("titolari") or []}
+            xi_alerts = [a for a in alerts_all if str(a.get("nome", "")).strip().lower() in xi_names]
+            n_unav = sum(1 for a in alerts_all if a.get("severity") == "danger")
+            n_doubt = sum(1 for a in alerts_all if a.get("severity") == "warning")
+            parts_msg: list[str] = []
+            if n_unav > 0:
+                parts_msg.append(f"{n_unav} indisponibil{'e' if n_unav == 1 else 'i'}")
+            if n_doubt > 0:
+                parts_msg.append(f"{n_doubt} in dubbio/ballottaggio")
+            xi_note = f" ({len(xi_alerts)} negli 11 titolari)" if xi_alerts else ""
+            names_preview = ", ".join(str(a["nome"]) for a in (xi_alerts or alerts_all)[:4])
+            sync_banner_slot.markdown(
+                '<div class="q-sync-banner">'
+                f'<strong>⚠️ {" e ".join(parts_msg)} rilevati{xi_note} — p_voto aggiornato</strong>'
+                f'<span class="q-sync-banner-sub">{names_preview}</span>'
+                "</div>",
+                unsafe_allow_html=True,
+            )
+
+    # Pulsante download Card PNG WhatsApp sul modulo attualmente selezionato
+    g_for_png = int(next_g) if next_g is not None else int(cal_meta.get("giornata") or 1)
+    league_nm_png = str(roster_data.get("nome_lega") or roster_data.get("league_name") or "")
+    lineup_png_bytes = render_lineup_share_png(
+        team_name=active_team,
+        league_name=league_nm_png,
+        giornata=g_for_png,
+        modulo=active_mod,
+        starters=active_res.get("titolari") or [],
+        bench=active_res.get("panchina_ordinata") or [],
+        xfm_total=tot_xfm_xi,
+    )
+    with png_placeholder:
+        st.download_button(
+            "📤 Condividi PNG",
+            data=lineup_png_bytes,
+            file_name=f"formazione_G{g_for_png}_{active_mod}.png",
+            mime="image/png",
+            key=f"lineup_share_png_btn_{active_team}",
+            width="stretch",
+        )
 
     # 4. Pannello Analisi Monte Carlo, Alert, Tabella 11 Titolari & Salvataggio Weekend
     needs_mc_resim = False
@@ -644,7 +768,18 @@ def render_tab_lineup(
             st.dataframe(comp_df, hide_index=True, width="stretch")
 
     with mc_expander:
-        if st.button("Salva impostazioni weekend", key=f"save_weekend_btn_{active_team}", width="stretch"):
+        sb_c1, sb_c2 = st.columns([2.2, 1.0])
+        with sb_c1:
+            save_clicked = st.button("Salva impostazioni weekend", key=f"save_weekend_btn_{active_team}", width="stretch")
+        with sb_c2:
+            if st.button("Ripristina sync", key=f"lineup_reset_sync_btn_{active_team}", width="stretch"):
+                st.session_state.pop(sync_ov_key, None)
+                st.session_state.pop(sync_meta_key, None)
+                st.session_state.pop(manual_keys_key, None)
+                st.session_state[sync_ver_key] = sync_ver + 1
+                st.toast("Override sync ripristinati.")
+                st.rerun()
+        if save_clicked:
             rules_to_save = {
                 "use_captain": bool(use_captain),
                 "captain_rule": selected_captain_rule,

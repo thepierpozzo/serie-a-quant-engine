@@ -3362,6 +3362,57 @@ section[data-testid="stSidebar"],
     border-color: rgba(255, 255, 255, 0.28) !important;
     color: #FFFFFF !important;
 }
+
+/* ============ v5.1 Fase 3 — Sync Probabili & Condividi PNG ============ */
+.q-sync-banner {
+    background: rgba(217, 155, 38, 0.14);
+    border: 1px solid rgba(217, 155, 38, 0.45);
+    border-left: 4px solid #D99B26;
+    border-radius: 12px;
+    padding: 0.56rem 0.88rem;
+    margin: 0.35rem 0 0.60rem 0;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.45rem;
+    font-size: 0.80rem;
+    color: #FDE68A;
+}
+.q-sync-banner-sub {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.72rem;
+    color: #E5E7EB;
+}
+[class*="st-key-lineup_sync_probabili_btn_"] .stButton > button {
+    background: #111318 !important;
+    border: 1px solid rgba(56, 189, 248, 0.38) !important;
+    color: #7DD3FC !important;
+    border-radius: 999px !important;
+    font-size: 0.76rem !important;
+    min-height: 36px !important;
+    white-space: nowrap !important;
+}
+[class*="st-key-lineup_sync_probabili_btn_"] .stButton > button:hover {
+    background: rgba(56, 189, 248, 0.16) !important;
+    color: #FFFFFF !important;
+}
+[class*="st-key-lineup_share_png_btn_"] .stDownloadButton > button,
+.st-key-compare_share_png_btn .stDownloadButton > button {
+    background: #0284C7 !important;
+    border: 1px solid #0EA5E9 !important;
+    color: #FFFFFF !important;
+    border-radius: 999px !important;
+    font-size: 0.76rem !important;
+    font-weight: 700 !important;
+    min-height: 36px !important;
+    white-space: nowrap !important;
+}
+[class*="st-key-lineup_share_png_btn_"] .stDownloadButton > button:hover,
+.st-key-compare_share_png_btn .stDownloadButton > button:hover {
+    background: #0EA5E9 !important;
+    border-color: #38BDF8 !important;
+}
 </style>
         """,
         unsafe_allow_html=True,

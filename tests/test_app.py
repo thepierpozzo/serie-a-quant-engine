@@ -300,7 +300,7 @@ class TestStreamlitAppSmoke:
         assert not at.exception, f"Eccezione apertura Impostazioni: {at.exception}"
         settings_md = "\n".join(m.value for m in at.markdown)
         assert "Impostazioni" in settings_md
-        assert "v5.0" in settings_md
+        assert "v5.1" in settings_md
         assert "Aggiornamento Voti (FotMob)" in settings_md
         assert any(b.key == "settings_check_fotmob_btn" for b in at.button)
         assert any("Aggiorna Rose da Excel" in exp.label for exp in at.expander)
@@ -456,6 +456,7 @@ class TestStreamlitAppSmoke:
         assert any("Confronto Diretto 1 vs 1" in sh.value for sh in at.subheader)
         assert any("q-cmp-sym-row" in md.value for md in at.markdown)
         assert any("Verdetto 1 vs 1" in md.value for md in at.markdown)
+        assert any("Condividi PNG" in (db.label or "") for db in at.download_button)
         at.radio(key="cmp_subview_mode").set_value("Stagione")
         at.run()
         assert not at.exception, f"Eccezione in Confronto -> Stagione: {at.exception}"
@@ -547,6 +548,11 @@ class TestStreamlitAppSmoke:
         assert any("q-module-card" in md.value for md in at.markdown)
         assert any("CONSIGLIA" in md.value for md in at.markdown)
         assert any("q-bench-grid" in md.value for md in at.markdown)
+        assert any(b.key == "lineup_sync_probabili_btn_Alpha FC" for b in at.button)
+        assert any("Condividi PNG" in (db.label or "") for db in at.download_button)
+        at.button(key="lineup_sync_probabili_btn_Alpha FC").click()
+        at.run()
+        assert not at.exception, f"Eccezione in Sync Probabili Demo: {at.exception}"
 
         # Clic su un'altra card modulo
         mod_btns = [b for b in at.button if b.key and b.key.startswith("mod_btn_Alpha FC_")]

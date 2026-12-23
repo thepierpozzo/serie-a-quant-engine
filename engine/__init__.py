@@ -27,6 +27,15 @@ from engine.fixtures_fdr import (
     rank_gk_pairings,
     score_fixture_fdr,
 )
+from engine.probable_lineups import (
+    apply_availability_to_session_overrides,
+    build_availability_overrides,
+    fetch_probable_lineups_online,
+)
+from engine.share_cards import (
+    render_compare_share_png,
+    render_lineup_share_png,
+)
 from engine.global_search import (
     parse_role_query,
     search_global_entities,
@@ -466,6 +475,11 @@ __all__ = [
     "load_or_build_schedule",
     "rank_gk_pairings",
     "score_fixture_fdr",
+    "apply_availability_to_session_overrides",
+    "build_availability_overrides",
+    "fetch_probable_lineups_online",
+    "render_compare_share_png",
+    "render_lineup_share_png",
     "DEFAULT_USER_PROFILE_PATH",
     "FOOTBALL_QUOTES",
     "create_empty_user_profile",

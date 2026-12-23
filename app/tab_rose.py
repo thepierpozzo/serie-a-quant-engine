@@ -267,6 +267,7 @@ def render_tab_rose(ctx: AppContext) -> None:
                 is_demo_mode=ctx.is_demo_mode,
                 next_g=next_g,
                 show_header=False,
+                infortuni_path=ctx.infortuni_path,
             )
         elif selected_detail == opt_rosa:
             render_team_roster_view(

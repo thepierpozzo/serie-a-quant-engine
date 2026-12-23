@@ -74,6 +74,7 @@ from engine.player_profile import (
     enrich_classic_stats_columns,
 )
 from engine.repair_auction import scale_auction_prices
+from engine.share_cards import render_compare_share_png
 from engine.scout_metrics import (
     SCOUT_INDICATOR_BY_KEY,
     SCOUT_INDICATOR_CATALOG,
@@ -273,7 +274,11 @@ def _render_player_comparison_view(
 ) -> None:
     """Renderizza la vista Confronto 1 vs 1 OLED (`Prossima giornata` | `Stagione` + `MVnoB`)."""
     _ = current_g
-    st.subheader("Confronto Diretto 1 vs 1")
+    ch_title, ch_png = st.columns([4.6, 1.5], vertical_alignment="center")
+    with ch_title:
+        st.subheader("Confronto Diretto 1 vs 1")
+    with ch_png:
+        cmp_png_slot = st.empty()
 
     if work_df.empty or len(work_df) < 2:
         render_empty_state(
@@ -360,6 +365,24 @@ def _render_player_comparison_view(
         label_visibility="collapsed",
     )
     cmp_slug = "next" if cmp_subview == "Prossima giornata" else "season"
+    active_cmp_rows = cmp_res["next_matchday_rows"] if cmp_subview == "Prossima giornata" else cmp_res["season_rows"]
+    safe_a = "".join(ch for ch in str(card_a["nome"]).lower().replace(" ", "_") if ch.isalnum() or ch == "_")[:24] or "a"
+    safe_b = "".join(ch for ch in str(card_b["nome"]).lower().replace(" ", "_") if ch.isalnum() or ch == "_")[:24] or "b"
+    cmp_png_bytes = render_compare_share_png(
+        player_a=card_a,
+        player_b=card_b,
+        mode_label=str(cmp_subview),
+        rows=active_cmp_rows,
+    )
+    with cmp_png_slot:
+        st.download_button(
+            "📤 Condividi PNG",
+            data=cmp_png_bytes,
+            file_name=f"confronto_{safe_a}_vs_{safe_b}.png",
+            mime="image/png",
+            key="compare_share_png_btn",
+            width="stretch",
+        )
     cmp_slot = st.empty()
     with cmp_slot.container(key=f"cmp_subview_slot_{cmp_slug}"):
         if cmp_subview == "Prossima giornata":
