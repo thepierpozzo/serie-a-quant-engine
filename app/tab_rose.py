@@ -7,8 +7,11 @@ from typing import Any
 
 import streamlit as st
 
-from app.app_context import VIEW_ROSE_BUILDER, VIEW_ROSE_OVERVIEW, AppContext
+from app.app_context import VIEW_ROSE_BUILDER, VIEW_ROSE_OVERVIEW, AppContext, go_to_tab
 from app.session_profile import register_league_use
+from engine.ingestion import DATA_ROSTERS_DIR
+from engine.live_auction import create_scratch_auction_state, get_auction_state_path, save_auction_state
+from engine.lineup_optimizer import extract_team_player_names
 from app.tab_lineup import render_tab_lineup
 from app.tab_rosters import (
     render_league_analysis_view,
@@ -204,6 +207,44 @@ def render_tab_rose(ctx: AppContext) -> None:
         st.session_state["rose_detail_radio"] = opt_lega
     elif pending_detail == "formazione" or st.session_state.get("rose_detail_radio") not in tab_options:
         st.session_state["rose_detail_radio"] = opt_form
+
+    # Se la squadra attiva è vuota (0 giocatori), mostra il bivio chiaro
+    if len(extract_team_player_names(ctx.roster_data, ctx.active_team)) == 0:
+        st.markdown("#### La tua squadra è ancora vuota")
+        bv1, bv2 = st.columns(2)
+        with bv1:
+            st.markdown(
+                '<div class="q-bivio-card">'
+                '<div class="q-bivio-card-title">✏️ Inserisci rosa manualmente</div>'
+                '<p class="q-bivio-card-sub">Apri il compositore guidato per aggiungere i giocatori già presenti in rosa.</p>'
+                "</div>",
+                unsafe_allow_html=True,
+            )
+            if st.button("Inserisci rosa manualmente", key="rose_empty_manual_btn", width="stretch"):
+                st.session_state["rose_screen"] = "builder"
+                st.rerun()
+        with bv2:
+            st.markdown(
+                '<div class="q-bivio-card">'
+                '<div class="q-bivio-card-title">🔨 Vai all\'Asta da 0</div>'
+                '<p class="q-bivio-card-sub">Avvia subito l\'asta live con salvataggio atomico e analizzatore Max Bid dinamico.</p>'
+                "</div>",
+                unsafe_allow_html=True,
+            )
+            if st.button("Vai all'Asta da 0", key="rose_empty_scratch_btn", type="primary", width="stretch"):
+                s_state = create_scratch_auction_state(
+                    league_slug=ctx.league_stem,
+                    team_name=ctx.active_team,
+                    initial_budget=int(ctx.roster_data.get("budget_asta", 500) or 500),
+                    n_teams=max(2, len(ctx.roster_data.get("rose", {}))),
+                )
+                if ctx.is_demo_mode:
+                    st.session_state[f"demo_scratch_state_{ctx.league_stem}_{ctx.active_team}"] = s_state
+                else:
+                    save_auction_state(s_state, get_auction_state_path(ctx.league_stem, DATA_ROSTERS_DIR))
+                go_to_tab("Home", home_tool="asta")
+                st.rerun()
+        st.divider()
 
     selected_detail = st.radio(
         "Sezione Squadra",

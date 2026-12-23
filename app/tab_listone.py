@@ -74,6 +74,14 @@ from engine.player_profile import (
     enrich_classic_stats_columns,
 )
 from engine.repair_auction import scale_auction_prices
+from engine.scout_metrics import (
+    SCOUT_INDICATOR_BY_KEY,
+    SCOUT_INDICATOR_CATALOG,
+    SCOUT_INDICATOR_CATEGORIES,
+    attach_scout_indicators,
+    filter_and_sort_scout_df,
+    format_scout_indicator_value,
+)
 
 SCOUT_PAGE_SIZE: int = 25
 
@@ -993,6 +1001,200 @@ def _render_coaches_explorer_view(
             )
 
 
+_SCOUT_SLOT_LABELS: list[str] = [
+    "Tutti",
+    "1° Slot",
+    "2° Slot",
+    "3° Slot",
+    "4° Slot",
+    "5° Slot",
+    "6° Slot",
+    "7° Slot",
+    "8° Slot",
+    ">8° Slot",
+]
+_SCOUT_SLOT_TO_INT: dict[str, int] = {
+    "1° Slot": 1,
+    "2° Slot": 2,
+    "3° Slot": 3,
+    "4° Slot": 4,
+    "5° Slot": 5,
+    "6° Slot": 6,
+    "7° Slot": 7,
+    "8° Slot": 8,
+    ">8° Slot": 9,
+}
+_SCOUT_PCT_OPTIONS: list[str] = ["Tutti", ">25%", ">50%", ">75%"]
+_SCOUT_PCT_TO_VAL: dict[str, float] = {"Tutti": 0.0, ">25%": 25.0, ">50%": 50.0, ">75%": 75.0}
+_SCOUT_SCORE_OPTIONS: list[str] = [
+    "Tutti",
+    ">5.50",
+    ">5.75",
+    ">6.00",
+    ">6.25",
+    ">6.50",
+    ">6.75",
+    ">7.00",
+]
+_SCOUT_SCORE_TO_VAL: dict[str, float] = {
+    "Tutti": 0.0,
+    ">5.50": 5.50,
+    ">5.75": 5.75,
+    ">6.00": 6.00,
+    ">6.25": 6.25,
+    ">6.50": 6.50,
+    ">6.75": 6.75,
+    ">7.00": 7.00,
+}
+
+
+def _default_applied_scout_filters() -> dict[str, Any]:
+    return {
+        "slots": [],
+        "teams": [],
+        "min_pv_pct": 0.0,
+        "min_xpv_pct": 0.0,
+        "min_fm": 0.0,
+        "min_xfm": 0.0,
+        "min_mvnob": 0.0,
+    }
+
+
+def _count_active_scout_filters(applied: dict[str, Any]) -> int:
+    cnt = 0
+    if applied.get("slots"):
+        cnt += 1
+    if applied.get("teams"):
+        cnt += 1
+    for k in ("min_pv_pct", "min_xpv_pct", "min_fm", "min_xfm", "min_mvnob"):
+        if float(applied.get(k, 0.0) or 0.0) > 0.0:
+            cnt += 1
+    return cnt
+
+
+def _toggle_scout_role(role_code: str) -> None:
+    cur = list(st.session_state.get("scout_roles_selected") or [])
+    if role_code in cur:
+        cur.remove(role_code)
+    else:
+        cur.append(role_code)
+    st.session_state["scout_roles_selected"] = cur
+    st.session_state["scout_page_num"] = 1
+
+
+def _toggle_scout_sort_dir() -> None:
+    st.session_state["scout_sort_asc"] = not bool(st.session_state.get("scout_sort_asc", False))
+    st.session_state["scout_page_num"] = 1
+
+
+def _toggle_scout_filters_drawer() -> None:
+    opening = not bool(st.session_state.get("scout_show_filters", False))
+    st.session_state["scout_show_filters"] = opening
+    if opening:
+        st.session_state["scout_show_indicators"] = False
+        applied = dict(st.session_state.get("scout_applied_filters") or _default_applied_scout_filters())
+        st.session_state["scout_draft_teams"] = list(applied.get("teams") or [])
+        slots_int = list(applied.get("slots") or [])
+        int_to_lbl = {v: k for k, v in _SCOUT_SLOT_TO_INT.items()}
+        slot_lbls = [int_to_lbl[s] for s in slots_int if s in int_to_lbl] or ["Tutti"]
+        st.session_state["scout_flt_slots_pills"] = slot_lbls
+        st.session_state["scout_flt_slots_prev"] = list(slot_lbls)
+
+
+def _toggle_scout_indicators_drawer() -> None:
+    opening = not bool(st.session_state.get("scout_show_indicators", False))
+    st.session_state["scout_show_indicators"] = opening
+    if opening:
+        st.session_state["scout_show_filters"] = False
+        st.session_state["scout_draft_indicators"] = list(st.session_state.get("scout_card_indicators") or [])[:2]
+
+
+def _on_scout_slots_pills_change() -> None:
+    cur = list(st.session_state.get("scout_flt_slots_pills") or [])
+    prev = list(st.session_state.get("scout_flt_slots_prev") or ["Tutti"])
+    if not cur:
+        nxt = ["Tutti"]
+    elif "Tutti" in cur and len(cur) > 1:
+        nxt = ["Tutti"] if "Tutti" not in prev else [x for x in cur if x != "Tutti"]
+    else:
+        nxt = cur
+    st.session_state["scout_flt_slots_pills"] = nxt
+    st.session_state["scout_flt_slots_prev"] = list(nxt)
+
+
+def _toggle_scout_draft_team(team_name: str | None) -> None:
+    if team_name is None:
+        st.session_state["scout_draft_teams"] = []
+        return
+    cur = list(st.session_state.get("scout_draft_teams") or [])
+    if team_name in cur:
+        cur.remove(team_name)
+    else:
+        cur.append(team_name)
+    st.session_state["scout_draft_teams"] = cur
+
+
+def _toggle_scout_draft_indicator(ind_key: str) -> None:
+    cur = list(st.session_state.get("scout_draft_indicators") or [])
+    if ind_key in cur:
+        cur.remove(ind_key)
+    elif len(cur) < 2:
+        cur.append(ind_key)
+    else:
+        cur = [cur[-1], ind_key]
+    st.session_state["scout_draft_indicators"] = cur
+
+
+def _apply_scout_filters() -> None:
+    slot_pills = list(st.session_state.get("scout_flt_slots_pills") or ["Tutti"])
+    slots_int = [
+        _SCOUT_SLOT_TO_INT[lbl]
+        for lbl in slot_pills
+        if lbl in _SCOUT_SLOT_TO_INT
+    ] if "Tutti" not in slot_pills else []
+
+    pv_lbl = str(st.session_state.get("scout_flt_pv_pills") or "Tutti")
+    xpv_lbl = str(st.session_state.get("scout_flt_xpv_pills") or "Tutti")
+    fm_lbl = str(st.session_state.get("scout_flt_fm_pills") or "Tutti")
+    xfm_lbl = str(st.session_state.get("scout_flt_xfm_pills") or "Tutti")
+    mvnob_lbl = str(st.session_state.get("scout_flt_mvnob_pills") or "Tutti")
+
+    st.session_state["scout_applied_filters"] = {
+        "slots": slots_int,
+        "teams": list(st.session_state.get("scout_draft_teams") or []),
+        "min_pv_pct": _SCOUT_PCT_TO_VAL.get(pv_lbl, 0.0),
+        "min_xpv_pct": _SCOUT_PCT_TO_VAL.get(xpv_lbl, 0.0),
+        "min_fm": _SCOUT_SCORE_TO_VAL.get(fm_lbl, 0.0),
+        "min_xfm": _SCOUT_SCORE_TO_VAL.get(xfm_lbl, 0.0),
+        "min_mvnob": _SCOUT_SCORE_TO_VAL.get(mvnob_lbl, 0.0),
+    }
+    st.session_state["scout_show_filters"] = False
+    st.session_state["scout_page_num"] = 1
+
+
+def _reset_scout_filters() -> None:
+    st.session_state["scout_applied_filters"] = _default_applied_scout_filters()
+    st.session_state["scout_draft_teams"] = []
+    st.session_state["scout_flt_slots_pills"] = ["Tutti"]
+    st.session_state["scout_flt_slots_prev"] = ["Tutti"]
+    st.session_state["scout_flt_pv_pills"] = "Tutti"
+    st.session_state["scout_flt_xpv_pills"] = "Tutti"
+    st.session_state["scout_flt_fm_pills"] = "Tutti"
+    st.session_state["scout_flt_xfm_pills"] = "Tutti"
+    st.session_state["scout_flt_mvnob_pills"] = "Tutti"
+    st.session_state["scout_page_num"] = 1
+
+
+def _apply_scout_indicators() -> None:
+    st.session_state["scout_card_indicators"] = list(st.session_state.get("scout_draft_indicators") or [])[:2]
+    st.session_state["scout_show_indicators"] = False
+
+
+def _clear_scout_indicators() -> None:
+    st.session_state["scout_draft_indicators"] = []
+    st.session_state["scout_card_indicators"] = []
+
+
 def _render_players_view(
     work_df: pd.DataFrame,
     master_df: pd.DataFrame,
@@ -1001,170 +1203,404 @@ def _render_players_view(
     changelog_path: Path | str | None,
     is_demo_mode: bool,
     current_g: int,
+    league_size: int = 8,
 ) -> None:
-    """Renderizza la vista Calciatori (Scout Mode OLED / Tabella) in isolamento DOM."""
-    # ------------------------------------------------------------------
-    # Vista Calciatori (Scout Mode OLED) — layout 2 righe anti-clipping
-    # ------------------------------------------------------------------
-    _render_role_dot_legend()
+    """Renderizza la vista Calciatori OLED Scout v5.0 Fase 4 (`Filtra`, `Ordinamento`, `Indicatori card`)."""
+    # Inizializzazione stato filtri e indicatori
+    if "scout_roles_selected" not in st.session_state:
+        st.session_state["scout_roles_selected"] = []
+    if "scout_sort_asc" not in st.session_state:
+        st.session_state["scout_sort_asc"] = False
+    if "scout_applied_filters" not in st.session_state:
+        st.session_state["scout_applied_filters"] = _default_applied_scout_filters()
+    if "scout_card_indicators" not in st.session_state:
+        st.session_state["scout_card_indicators"] = []
+    if "scout_draft_indicators" not in st.session_state:
+        st.session_state["scout_draft_indicators"] = list(st.session_state["scout_card_indicators"])
+    if "scout_draft_teams" not in st.session_state:
+        st.session_state["scout_draft_teams"] = list(st.session_state["scout_applied_filters"].get("teams") or [])
+    if "scout_show_filters" not in st.session_state:
+        st.session_state["scout_show_filters"] = False
+    if "scout_show_indicators" not in st.session_state:
+        st.session_state["scout_show_indicators"] = False
 
-    c_search, c_role, c_sort = st.columns([2.0, 0.9, 1.15])
+    voti_df = (
+        pd.DataFrame()
+        if is_demo_mode
+        else _load_voti_giornate_cached(str(DEFAULT_VOTI_DIR))
+    )
+
+    default_budget_val = int(default_budget) if default_budget > 0 else 500
+    budget_asta = int(st.session_state.get("listone_budget_asta", default_budget_val))
+    scaled_work = scale_auction_prices(work_df, budget_asta=budget_asta, base_budget=500)
+    scout_df = attach_scout_indicators(
+        scaled_work,
+        voti_df=voti_df,
+        league_size=league_size,
+        current_giornata=current_g,
+    )
+    if "Prezzo Asta (cr)" in scaled_work.columns:
+        scout_df["PCA"] = pd.to_numeric(scaled_work["Prezzo Asta (cr)"], errors="coerce").round(1)
+
+    applied_filters: dict[str, Any] = dict(st.session_state["scout_applied_filters"])
+    n_active_flt = _count_active_scout_filters(applied_filters)
+
+    # ── Riga 1: Cerca giocatori + Filtra ────────────────────────────────────
+    c_search, c_flt = st.columns([4.2, 1.15], vertical_alignment="center")
     with c_search:
         search_query = st.text_input(
-            "Cerca giocatore",
-            placeholder="Nome giocatore...",
-            key="listone_search",
+            "Cerca giocatori",
+            placeholder="Cerca giocatori...",
+            key="scout_search_q",
+            label_visibility="collapsed",
         )
-    with c_role:
-        role_filter = st.selectbox(
-            "Ruolo",
-            options=["Tutti", *ROLE_ORDER],
-            index=0,
-            key="listone_role_filter",
-        )
-    with c_sort:
-        sort_choice = st.selectbox(
-            "Ordina per",
-            options=list(SORT_OPTIONS.keys()),
-            index=0,
-            key="listone_sort_by",
-            help="Under/Over-perf ordina dal valore più basso (migliori Buy-Low). FIA ordina per impatto allenatore sul ruolo.",
+    with c_flt:
+        flt_label = f"Filtra ({n_active_flt})" if n_active_flt > 0 else "Filtra"
+        st.button(
+            flt_label,
+            key="scout_toggle_filters_btn",
+            type="primary" if (n_active_flt > 0 or st.session_state["scout_show_filters"]) else "secondary",
+            width="stretch",
+            on_click=_toggle_scout_filters_drawer,
         )
 
-    f1, f2, f3, f4 = st.columns([1.0, 1.0, 1.25, 1.2])
-    with f1:
-        stat_1_choice = st.selectbox(
-            "Stat 1",
-            options=list(SCOUT_STAT_CHOICES),
-            index=0,  # FM
-            key="scout_stat_1",
+    # ── Riga 2: Toggle ruolo P/D/C/A + Ordinamento descrittivo + Direzione ──
+    selected_roles: list[str] = list(st.session_state.get("scout_roles_selected") or [])
+    sort_keys = [item["key"] for item in SCOUT_INDICATOR_CATALOG]
+    if st.session_state.get("scout_sort_by") not in sort_keys:
+        st.session_state["scout_sort_by"] = "Overall"
+
+    r_cols = st.columns([0.48, 0.48, 0.48, 0.48, 2.6, 0.56], vertical_alignment="center")
+    for idx, r_code in enumerate(ROLE_ORDER):
+        with r_cols[idx]:
+            with st.container(key=f"scout_role_btn_{r_code}"):
+                st.button(
+                    r_code,
+                    key=f"scout_role_toggle_{r_code}",
+                    type="primary" if r_code in selected_roles else "secondary",
+                    width="stretch",
+                    on_click=_toggle_scout_role,
+                    args=(r_code,),
+                )
+    with r_cols[4]:
+        sort_choice = st.selectbox(
+            "Ordinamento",
+            options=sort_keys,
+            format_func=lambda k: f"{SCOUT_INDICATOR_BY_KEY[k]['label']} — {SCOUT_INDICATOR_BY_KEY[k]['category']}",
+            key="scout_sort_by",
+            label_visibility="collapsed",
         )
-    with f2:
-        stat_2_choice = st.selectbox(
-            "Stat 2",
-            options=list(SCOUT_STAT_CHOICES),
-            index=1,  # Gol/Ass
-            key="scout_stat_2",
+    with r_cols[5]:
+        sort_asc = bool(st.session_state.get("scout_sort_asc", False))
+        st.button(
+            "↑" if sort_asc else "↓",
+            key="scout_sort_dir_btn",
+            help="Inverti direzione ordinamento",
+            width="stretch",
+            on_click=_toggle_scout_sort_dir,
         )
-    with f3:
+
+    sort_meta = SCOUT_INDICATOR_BY_KEY.get(sort_choice, SCOUT_INDICATOR_BY_KEY["Overall"])
+    st.caption(f"**{sort_meta['label']}**: {sort_meta['description']}")
+
+    # ── Drawer OLED: Filtra ─────────────────────────────────────────────────
+    if st.session_state.get("scout_show_filters", False):
+        with st.container(key="scout_filters_drawer"):
+            st.markdown(
+                '<div class="q-scout-drawer">'
+                '<div class="q-scout-drawer-title">Filtra calciatori</div>'
+                '<div class="q-scout-drawer-sub">Affina la lista per slot, squadra, presenze e soglie di rendimento. Premi Applica per aggiornare.</div>'
+                "</div>",
+                unsafe_allow_html=True,
+            )
+            st.markdown('<div class="q-scout-filter-lbl">Filtra per slot</div>', unsafe_allow_html=True)
+            if "scout_flt_slots_pills" not in st.session_state:
+                st.session_state["scout_flt_slots_pills"] = ["Tutti"]
+            if "scout_flt_slots_prev" not in st.session_state:
+                st.session_state["scout_flt_slots_prev"] = list(st.session_state["scout_flt_slots_pills"])
+            st.pills(
+                "Filtra per slot",
+                options=_SCOUT_SLOT_LABELS,
+                selection_mode="multi",
+                key="scout_flt_slots_pills",
+                label_visibility="collapsed",
+                on_change=_on_scout_slots_pills_change,
+            )
+
+            st.markdown('<div class="q-scout-filter-lbl">Filtra per squadra</div>', unsafe_allow_html=True)
+            all_teams = sorted(
+                {str(t).strip() for t in scout_df["Squadra"].dropna().astype(str).tolist() if str(t).strip()}
+            ) if ("Squadra" in scout_df.columns and not scout_df.empty) else []
+            draft_teams: list[str] = list(st.session_state.get("scout_draft_teams") or [])
+            team_entries: list[tuple[str, str | None]] = [("Tutti", None)] + [(tm, tm) for tm in all_teams]
+            for i in range(0, len(team_entries), 3):
+                t_row = st.columns(3)
+                for col_i, (lbl, val) in enumerate(team_entries[i : i + 3]):
+                    is_on = (len(draft_teams) == 0) if val is None else (val in draft_teams)
+                    btn_key = "scout_flt_team_all" if val is None else f"scout_flt_team_{i + col_i - 1}"
+                    with t_row[col_i]:
+                        st.button(
+                            lbl,
+                            key=btn_key,
+                            type="primary" if is_on else "secondary",
+                            width="stretch",
+                            on_click=_toggle_scout_draft_team,
+                            args=(val,),
+                        )
+
+            st.markdown('<div class="q-scout-filter-lbl">PV (% partite a voto)</div>', unsafe_allow_html=True)
+            if "scout_flt_pv_pills" not in st.session_state:
+                st.session_state["scout_flt_pv_pills"] = "Tutti"
+            st.pills(
+                "PV %",
+                options=_SCOUT_PCT_OPTIONS,
+                selection_mode="single",
+                key="scout_flt_pv_pills",
+                label_visibility="collapsed",
+            )
+
+            st.markdown('<div class="q-scout-filter-lbl">xPV (% presenze attese su 38)</div>', unsafe_allow_html=True)
+            if "scout_flt_xpv_pills" not in st.session_state:
+                st.session_state["scout_flt_xpv_pills"] = "Tutti"
+            st.pills(
+                "xPV %",
+                options=_SCOUT_PCT_OPTIONS,
+                selection_mode="single",
+                key="scout_flt_xpv_pills",
+                label_visibility="collapsed",
+            )
+
+            st.markdown('<div class="q-scout-filter-lbl">FantaMedia</div>', unsafe_allow_html=True)
+            if "scout_flt_fm_pills" not in st.session_state:
+                st.session_state["scout_flt_fm_pills"] = "Tutti"
+            st.pills(
+                "FantaMedia minima",
+                options=_SCOUT_SCORE_OPTIONS,
+                selection_mode="single",
+                key="scout_flt_fm_pills",
+                label_visibility="collapsed",
+            )
+
+            st.markdown('<div class="q-scout-filter-lbl">xFM</div>', unsafe_allow_html=True)
+            if "scout_flt_xfm_pills" not in st.session_state:
+                st.session_state["scout_flt_xfm_pills"] = "Tutti"
+            st.pills(
+                "xFM minima",
+                options=_SCOUT_SCORE_OPTIONS,
+                selection_mode="single",
+                key="scout_flt_xfm_pills",
+                label_visibility="collapsed",
+            )
+
+            st.markdown('<div class="q-scout-filter-lbl">MVnoB</div>', unsafe_allow_html=True)
+            if "scout_flt_mvnob_pills" not in st.session_state:
+                st.session_state["scout_flt_mvnob_pills"] = "Tutti"
+            st.pills(
+                "MVnoB minima",
+                options=_SCOUT_SCORE_OPTIONS,
+                selection_mode="single",
+                key="scout_flt_mvnob_pills",
+                label_visibility="collapsed",
+            )
+
+            fa_col, fr_col = st.columns([3.0, 1.0])
+            with fa_col:
+                st.button(
+                    "Applica",
+                    key="scout_filters_apply_btn",
+                    type="primary",
+                    width="stretch",
+                    on_click=_apply_scout_filters,
+                )
+            with fr_col:
+                st.button(
+                    "Reset filtri",
+                    key="scout_filters_reset_btn",
+                    width="stretch",
+                    on_click=_reset_scout_filters,
+                )
+
+    # ── Applicazione filtri e ordinamento ───────────────────────────────────
+    filtered = filter_and_sort_scout_df(
+        scout_df,
+        roles=selected_roles or None,
+        search=search_query,
+        slots=applied_filters.get("slots") or None,
+        teams=applied_filters.get("teams") or None,
+        min_pv_pct=float(applied_filters.get("min_pv_pct", 0.0) or 0.0),
+        min_xpv_pct=float(applied_filters.get("min_xpv_pct", 0.0) or 0.0),
+        min_fm=float(applied_filters.get("min_fm", 0.0) or 0.0),
+        min_xfm=float(applied_filters.get("min_xfm", 0.0) or 0.0),
+        min_mvnob=float(applied_filters.get("min_mvnob", 0.0) or 0.0),
+        sort_by=sort_choice,
+        ascending=sort_asc,
+    )
+
+    # Stato lega & budget avanzato compatto
+    active_indicators: list[str] = list(st.session_state.get("scout_card_indicators") or [])[:2]
+    b_ind, b_st, b_mode, b_csv = st.columns([1.65, 1.35, 1.65, 0.90], vertical_alignment="center")
+    with b_ind:
+        st.button(
+            f"+ Indicatori card ({len(active_indicators)}/2)",
+            key="scout_toggle_indicators_btn",
+            type="primary" if st.session_state.get("scout_show_indicators", False) else "secondary",
+            width="stretch",
+            on_click=_toggle_scout_indicators_drawer,
+        )
+    with b_st:
         league_status = st.selectbox(
             "Stato Lega",
             options=["Tutti", "🟢 Solo Svincolati", "🔒 Già nelle Rose"],
             index=0,
             disabled=not bool(all_rostered_names),
             key="listone_league_status",
+            label_visibility="collapsed",
         )
-    with f4:
-        teams_list = ["Tutte"] + sorted(work_df["Squadra"].dropna().astype(str).unique().tolist())
-        team_filter = st.selectbox(
-            "Squadra",
-            options=teams_list,
+    with b_mode:
+        display_mode = st.radio(
+            "Modalità visualizzazione",
+            options=["Vista Card Scout", "Vista Tabella"],
             index=0,
-            key="listone_team_filter",
+            horizontal=True,
+            key="listone_display_mode",
+            label_visibility="collapsed",
         )
+    with b_csv:
+        csv_placeholder = st.empty()
 
-    quick_tags = st.multiselect(
-        "Tag Rapidi",
-        options=list(QUICK_TAG_OPTIONS),
-        default=[],
-        placeholder="Filtra per Rigoristi, Bug di Listone, Occasioni, Diffidati...",
-        key="listone_quick_tags",
-    )
-
-    # Pre-calcolo prezzi scalati + filtri numerici in expander compatto
-    default_budget_val = int(default_budget) if default_budget > 0 else 500
-    budget_asta = int(st.session_state.get("listone_budget_asta", default_budget_val))
-    work_df_preview = scale_auction_prices(work_df, budget_asta=budget_asta, base_budget=500)
-    max_pca_scaled = max(10, int(round(float(work_df_preview["Prezzo Asta (cr)"].max() or 100))))
-
-    with st.expander("Filtri avanzati (PV minime, Budget Asta, Fascia Prezzo)", expanded=False):
-        a1, a2, a3 = st.columns([1.0, 1.0, 1.5])
-        with a1:
-            max_pv = int(work_df["PV"].max()) if not work_df.empty else 13
-            min_pv = st.slider(
-                "PV minime",
-                min_value=0,
-                max_value=max(max_pv, 1),
-                value=0,
-                key="listone_min_pv",
-            )
-        with a2:
-            budget_asta = int(
-                st.number_input(
-                    "Budget Asta Lega",
-                    min_value=100,
-                    max_value=2000,
-                    value=default_budget_val,
-                    step=50,
-                    help="Scala dinamicamente Prezzo Asta (PCA Classic) e Max Bid (+15%).",
-                    key="listone_budget_asta",
-                )
-            )
-        with a3:
-            price_range = st.slider(
-                "Fascia Prezzo (PCA cr)",
-                min_value=0,
-                max_value=max_pca_scaled,
-                value=(0, max_pca_scaled),
-                step=1,
-                key="listone_price_range",
-            )
-
-    work_df = scale_auction_prices(work_df, budget_asta=int(budget_asta), base_budget=500)
-
-    # Applicazione filtri
-    filtered = work_df.copy()
     rostered_lower = {n.strip().lower() for n in all_rostered_names if n.strip()}
-    if rostered_lower:
+    if rostered_lower and not filtered.empty:
         in_roster_mask = filtered["Nome"].astype(str).str.strip().str.lower().isin(rostered_lower)
         if league_status == "🟢 Solo Svincolati":
-            filtered = filtered[~in_roster_mask]
+            filtered = filtered[~in_roster_mask].reset_index(drop=True)
         elif league_status == "🔒 Già nelle Rose":
-            filtered = filtered[in_roster_mask]
+            filtered = filtered[in_roster_mask].reset_index(drop=True)
 
-    if role_filter != "Tutti":
-        filtered = filtered[filtered["R"] == role_filter]
-    if team_filter != "Tutte":
-        filtered = filtered[filtered["Squadra"] == team_filter]
-    if search_query.strip():
-        q = search_query.strip().lower()
-        filtered = filtered[filtered["Nome"].astype(str).str.lower().str.contains(q, regex=False)]
-    if min_pv > 0:
-        filtered = filtered[filtered["PV"] >= min_pv]
+    # Colonne display badge (per tabella, card ed expander)
+    if not filtered.empty:
+        if "stato_infermeria" in filtered.columns:
+            stops_s = filtered["giornate_stop"] if "giornate_stop" in filtered.columns else [0] * len(filtered)
+            filtered["Infermeria"] = [
+                format_injury_badge(st_i, sp_i)
+                for st_i, sp_i in zip(filtered["stato_infermeria"], stops_s)
+            ]
+        else:
+            filtered["Infermeria"] = "OK"
+        filtered["Titolarità"] = (
+            filtered["titolarita_tag"].astype(str) if "titolarita_tag" in filtered.columns else "—"
+        )
+        filtered["Rigorista"] = (
+            filtered["rigorista_badge"].fillna("").astype(str) if "rigorista_badge" in filtered.columns else ""
+        )
+        filtered["Badge"] = (
+            filtered["bug_badge"].fillna("").astype(str) if "bug_badge" in filtered.columns else ""
+        )
+        filtered["Diff."] = (
+            filtered["diffidato"].astype(bool).map(lambda d: "DIFF" if d else "")
+            if "diffidato" in filtered.columns
+            else ""
+        )
 
-    p_lo, p_hi = price_range
-    if p_lo > 0 or p_hi < max_pca_scaled:
-        filtered = filtered[
-            (filtered["Prezzo Asta (cr)"] >= float(p_lo))
-            & (filtered["Prezzo Asta (cr)"] <= float(p_hi))
-        ]
+    # ── Drawer OLED: Aggiungi indicatore (5 categorie, max 2 slot) ──────────
+    if st.session_state.get("scout_show_indicators", False):
+        draft_inds: list[str] = list(st.session_state.get("scout_draft_indicators") or [])[:2]
+        top_preview_row = filtered.iloc[0].to_dict() if not filtered.empty else {}
+        with st.container(key="scout_indicators_drawer"):
+            st.markdown(
+                '<div class="q-scout-drawer">'
+                '<div class="q-scout-drawer-title">Aggiungi indicatore</div>'
+                f'<div class="q-scout-drawer-sub">Seleziona fino a 2 indicatori extra da mostrare sulle card giocatore ({len(draft_inds)}/2 attivi). '
+                'Tutti gli indicatori sono sbloccati.</div>'
+                "</div>",
+                unsafe_allow_html=True,
+            )
+            for cat in SCOUT_INDICATOR_CATEGORIES:
+                cat_items = [it for it in SCOUT_INDICATOR_CATALOG if it["category"] == cat]
+                st.markdown(f'<div class="q-ind-cat-title">{html.escape(cat)}</div>', unsafe_allow_html=True)
+                for idx in range(0, len(cat_items), 2):
+                    pair = cat_items[idx : idx + 2]
+                    i_cols = st.columns(2)
+                    for col_i, item in enumerate(pair):
+                        ikey = str(item["key"])
+                        is_sel = ikey in draft_inds
+                        slot_idx = (draft_inds.index(ikey) + 1) if is_sel else 0
+                        prev_val = format_scout_indicator_value(top_preview_row.get(item["col"]), ikey)
+                        active_cls = " q-ind-card-active" if is_sel else ""
+                        slot_tag = f'<span class="q-ind-slot-tag">SLOT {slot_idx}</span>' if is_sel else ""
+                        with i_cols[col_i]:
+                            with st.container(key=f"ind_card_{ikey.replace('/', '_')}"):
+                                st.markdown(
+                                    f'<div class="q-ind-card{active_cls}">'
+                                    '<div class="q-ind-top">'
+                                    f'<span><span class="q-ind-code">{html.escape(item["label"])}</span> {slot_tag}</span>'
+                                    f'<span class="q-ind-val">{html.escape(prev_val)}</span>'
+                                    "</div>"
+                                    f'<div class="q-ind-desc">{html.escape(item["description"])}</div>'
+                                    "</div>",
+                                    unsafe_allow_html=True,
+                                )
+                                st.button(
+                                    item["label"],
+                                    key=f"ind_btn_{ikey.replace('/', '_')}",
+                                    width="stretch",
+                                    on_click=_toggle_scout_draft_indicator,
+                                    args=(ikey,),
+                                )
+            ia_col, ic_col = st.columns([3.0, 1.0])
+            with ia_col:
+                st.button(
+                    "Aggiorna",
+                    key="scout_indicators_apply_btn",
+                    type="primary",
+                    width="stretch",
+                    on_click=_apply_scout_indicators,
+                )
+            with ic_col:
+                st.button(
+                    "Svuota slot",
+                    key="scout_indicators_clear_btn",
+                    width="stretch",
+                    on_click=_clear_scout_indicators,
+                )
 
-    # Colonne display badge
-    if "stato_infermeria" in filtered.columns:
-        stops_s = filtered["giornate_stop"] if "giornate_stop" in filtered.columns else [0] * len(filtered)
-        filtered["Infermeria"] = [
-            format_injury_badge(st_i, sp_i)
-            for st_i, sp_i in zip(filtered["stato_infermeria"], stops_s)
-        ]
-    else:
-        filtered["Infermeria"] = "OK"
-    filtered["Titolarità"] = (
-        filtered["titolarita_tag"].astype(str)
-        if "titolarita_tag" in filtered.columns
-        else "—"
-    )
-    filtered["Rigorista"] = (
-        filtered["rigorista_badge"].fillna("").astype(str)
-        if "rigorista_badge" in filtered.columns
-        else ""
-    )
-    filtered["Badge"] = filtered["bug_badge"].fillna("").astype(str)
-    filtered["Diff."] = (
-        filtered["diffidato"].astype(bool).map(lambda d: "DIFF" if d else "")
-        if "diffidato" in filtered.columns
-        else ""
-    )
+    # Pillole informative compatte su slot/filtri attivi
+    active_chips: list[str] = []
+    if applied_filters.get("slots"):
+        int_to_lbl = {v: k for k, v in _SCOUT_SLOT_TO_INT.items()}
+        active_chips.append("Slot: " + ", ".join(int_to_lbl.get(s, str(s)) for s in applied_filters["slots"]))
+    if applied_filters.get("teams"):
+        active_chips.append("Squadre: " + ", ".join(applied_filters["teams"][:3]) + ("..." if len(applied_filters["teams"]) > 3 else ""))
+    if float(applied_filters.get("min_pv_pct", 0.0) or 0.0) > 0:
+        active_chips.append(f"PV ≥ {int(applied_filters['min_pv_pct'])}%")
+    if float(applied_filters.get("min_xpv_pct", 0.0) or 0.0) > 0:
+        active_chips.append(f"xPV ≥ {int(applied_filters['min_xpv_pct'])}%")
+    for fk, flbl in (("min_fm", "FM"), ("min_xfm", "xFM"), ("min_mvnob", "MVnoB")):
+        if float(applied_filters.get(fk, 0.0) or 0.0) > 0:
+            active_chips.append(f"{flbl} ≥ {float(applied_filters[fk]):.2f}")
+    if active_chips:
+        st.caption("Filtri attivi: " + " · ".join(active_chips))
 
+    # Expander opzionale Budget Asta
+    with st.expander("Budget Asta & Tag Rapidi", expanded=False):
+        eb1, eb2 = st.columns([1.0, 2.0])
+        with eb1:
+            st.number_input(
+                "Budget Asta Lega",
+                min_value=100,
+                max_value=2000,
+                value=default_budget_val,
+                step=50,
+                help="Scala dinamicamente Prezzo Asta (PCA Classic) e Max Bid (+15%).",
+                key="listone_budget_asta",
+            )
+        with eb2:
+            quick_tags = st.multiselect(
+                "Tag Rapidi",
+                options=list(QUICK_TAG_OPTIONS),
+                default=[],
+                placeholder="Filtra per Rigoristi, Bug di Listone, Occasioni, Diffidati...",
+                key="listone_quick_tags",
+            )
     if quick_tags and not filtered.empty:
         tag_mask = pd.Series(False, index=filtered.index)
         if "🎯 Rigoristi" in quick_tags:
@@ -1183,21 +1619,28 @@ def _render_players_view(
             tag_mask = tag_mask | (filtered["Diff."].astype(str).str.strip() != "")
         if "🏥 Infortunati/Squalificati" in quick_tags and "stato_infermeria" in filtered.columns:
             tag_mask = tag_mask | (filtered["stato_infermeria"].astype(str) != STATO_DISPONIBILE)
-        filtered = filtered[tag_mask]
+        filtered = filtered[tag_mask].reset_index(drop=True)
 
-    sort_col, sort_asc, main_lbl = SORT_OPTIONS[sort_choice]
-    if sort_col not in filtered.columns:
-        sort_col, sort_asc, main_lbl = "Overall", False, "OVERALL"
-    filtered = filtered.sort_values(
-        by=[sort_col, "Overall"] if sort_col != "Overall" else ["Overall", "xFM"],
-        ascending=[sort_asc, False] if sort_col != "Overall" else [False, False],
-        na_position="last",
-    ).reset_index(drop=True)
+    # Export CSV nella barra superiore
+    role_filter_single = selected_roles[0] if len(selected_roles) == 1 else "Tutti"
+    available_cols = [
+        c
+        for c in LISTONE_DISPLAY_COLS
+        if c in filtered.columns and (c != "Gs" or role_filter_single in ("Tutti", "P"))
+    ]
+    export_df = filtered[available_cols].copy() if not filtered.empty else pd.DataFrame(columns=available_cols)
+    csv_bytes = export_df.to_csv(index=False).encode("utf-8")
+    with csv_placeholder:
+        st.download_button(
+            "CSV",
+            data=csv_bytes,
+            file_name="listone_filtrato.csv",
+            mime="text/csv",
+            key="listone_export_csv_btn",
+            width="stretch",
+        )
 
-    # KPI riepilogativi OLED
-    pen_cnt = int((filtered["Rigorista"].astype(str).str.strip() != "").sum()) if not filtered.empty else 0
-    bug_cnt = int(filtered["Badge"].astype(str).str.contains("⚡ Bug", regex=False).sum()) if not filtered.empty else 0
-    val_cnt = int(filtered["Badge"].astype(str).str.contains("💎", regex=False).sum()) if not filtered.empty else 0
+    # KPI riepilogativi OLED compatti
     if not filtered.empty:
         top_ov = filtered.sort_values("Overall", ascending=False).iloc[0]
         top_xfm = filtered.sort_values("xFM", ascending=False).iloc[0]
@@ -1208,6 +1651,9 @@ def _render_players_view(
     else:
         top_ov_val, top_ov_sub = "—", "Nessun giocatore"
         top_xfm_val, top_xfm_sub = "—", "Nessun giocatore"
+    pen_cnt = int((filtered["Rigorista"].astype(str).str.strip() != "").sum()) if not filtered.empty else 0
+    bug_cnt = int(filtered["Badge"].astype(str).str.contains("⚡ Bug", regex=False).sum()) if not filtered.empty else 0
+    val_cnt = int(filtered["Badge"].astype(str).str.contains("💎", regex=False).sum()) if not filtered.empty else 0
 
     render_oled_kpi_grid(
         [
@@ -1223,47 +1669,9 @@ def _render_players_view(
         render_empty_state(
             "",
             "Nessun giocatore trovato",
-            "Prova ad allargare i filtri su ruolo, stato lega, tag rapidi o fascia prezzo.",
+            "Prova ad allargare i filtri su ruolo, slot, squadra o soglie di rendimento.",
         )
     else:
-        available_cols = [
-            c
-            for c in LISTONE_DISPLAY_COLS
-            if c in filtered.columns and (c != "Gs" or role_filter in ("Tutti", "P"))
-        ]
-        export_df = filtered[available_cols].copy()
-        csv_bytes = export_df.to_csv(index=False).encode("utf-8")
-
-        mode_col, extra_col, exp_col = st.columns([1.85, 1.15, 0.95])
-        with mode_col:
-            display_mode = st.radio(
-                "Modalità visualizzazione",
-                options=["Vista Card Scout", "Vista Tabella"],
-                index=0,
-                horizontal=True,
-                key="listone_display_mode",
-                label_visibility="collapsed",
-            )
-        with extra_col:
-            show_all_cols = False
-            if display_mode == "Vista Tabella":
-                show_all_cols = st.toggle(
-                    "Tutte le colonne",
-                    value=False,
-                    key="listone_show_all_cols",
-                )
-            else:
-                st.caption(f"Ordinato per **{sort_choice}** · {SCOUT_PAGE_SIZE} per pagina")
-        with exp_col:
-            st.download_button(
-                "Esporta CSV",
-                data=csv_bytes,
-                file_name="listone_filtrato.csv",
-                mime="text/csv",
-                key="listone_export_csv_btn",
-                width="stretch",
-            )
-
         if display_mode == "Vista Card Scout":
             total_rows = len(filtered)
             total_pages = max(1, math.ceil(total_rows / SCOUT_PAGE_SIZE))
@@ -1277,27 +1685,54 @@ def _render_players_view(
             page_df = filtered.iloc[start_idx:end_idx]
 
             selected_focus = str(st.session_state.get("listone_trend_player", "") or "")
-            rows_html: list[str] = []
-            for rec in page_df.to_dict(orient="records"):
-                s1_lbl, s1_val = _format_scout_stat(rec, stat_1_choice)
-                s2_lbl, s2_val = _format_scout_stat(rec, stat_2_choice)
-                m_val, m_lbl = _format_main_metric(rec, sort_col, main_lbl)
-                rows_html.append(
-                    build_scout_player_row_html(
-                        nome=str(rec.get("Nome", "—")),
-                        ruolo=str(rec.get("R", "")),
-                        squadra=str(rec.get("Squadra", "—")),
-                        stat1_label=s1_lbl,
-                        stat1_val=s1_val,
-                        stat2_label=s2_lbl,
-                        stat2_val=s2_val,
-                        main_val=m_val,
-                        main_label=m_lbl,
-                        badges=_row_mini_badges(rec),
-                        is_selected=(str(rec.get("Nome", "")) == selected_focus),
+            slot1_key = active_indicators[0] if len(active_indicators) >= 1 else None
+            slot2_key = active_indicators[1] if len(active_indicators) >= 2 else None
+            main_col = str(sort_meta["col"])
+            main_lbl = str(sort_meta["short_label"])
+
+            for role_code in ROLE_ORDER:
+                grp_df = page_df[page_df["R"].astype(str).str.strip().str.upper() == role_code]
+                if grp_df.empty:
+                    continue
+                render_role_group_header(role_code, len(grp_df))
+                rows_html: list[str] = []
+                for rec in grp_df.to_dict(orient="records"):
+                    if slot1_key:
+                        s1_meta = SCOUT_INDICATOR_BY_KEY[slot1_key]
+                        s1_lbl = str(s1_meta["short_label"])
+                        s1_val = format_scout_indicator_value(rec.get(s1_meta["col"]), slot1_key)
+                        s1_empty = False
+                    else:
+                        s1_lbl, s1_val, s1_empty = "AGGIUNGI", "+", True
+
+                    if slot2_key:
+                        s2_meta = SCOUT_INDICATOR_BY_KEY[slot2_key]
+                        s2_lbl = str(s2_meta["short_label"])
+                        s2_val = format_scout_indicator_value(rec.get(s2_meta["col"]), slot2_key)
+                        s2_empty = False
+                    else:
+                        s2_lbl, s2_val, s2_empty = "AGGIUNGI", "+", True
+
+                    m_val = format_scout_indicator_value(rec.get(main_col), sort_choice)
+                    rows_html.append(
+                        build_scout_player_row_html(
+                            nome=str(rec.get("Nome", "—")),
+                            ruolo=str(rec.get("R", "")),
+                            squadra=str(rec.get("Squadra", "—")),
+                            stat1_label=s1_lbl,
+                            stat1_val=s1_val,
+                            stat2_label=s2_lbl,
+                            stat2_val=s2_val,
+                            main_val=m_val,
+                            main_label=main_lbl,
+                            badges=_row_mini_badges(rec),
+                            is_selected=(str(rec.get("Nome", "")) == selected_focus),
+                            slot_badge=str(rec.get("Slot_label", "") or ""),
+                            stat1_empty=s1_empty,
+                            stat2_empty=s2_empty,
+                        )
                     )
-                )
-            render_scout_player_list(rows_html)
+                render_scout_player_list(rows_html)
 
             if total_pages > 1:
                 p_prev, p_info, p_next = st.columns([0.95, 2.1, 0.95])
@@ -1318,11 +1753,18 @@ def _render_players_view(
                         st.session_state["scout_page_num"] = cur_page + 1
                         st.rerun()
         else:
+            show_all_cols = st.toggle(
+                "Tutte le colonne",
+                value=False,
+                key="listone_show_all_cols",
+            )
             compact_cols = [c for c in LISTONE_COMPACT_COLS if c in filtered.columns]
-            if role_filter == "P":
+            if role_filter_single == "P":
                 compact_cols = ["Gs" if c == "Gol" else c for c in compact_cols if c != "Ass"]
                 compact_cols = [c for c in compact_cols if c in filtered.columns]
-            table_source_cols = available_cols if show_all_cols else compact_cols
+            extra_cols = [c for c in ("Slot_label", "MVnoB", "PV_pct", "xPV_pct") if c in filtered.columns]
+            table_source_cols = (available_cols + extra_cols) if show_all_cols else compact_cols
+            table_source_cols = list(dict.fromkeys(table_source_cols))
             table_df = filtered[table_source_cols].copy()
 
             style_format_all = {
@@ -1333,12 +1775,16 @@ def _render_players_view(
                 "Under/Over": "{:+.2f}",
                 "xMV": "{:.2f}",
                 "MV": "{:.2f}",
+                "MVnoB": "{:.2f}",
                 "xPV": "{:.1f}",
+                "Forma": "{:.2f}",
                 "Trend": "{:+.2f}",
                 "FIA": "{:+.2f}",
                 "hMV": "{:.2f}",
                 "hFM": "{:.2f}",
                 "PMA Classic": "{:.1f}",
+                "PV_pct": "{:.0f}%",
+                "xPV_pct": "{:.0f}%",
             }
             style_fmt = {k: v for k, v in style_format_all.items() if k in table_df.columns}
             styled = table_df.style
@@ -1355,6 +1801,7 @@ def _render_players_view(
                 width="stretch",
                 column_config={
                     "R": st.column_config.TextColumn("R", width="small"),
+                    "Slot_label": st.column_config.TextColumn("Slot"),
                     "Badge": st.column_config.TextColumn("Segnale"),
                     "Overall": st.column_config.ProgressColumn("Overall", min_value=40.0, max_value=99.0, format="%.1f"),
                     "Prezzo Asta (cr)": st.column_config.NumberColumn("Prezzo Asta"),
@@ -1368,7 +1815,7 @@ def _render_players_view(
                     "Esp": st.column_config.NumberColumn("Esp", format="%d"),
                     "Gs": st.column_config.NumberColumn("Gs", format="%d"),
                     "xPV": st.column_config.NumberColumn("Pres. Attese"),
-                    "Forma": st.column_config.ProgressColumn("Forma", min_value=0.0, max_value=100.0, format="%.1f"),
+                    "Forma": st.column_config.NumberColumn("Forma (ult.5)"),
                     "FIA": st.column_config.NumberColumn("Impatto Allen."),
                     "hMV": st.column_config.NumberColumn("Storico MV"),
                     "hFM": st.column_config.NumberColumn("Storico FM"),
@@ -1397,18 +1844,13 @@ def _render_players_view(
         with t_info_col:
             render_oled_kpi_grid(
                 [
-                    {"label": "Ranking di Ruolo", "value": f"#{rank_pos}/{rank_tot}", "sub": role_plural},
+                    {"label": "Ranking di Ruolo", "value": f"#{rank_pos}/{rank_tot}", "sub": f"{role_plural} · {sel_row.get('Slot_label', '')}"},
                     {"label": "Overall", "value": f"{float(sel_row['Overall']):.1f}", "sub": f"xFM {float(sel_row['xFM']):.2f} · FM {float(sel_row['FM']):.2f}"},
                     {"label": "Trend", "value": f"{float(sel_row.get('Trend', 0.0)):+.2f}", "sub": str(sel_row.get("Titolarità") or "—")},
                 ],
                 cols=3,
             )
 
-        voti_df = (
-            pd.DataFrame()
-            if is_demo_mode
-            else _load_voti_giornate_cached(str(DEFAULT_VOTI_DIR))
-        )
         render_player_card(sel_row, voti_giornate_df=voti_df, current_g=current_g)
         trend_df, is_real_trend = get_player_matchday_trend(
             sel_row,
@@ -1625,6 +2067,8 @@ def render_tab_listone(
     is_demo_mode: bool = False,
     calendario_path: Path | str = DEFAULT_CALENDARIO_PATH,
     only_view: str | None = None,
+    current_g: int | None = None,
+    league_size: int = 8,
 ) -> None:
     """Renderizza le viste Listone OLED: Calciatori, Squadre, Allenatori, Osservati, Confronto 1 vs 1.
 
@@ -1650,8 +2094,8 @@ def render_tab_listone(
         )
 
     work_df = master_df.copy()
-    current_g = detect_current_matchday(work_df)
-    work_df = enrich_classic_stats_columns(work_df, current_g=current_g)
+    resolved_g = int(current_g) if (current_g is not None and int(current_g) > 0) else detect_current_matchday(work_df)
+    work_df = enrich_classic_stats_columns(work_df, current_g=resolved_g)
     work_df = attach_fia_column(work_df)
     if "bug_badge" not in work_df.columns:
         work_df["bug_badge"] = compute_listone_bugs(work_df)
@@ -1678,7 +2122,7 @@ def render_tab_listone(
         if selected_view == view_compare:
             _render_player_comparison_view(
                 work_df=work_df,
-                current_g=current_g,
+                current_g=resolved_g,
                 is_demo_mode=is_demo_mode,
                 calendario_path=calendario_path,
             )
@@ -1706,5 +2150,6 @@ def render_tab_listone(
                 default_budget=default_budget,
                 changelog_path=changelog_path,
                 is_demo_mode=is_demo_mode,
-                current_g=current_g,
+                current_g=resolved_g,
+                league_size=league_size,
             )

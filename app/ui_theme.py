@@ -1744,22 +1744,41 @@ section[data-testid="stSidebar"],
     max-width: 1180px;
 }
 
-/* Bottom navigation fissa */
+/* Bottom navigation fissa (CSS Grid deterministico al primo paint) */
 .st-key-bottom_nav_bar {
     position: fixed !important;
-    bottom: 0;
-    left: 0;
-    right: 0;
-    z-index: 999;
+    bottom: 0 !important;
+    left: 0 !important;
+    right: 0 !important;
+    width: 100% !important;
+    z-index: 999 !important;
     background: rgba(5, 6, 8, 0.97);
     border-top: 1px solid rgba(255, 255, 255, 0.10);
     padding: 0.42rem 0.9rem calc(0.42rem + env(safe-area-inset-bottom, 0px)) 0.9rem;
     backdrop-filter: blur(10px);
+    box-sizing: border-box !important;
+}
+.st-key-bottom_nav_bar > [data-testid="stElementContainer"],
+.st-key-bottom_nav_bar [data-testid="stLayoutWrapper"] {
+    width: 100% !important;
 }
 .st-key-bottom_nav_bar [data-testid="stHorizontalBlock"] {
-    max-width: 640px;
-    margin: 0 auto;
-    gap: 0.35rem;
+    display: grid !important;
+    grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
+    width: 100% !important;
+    max-width: 640px !important;
+    margin: 0 auto !important;
+    gap: 0.35rem !important;
+    align-items: stretch !important;
+}
+.st-key-bottom_nav_bar [data-testid="stColumn"] {
+    width: 100% !important;
+    min-width: 0 !important;
+    flex: 1 1 0% !important;
+}
+.st-key-bottom_nav_bar [data-testid="stColumn"] > div,
+.st-key-bottom_nav_bar [data-testid="stButton"] {
+    width: 100% !important;
 }
 .st-key-bottom_nav_bar .stButton > button:not([kind="primary"]) {
     width: 100%;
@@ -2391,6 +2410,605 @@ section[data-testid="stSidebar"],
     border-color: #38BDF8 !important;
     opacity: 1 !important;
 }
+
+/* ============ v5.0 Fase 3 — Update Checker, Bivio Lega, Asta Live ============ */
+.q-update-banner {
+    background: linear-gradient(90deg, rgba(217, 155, 38, 0.14) 0%, rgba(17, 19, 24, 0.96) 65%);
+    border: 1px solid rgba(217, 155, 38, 0.42);
+    border-left: 4px solid #D99B26;
+    border-radius: 12px;
+    padding: 0.68rem 0.92rem;
+    margin: 0.15rem 0 0.72rem 0;
+}
+.q-update-banner-title {
+    font-size: 0.84rem;
+    font-weight: 700;
+    color: #FDE68A;
+    margin-bottom: 0.14rem;
+}
+.q-update-banner-msg {
+    font-size: 0.78rem;
+    color: #E5E7EB;
+    margin: 0;
+}
+.q-bivio-card {
+    background: #111318;
+    border: 1px solid rgba(255, 255, 255, 0.10);
+    border-radius: 16px;
+    padding: 1.05rem 1.05rem 0.90rem 1.05rem;
+    min-height: 118px;
+    margin-bottom: 0.45rem;
+}
+.q-bivio-card-title {
+    font-size: 1.02rem;
+    font-weight: 800;
+    color: #FFFFFF;
+    margin-bottom: 0.28rem;
+}
+.q-bivio-card-sub {
+    font-size: 0.80rem;
+    color: #8B92A0;
+    line-height: 1.40;
+    margin: 0;
+}
+.q-saved-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.34rem;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.68rem;
+    font-weight: 700;
+    color: #86EFAC;
+    background: rgba(34, 197, 94, 0.12);
+    border: 1px solid rgba(34, 197, 94, 0.38);
+    border-radius: 999px;
+    padding: 0.20rem 0.64rem;
+    white-space: nowrap;
+}
+.q-saved-pill-demo {
+    color: #FDE68A;
+    background: rgba(217, 155, 38, 0.12);
+    border-color: rgba(217, 155, 38, 0.40);
+}
+.q-auction-analyzer {
+    background: linear-gradient(180deg, #151821 0%, #0E1015 100%);
+    border: 1px solid rgba(255, 255, 255, 0.11);
+    border-radius: 16px;
+    padding: 0.95rem 1.12rem;
+    margin: 0.45rem 0 0.72rem 0;
+}
+.q-analyzer-head {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.55rem;
+    margin-bottom: 0.72rem;
+}
+.q-analyzer-player {
+    font-size: 1.12rem;
+    font-weight: 800;
+    color: #FFFFFF;
+}
+.q-analyzer-sub {
+    font-size: 0.76rem;
+    color: #8B92A0;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+}
+.q-analyzer-metrics {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 0.60rem;
+    margin-bottom: 0.62rem;
+}
+.q-analyzer-box {
+    background: #0A0C10;
+    border: 1px solid #1E222A;
+    border-radius: 12px;
+    padding: 0.62rem 0.50rem;
+    text-align: center;
+}
+.q-analyzer-box-main {
+    border-width: 1.5px;
+}
+.q-analyzer-val {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 1.42rem;
+    font-weight: 800;
+    color: #FFFFFF;
+    line-height: 1.12;
+}
+.q-analyzer-val-big {
+    font-size: 1.72rem;
+}
+.q-analyzer-lbl {
+    font-size: 0.66rem;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: #8B92A0;
+    margin-top: 0.18rem;
+}
+.q-analyzer-reasons {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.36rem;
+}
+.q-analyzer-chip {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.68rem;
+    color: #D1D5DB;
+    background: #171A21;
+    border: 1px solid rgba(255, 255, 255, 0.10);
+    border-radius: 999px;
+    padding: 0.14rem 0.54rem;
+}
+.q-sem-pill {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.68rem;
+    font-weight: 800;
+    letter-spacing: 0.07em;
+    border-radius: 999px;
+    padding: 0.22rem 0.66rem;
+    border: 1px solid transparent;
+    white-space: nowrap;
+}
+.q-sem-emerald { color: #86EFAC; background: rgba(34, 197, 94, 0.14); border-color: rgba(34, 197, 94, 0.48); }
+.q-sem-cyan { color: #93C5FD; background: rgba(59, 130, 246, 0.14); border-color: rgba(59, 130, 246, 0.48); }
+.q-sem-amber { color: #FDE68A; background: rgba(217, 155, 38, 0.16); border-color: rgba(217, 155, 38, 0.48); }
+.q-sem-rose { color: #FCA5A5; background: rgba(239, 68, 68, 0.15); border-color: rgba(239, 68, 68, 0.48); }
+
+/* ============ v5.0 Fase 4 — Tab Scout OLED, Filtra, Indicatori Card ============ */
+.q-scout-hdr-meta {
+    display: flex;
+    align-items: center;
+    gap: 0.46rem;
+    margin-top: -0.45rem;
+    margin-bottom: 0.35rem;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.69rem;
+    color: #8B92A0;
+    flex-wrap: wrap;
+}
+.st-key-scout_settings_btn .stButton > button {
+    width: 40px;
+    height: 40px;
+    min-height: 40px;
+    padding: 0;
+    border-radius: 999px !important;
+    background: #111318 !important;
+    border: 1px solid rgba(255, 255, 255, 0.14) !important;
+    color: #FFFFFF !important;
+    font-size: 1.05rem;
+}
+.st-key-scout_open_infermeria_btn .stButton > button,
+.st-key-scout_open_advisor_btn .stButton > button,
+.st-key-scout_back_from_utility_btn .stButton > button {
+    border-radius: 999px !important;
+    min-height: 36px !important;
+    padding: 0.22rem 0.72rem !important;
+    font-size: 0.76rem !important;
+    background: #111318 !important;
+    border: 1px solid rgba(255, 255, 255, 0.12) !important;
+    color: #D1D5DB !important;
+}
+.st-key-scout_open_infermeria_btn .stButton > button:hover,
+.st-key-scout_open_advisor_btn .stButton > button:hover,
+.st-key-scout_back_from_utility_btn .stButton > button:hover {
+    background: #171A21 !important;
+    border-color: rgba(255, 255, 255, 0.28) !important;
+    color: #FFFFFF !important;
+}
+
+/* Toggle ruolo colorati */
+.st-key-scout_role_btn_P .stButton > button[kind="primary"] {
+    background: rgba(217, 155, 38, 0.22) !important;
+    border: 1.5px solid #D99B26 !important;
+    color: #FDE68A !important;
+}
+.st-key-scout_role_btn_D .stButton > button[kind="primary"] {
+    background: rgba(34, 197, 94, 0.22) !important;
+    border: 1.5px solid #22C55E !important;
+    color: #86EFAC !important;
+}
+.st-key-scout_role_btn_C .stButton > button[kind="primary"] {
+    background: rgba(59, 130, 246, 0.22) !important;
+    border: 1.5px solid #3B82F6 !important;
+    color: #93C5FD !important;
+}
+.st-key-scout_role_btn_A .stButton > button[kind="primary"] {
+    background: rgba(239, 68, 68, 0.22) !important;
+    border: 1.5px solid #EF4444 !important;
+    color: #FCA5A5 !important;
+}
+.st-key-scout_role_btn_P .stButton > button:not([kind="primary"]) {
+    border-bottom: 2px solid #D99B2688 !important;
+}
+.st-key-scout_role_btn_D .stButton > button:not([kind="primary"]) {
+    border-bottom: 2px solid #22C55E88 !important;
+}
+.st-key-scout_role_btn_C .stButton > button:not([kind="primary"]) {
+    border-bottom: 2px solid #3B82F688 !important;
+}
+.st-key-scout_role_btn_A .stButton > button:not([kind="primary"]) {
+    border-bottom: 2px solid #EF444488 !important;
+}
+
+/* Badge Slot e slot indicatore vuoto '+' */
+.q-scout-slot-badge {
+    display: inline-flex;
+    align-items: center;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.60rem;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    color: #D1D5DB;
+    background: #1B1F27;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 5px;
+    padding: 0.05rem 0.34rem;
+    margin-left: 0.32rem;
+    vertical-align: middle;
+}
+.q-scout-stat-empty {
+    border: 1px dashed rgba(255, 255, 255, 0.20) !important;
+    background: #0D0F14 !important;
+}
+.q-scout-stat-empty .q-scout-stat-val {
+    color: #6B7280 !important;
+    font-size: 0.96rem !important;
+}
+.q-scout-stat-empty .q-scout-stat-lbl {
+    color: #525866 !important;
+}
+
+/* Tema dark OLED per st.pills */
+[data-testid="stPills"] button,
+[data-testid="stButtonGroup"] button[kind="pills"] {
+    background: #111318 !important;
+    border: 1px solid rgba(255, 255, 255, 0.12) !important;
+    color: #D1D5DB !important;
+    border-radius: 999px !important;
+    font-size: 0.76rem !important;
+    font-weight: 600 !important;
+}
+[data-testid="stPills"] button:hover,
+[data-testid="stButtonGroup"] button[kind="pills"]:hover {
+    background: #171A21 !important;
+    border-color: rgba(255, 255, 255, 0.28) !important;
+    color: #FFFFFF !important;
+}
+[data-testid="stPills"] button[kind="pillsActive"],
+[data-testid="stButtonGroup"] button[kind="pillsActive"],
+[data-testid="stPills"] button[aria-pressed="true"] {
+    background: rgba(56, 189, 248, 0.20) !important;
+    border: 1px solid #38BDF8 !important;
+    color: #FFFFFF !important;
+}
+
+/* Drawer Filtra e Aggiungi indicatore */
+.q-scout-drawer {
+    background: #0C0E13;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 16px;
+    padding: 0.95rem 1.05rem;
+    margin: 0.35rem 0 0.85rem 0;
+}
+.q-scout-drawer-title {
+    font-size: 1.04rem;
+    font-weight: 800;
+    color: #FFFFFF;
+    margin-bottom: 0.16rem;
+}
+.q-scout-drawer-sub {
+    font-size: 0.78rem;
+    color: #8B92A0;
+    margin-bottom: 0.60rem;
+}
+.q-scout-filter-lbl {
+    font-size: 0.70rem;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: #8B92A0;
+    margin: 0.58rem 0 0.28rem 0;
+}
+.q-ind-cat-title {
+    font-size: 0.72rem;
+    font-weight: 700;
+    letter-spacing: 0.09em;
+    text-transform: uppercase;
+    color: #9CA3AF;
+    margin: 0.72rem 0 0.36rem 0;
+}
+.q-ind-card {
+    background: #111318;
+    border: 1px solid rgba(255, 255, 255, 0.09);
+    border-radius: 13px;
+    padding: 0.68rem 0.78rem;
+    min-height: 92px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 0.26rem;
+    transition: background 0.14s ease, border-color 0.14s ease;
+}
+.q-ind-card-active {
+    border: 1.5px solid #22C55E !important;
+    background: linear-gradient(180deg, rgba(34, 197, 94, 0.12) 0%, #111318 78%) !important;
+}
+.q-ind-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 0.45rem;
+}
+.q-ind-code {
+    font-size: 0.90rem;
+    font-weight: 800;
+    color: #FFFFFF;
+}
+.q-ind-val {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.88rem;
+    font-weight: 700;
+    color: #38BDF8;
+}
+.q-ind-card-active .q-ind-val {
+    color: #86EFAC;
+}
+.q-ind-desc {
+    font-size: 0.72rem;
+    color: #8B92A0;
+    line-height: 1.32;
+}
+.q-ind-slot-tag {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.58rem;
+    font-weight: 800;
+    color: #050608;
+    background: #22C55E;
+    border-radius: 999px;
+    padding: 0.05rem 0.36rem;
+}
+[class*="st-key-ind_card_"] {
+    position: relative;
+    margin-bottom: 0.42rem;
+}
+[class*="st-key-ind_card_"] [data-testid="stElementContainer"]:has(button) {
+    position: absolute;
+    inset: 0;
+    width: 100% !important;
+    height: 100% !important;
+    z-index: 2;
+}
+[class*="st-key-ind_card_"] [data-testid="stButton"] {
+    width: 100% !important;
+    height: 100% !important;
+}
+[class*="st-key-ind_card_"] button {
+    width: 100% !important;
+    height: 100% !important;
+    min-height: 100% !important;
+    opacity: 0 !important;
+    cursor: pointer;
+}
+[class*="st-key-ind_card_"]:hover .q-ind-card {
+    background: #171A21;
+    border-color: rgba(255, 255, 255, 0.28);
+}
+
+/* Primary Blue CTA per Filtra / Aggiungi indicatore */
+.st-key-scout_filters_apply_btn .stButton > button,
+.st-key-scout_indicators_apply_btn .stButton > button {
+    background: #0284C7 !important;
+    border: 1px solid #0EA5E9 !important;
+    color: #FFFFFF !important;
+    font-weight: 700 !important;
+    border-radius: 12px !important;
+    min-height: 44px !important;
+    box-shadow: none !important;
+}
+.st-key-scout_filters_apply_btn .stButton > button:hover,
+.st-key-scout_indicators_apply_btn .stButton > button:hover {
+    background: #0EA5E9 !important;
+    border-color: #38BDF8 !important;
+    opacity: 1 !important;
+}
+
+/* Griglia compatta bottoni filtro squadra */
+[class*="st-key-scout_flt_team_"] .stButton > button[kind="primary"] {
+    background: rgba(56, 189, 248, 0.20) !important;
+    border: 1px solid #38BDF8 !important;
+    color: #FFFFFF !important;
+}
+
+/* ============ v5.0 Fase 5 — Tab Ricerca OLED ============ */
+.q-search-header-row {
+    display: flex;
+    align-items: baseline;
+    gap: 0.62rem;
+    flex-wrap: wrap;
+}
+.q-search-title {
+    font-size: 1.48rem;
+    font-weight: 800;
+    color: #FFFFFF;
+    letter-spacing: -0.025em;
+    line-height: 1.15;
+}
+.q-search-divider {
+    color: rgba(255, 255, 255, 0.22);
+    font-weight: 400;
+    font-size: 1.05rem;
+}
+.q-search-updated {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.74rem;
+    color: #8B92A0;
+}
+.q-search-badge-row {
+    margin-top: 0.28rem;
+    margin-bottom: 0.55rem;
+}
+.st-key-search_settings_btn .stButton > button {
+    width: 44px;
+    height: 44px;
+    min-height: 44px;
+    padding: 0;
+    border-radius: 999px !important;
+    background: #111318 !important;
+    border: 1px solid rgba(255, 255, 255, 0.14) !important;
+    color: #FFFFFF !important;
+    font-size: 1.10rem;
+    float: right;
+}
+.st-key-search_settings_btn .stButton > button:hover {
+    background: #171A21 !important;
+    border-color: rgba(255, 255, 255, 0.28) !important;
+}
+.st-key-search_bar_wrap div[data-baseweb="input"] > div {
+    background-color: #111318 !important;
+    border: 1px solid rgba(255, 255, 255, 0.13) !important;
+    border-radius: 14px !important;
+    min-height: 48px !important;
+    padding-left: 2.35rem !important;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='18' height='18' viewBox='0 0 24 24' fill='none' stroke='%238B92A0' stroke-width='2.1' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='11' cy='11' r='8'/%3E%3Cpath d='m21 21-4.3-4.3'/%3E%3C/svg%3E") !important;
+    background-repeat: no-repeat !important;
+    background-position: 0.85rem center !important;
+    transition: border-color 0.14s ease !important;
+}
+.st-key-search_bar_wrap div[data-baseweb="input"] > div:focus-within {
+    border-color: rgba(56, 189, 248, 0.65) !important;
+    box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.35) !important;
+}
+.st-key-search_bar_wrap input {
+    background: transparent !important;
+    font-size: 0.94rem !important;
+    color: #FFFFFF !important;
+}
+.q-search-empty-card {
+    background: linear-gradient(180deg, #13161E 0%, #0C0E13 100%);
+    border: 1px solid rgba(255, 255, 255, 0.10);
+    border-radius: 18px;
+    padding: 2.55rem 1.80rem;
+    margin: 0.85rem 0 1.05rem 0;
+    text-align: center;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 0.58rem;
+}
+.q-search-empty-icon {
+    width: 48px;
+    height: 48px;
+    border-radius: 14px;
+    background: #171A21;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    margin-bottom: 0.20rem;
+}
+.q-search-empty-title {
+    font-size: 1.24rem;
+    font-weight: 800;
+    color: #FFFFFF;
+    letter-spacing: -0.02em;
+    line-height: 1.25;
+}
+.q-search-empty-sub {
+    font-size: 0.86rem;
+    color: #8B92A0;
+    line-height: 1.48;
+    max-width: 560px;
+    margin: 0;
+}
+.q-search-sec-head {
+    display: flex;
+    align-items: center;
+    gap: 0.50rem;
+    margin: 0.95rem 0 0.45rem 0;
+}
+.q-search-sec-title {
+    font-size: 0.76rem;
+    font-weight: 700;
+    letter-spacing: 0.09em;
+    text-transform: uppercase;
+    color: #D1D5DB;
+}
+.q-search-count-pill {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.66rem;
+    font-weight: 700;
+    color: #38BDF8;
+    background: rgba(56, 189, 248, 0.14);
+    border: 1px solid rgba(56, 189, 248, 0.34);
+    border-radius: 999px;
+    padding: 0.08rem 0.48rem;
+}
+.st-key-search_open_profile_btn .stButton > button {
+    background: #0284C7 !important;
+    border: 1px solid #0EA5E9 !important;
+    color: #FFFFFF !important;
+    font-weight: 700 !important;
+    border-radius: 10px !important;
+}
+.st-key-search_open_profile_btn .stButton > button:hover {
+    background: #0EA5E9 !important;
+    border-color: #38BDF8 !important;
+    opacity: 1 !important;
+}
+.st-key-search_back_to_results_btn .stButton > button {
+    background: transparent !important;
+    border: 1px solid rgba(255, 255, 255, 0.12) !important;
+    color: #D1D5DB !important;
+    border-radius: 999px !important;
+}
+.st-key-search_back_to_results_btn .stButton > button:hover {
+    background: rgba(255, 255, 255, 0.06) !important;
+    color: #FFFFFF !important;
+}
+.q-search-entity-card {
+    background: #111318;
+    border: 1px solid rgba(255, 255, 255, 0.09);
+    border-radius: 12px;
+    padding: 0.62rem 0.80rem;
+    margin-bottom: 0.32rem;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.50rem;
+}
+.q-search-entity-main {
+    min-width: 0;
+}
+.q-search-entity-name {
+    font-size: 0.88rem;
+    font-weight: 700;
+    color: #FFFFFF;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.q-search-entity-sub {
+    font-size: 0.72rem;
+    color: #8B92A0;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+}
+.q-search-entity-fia {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.74rem;
+    font-weight: 700;
+    background: #171A21;
+    border: 1px solid rgba(255, 255, 255, 0.10);
+    border-radius: 8px;
+    padding: 0.18rem 0.48rem;
+    white-space: nowrap;
+}
 </style>
         """,
         unsafe_allow_html=True,
@@ -2504,6 +3122,9 @@ def build_scout_player_row_html(
     main_label: str = "OVERALL",
     badges: Sequence[str] | None = None,
     is_selected: bool = False,
+    slot_badge: str | None = None,
+    stat1_empty: bool = False,
+    stat2_empty: bool = False,
 ) -> str:
     """Genera HTML per una singola card giocatore Scout OLED con barra laterale ruolo."""
     r_key = str(ruolo or "").strip().upper()
@@ -2522,6 +3143,12 @@ def build_scout_player_row_html(
         if b_items:
             badge_html = f'<span class="q-scout-badges">{"".join(b_items)}</span>'
 
+    slot_html = ""
+    if slot_badge and str(slot_badge).strip():
+        slot_html = f'<span class="q-scout-slot-badge">{html.escape(str(slot_badge).strip())}</span>'
+
+    s1_cls = "q-scout-stat-box q-scout-stat-empty" if stat1_empty else "q-scout-stat-box"
+    s2_cls = "q-scout-stat-box q-scout-stat-empty" if stat2_empty else "q-scout-stat-box"
     active_cls = " q-scout-row-active" if is_selected else ""
     return (
         f'<div class="q-scout-row{active_cls}" style="border-left-color:{role_color};">'
@@ -2532,14 +3159,14 @@ def build_scout_player_row_html(
         f'<span class="q-scout-name" title="{nome_esc}">{nome_esc}</span>'
         f"{badge_html}"
         "</div>"
-        f'<div class="q-scout-sub">{html.escape(r_key or "?")} &middot; {squadra_esc}</div>'
+        f'<div class="q-scout-sub">{html.escape(r_key or "?")} &middot; {squadra_esc}{slot_html}</div>'
         "</div>"
         "</div>"
-        '<div class="q-scout-stat-box">'
+        f'<div class="{s1_cls}">'
         f'<div class="q-scout-stat-val">{html.escape(str(stat1_val))}</div>'
         f'<div class="q-scout-stat-lbl">{html.escape(str(stat1_label))}</div>'
         "</div>"
-        '<div class="q-scout-stat-box">'
+        f'<div class="{s2_cls}">'
         f'<div class="q-scout-stat-val">{html.escape(str(stat2_val))}</div>'
         f'<div class="q-scout-stat-lbl">{html.escape(str(stat2_label))}</div>'
         "</div>"

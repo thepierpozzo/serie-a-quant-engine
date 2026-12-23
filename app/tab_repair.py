@@ -1,856 +1,624 @@
-"""Tab 5 — Asta di Riparazione (Pianificazione Pre-Asta & Live Auction War Room)."""
+"""Asta Live v5.0 Fase 3: routing netto tra `Asta da 0` (dinamica anti-crash) e `Asta di Riparazione`."""
 
 from __future__ import annotations
 
+import copy
+import html
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 import pandas as pd
 import streamlit as st
 
+from app.app_context import open_rose_view
 from app.ui_theme import (
     ROLE_PILL_LABELS,
-    render_alert_card,
+    build_scout_player_row_html,
     render_auction_role_pills,
     render_empty_state,
-    render_kpi_row,
     render_oled_kpi_grid,
-    style_highlight_emerald,
+    render_scout_player_list,
 )
-from engine.matchup import DEFAULT_CALENDARIO_PATH, load_calendario_quote
+from engine.ingestion import DATA_ROSTERS_DIR
+from engine.lineup_optimizer import extract_team_player_names
+from engine.live_auction import (
+    DEFAULT_CLASSIC_SLOTS,
+    DEFAULT_ROLE_BUDGET_WEIGHTS,
+    compute_dynamic_max_bid,
+    compute_repair_budget,
+    create_scratch_auction_state,
+    evaluate_live_bid,
+    get_auction_state_path,
+    load_auction_state,
+    record_scratch_pass,
+    record_scratch_pick,
+    save_auction_state,
+    sync_auction_picks_to_rosters,
+    undo_last_scratch_action,
+)
+from engine.matchup import DEFAULT_CALENDARIO_PATH
 from engine.metrics import ROLE_ORDER
 from engine.repair_auction import (
-    CLASSIC_SLOTS,
-    DEFAULT_LIVE_AUCTION_PATH,
-    REFUND_RULES,
-    VERDICT_CUT,
-    compute_live_inflation_and_prices,
     compute_repair_prices,
-    create_default_live_state,
-    evaluate_live_bid_alert,
     get_free_agents,
-    get_live_synergies_and_plan_b,
-    load_live_auction_state,
     recommend_cuts,
-    register_live_pick,
-    save_live_auction_state,
-    toggle_watchlist_player,
-    undo_last_pick,
 )
+from engine.roster_importer import save_rosters_with_backup, slugify_league_name
+from engine.trade_engine import compute_team_remaining_credits
 
 
-def _render_pre_auction_planner(
-    master_df: pd.DataFrame,
-    roster_data: dict[str, Any],
-    active_team: str,
-    teams_available: list[str],
-) -> None:
-    """Sezione Pianificazione Pre-Asta: svincoli consigliati + prezzi asta di riparazione."""
-    default_idx = teams_available.index(active_team) if active_team in teams_available else 0
-    n_teams = max(len(teams_available), 1)
-
-    c1, c2, c3, c4 = st.columns([1.15, 0.95, 1.0, 1.9])
-    with c1:
-        selected_team = st.selectbox(
-            "Squadra",
-            options=teams_available,
-            index=default_idx,
-            key="repair_team_select",
-        )
-    with c2:
-        crediti_residui = st.number_input(
-            "Crediti residui",
-            min_value=0,
-            max_value=2000,
-            value=30,
-            step=5,
-            key="repair_crediti_residui",
-        )
-    with c3:
-        avg_league_budget = st.number_input(
-            "Budget medio riv.",
-            min_value=10,
-            max_value=1000,
-            value=60,
-            step=5,
-            help="Crediti medi stimati a disposizione di ogni squadra all'asta di riparazione.",
-            key="repair_avg_league_budget",
-        )
-    with c4:
-        refund_labels = {label: code for code, label in REFUND_RULES.items()}
-        selected_refund_label = st.selectbox(
-            "Recupero svincoli",
-            options=list(refund_labels.keys()),
-            index=0,
-            key="repair_refund_rule",
-        )
-        refund_rule = refund_labels[str(selected_refund_label)]
-
-    st.markdown(f"### Sezione A — Consigliati da Svincolare ({selected_team})")
-    cuts_df = recommend_cuts(
-        team_name=selected_team,
-        master_df=master_df,
-        rosters_dict=roster_data,
-        refund_rule=refund_rule,
-    )
-
-    if cuts_df.empty:
-        render_empty_state(
-            "🔨",
-            "Nessun giocatore trovato in rosa",
-            "Impossibile calcolare i consigli di svincolo per la squadra selezionata.",
-        )
-        return
-
-    editor_cuts = pd.DataFrame(
-        {
-            "Svincola?": (cuts_df["verdetto"] == VERDICT_CUT).values,
-            "R": cuts_df["R"].astype(str).values,
-            "Nome": cuts_df["Nome"].astype(str).values,
-            "Inf.": cuts_df["infermeria_badge"].astype(str).values,
-            "OV": cuts_df["Overall"].round(1).values,
-            "xFM": cuts_df["xFM"].round(2).values,
-            "Recupero": cuts_df["crediti_recupero"].astype(int).values,
-            "Cut Score": cuts_df["cut_score"].round(1).values,
-            "Verdetto": cuts_df["verdetto"].astype(str).values,
-            "Motivazione": cuts_df["motivazione"].astype(str).values,
-        }
-    )
-
-    edited_cuts = st.data_editor(
-        editor_cuts,
-        hide_index=True,
-        disabled=[
-            "R",
-            "Nome",
-            "Inf.",
-            "OV",
-            "xFM",
-            "Recupero",
-            "Cut Score",
-            "Verdetto",
-            "Motivazione",
-        ],
-        column_config={
-            "Svincola?": st.column_config.CheckboxColumn(
-                "Svincola?",
-                help="Spunta i giocatori che intendi tagliare per aggiornare budget e ruoli target.",
-            ),
-            "R": st.column_config.TextColumn("R", width="small"),
-            "OV": st.column_config.ProgressColumn(
-                "OV",
-                min_value=40.0,
-                max_value=99.0,
-                format="%.1f",
-            ),
-            "Cut Score": st.column_config.ProgressColumn(
-                "Cut Score",
-                min_value=0.0,
-                max_value=100.0,
-                format="%.1f",
-                help="Indice 0–100: più alto = più consigliato da svincolare.",
-            ),
-            "Recupero": st.column_config.NumberColumn("Rec.", format="+%d cr"),
-        },
-        height=400,
-        width="stretch",
-        key=f"repair_cuts_editor_{selected_team}_{refund_rule}",
-    )
-
-    selected_cuts = edited_cuts[edited_cuts["Svincola?"].astype(bool)]
-    n_cuts_total = int(len(selected_cuts))
-    cuts_by_role = {r: int((selected_cuts["R"] == r).sum()) for r in ROLE_ORDER}
-    role_breakdown_str = " / ".join(f"{cuts_by_role[r]}{r}" for r in ROLE_ORDER)
-    crediti_recuperati = int(selected_cuts["Recupero"].sum()) if n_cuts_total > 0 else 0
-    budget_totale = int(crediti_residui) + crediti_recuperati
-
-    render_kpi_row(
-        [
-            {
-                "label": "Giocatori da Svincolare",
-                "value": f"{n_cuts_total}",
-                "delta": role_breakdown_str,
-                "accent": "rose" if n_cuts_total > 0 else "slate",
-            },
-            {
-                "label": "Crediti Recuperati",
-                "value": f"+{crediti_recuperati} cr",
-                "delta": f"Regola: {selected_refund_label}",
-                "accent": "cyan",
-            },
-            {
-                "label": "Budget Totale Riparazione",
-                "value": f"{budget_totale} cr",
-                "delta": f"{int(crediti_residui)} residui + {crediti_recuperati} tagli",
-                "accent": "emerald",
-            },
-            {
-                "label": "Pool Stimato Lega",
-                "value": f"{int(n_teams * avg_league_budget)} cr",
-                "delta": f"{n_teams} squadre × {int(avg_league_budget)} cr",
-                "accent": "amber",
-            },
-        ]
-    )
-
-    st.divider()
-    st.markdown("### Sezione B — Target Svincolati & A quanti crediti comprarli")
-
-    f1, f2, f3, f4 = st.columns([1.0, 1.3, 1.3, 1.4])
-    with f1:
-        fa_role_filter = st.selectbox(
-            "Filtra ruolo svincolati",
-            options=["Tutti", *ROLE_ORDER],
-            index=0,
-            key="repair_fa_role_filter",
-        )
-    with f2:
-        st.write("")
-        only_cut_roles = st.checkbox(
-            "Solo ruoli in cui svincolo",
-            value=False,
-            disabled=(n_cuts_total == 0),
-            key="repair_only_cut_roles",
-        )
-    with f3:
-        st.write("")
-        exclude_injured_targets = st.checkbox(
-            "Escludi lungodegenti (≥4g)",
-            value=True,
-            key="repair_exclude_injured_targets",
-        )
-    with f4:
-        fa_search = st.text_input(
-            "Cerca svincolato",
-            placeholder="Nome o squadra...",
-            key="repair_fa_search",
-        )
-
-    free_agents = get_free_agents(master_df, rosters_dict=roster_data)
-    repair_prices_df = compute_repair_prices(
-        free_agents_df=free_agents,
-        my_budget_totale=float(budget_totale),
-        avg_league_budget=float(avg_league_budget),
-        n_teams=n_teams,
-        slots_per_team_avg=max(2.0, float(n_cuts_total) if n_cuts_total > 0 else 3.0),
-        exclude_injured_targets=exclude_injured_targets,
-    )
-
-    fa_view = repair_prices_df.copy()
-    if fa_role_filter != "Tutti":
-        fa_view = fa_view[fa_view["R"] == fa_role_filter]
-    if only_cut_roles and n_cuts_total > 0:
-        active_cut_roles = {r for r, cnt in cuts_by_role.items() if cnt > 0}
-        fa_view = fa_view[fa_view["R"].isin(active_cut_roles)]
-    if fa_search.strip():
-        q = fa_search.strip().lower()
-        fa_view = fa_view[
-            fa_view["Nome"].astype(str).str.lower().str.contains(q, regex=False)
-            | fa_view["Squadra"].astype(str).str.lower().str.contains(q, regex=False)
-        ]
-
-    fa_view = fa_view.sort_values(
-        by=["max_bid_riparazione", "Overall", "xFM"],
-        ascending=[False, False, False],
-    ).reset_index(drop=True)
-
-    st.caption(
-        f"Svincolati liberi nella lega: **{len(fa_view)}** (su {len(free_agents)} totali) "
-        f"• Colonna evidenziata: **Max Bid Riparazione** calibrata sul tuo budget."
-    )
-
-    if fa_view.empty:
-        render_empty_state(
-            "🏷️",
-            "Nessuno svincolato corrisponde ai filtri",
-            "Modifica il ruolo, la ricerca testuale o disattiva il filtro sui ruoli in cui svincoli.",
-        )
-        return
-
-    disp_df = pd.DataFrame(
-        {
-            "R": fa_view["R"].astype(str).map(lambda r: ROLE_PILL_LABELS.get(r, r)),
-            "Nome": fa_view["Nome"].astype(str),
-            "Squadra": fa_view["Squadra"].astype(str),
-            "Inf.": fa_view["infermeria_badge"].astype(str),
-            "OV": fa_view["Overall"].round(1),
-            "xFM": fa_view["xFM"].round(2),
-            "Prezzo Equo": fa_view["prezzo_equo_riparazione"].astype(int),
-            "Max Bid": fa_view["max_bid_riparazione"].astype(int),
-            "% Budg.": fa_view["budget_share_pct"].round(1),
-            "PV": fa_view["PV"].astype(int),
-            "Δ": fa_view["Under/Over"].round(2),
-            "Qt.A": fa_view["Qt.A"].astype(int),
-        }
-    )
-
-    styled_disp = disp_df.style.map(style_highlight_emerald, subset=["Max Bid"])
-    st.dataframe(
-        styled_disp,
-        hide_index=True,
-        height=430,
-        width="stretch",
-        column_config={
-            "R": st.column_config.TextColumn("R", width="small"),
-            "OV": st.column_config.ProgressColumn("OV", min_value=40.0, max_value=99.0, format="%.1f"),
-            "xFM": st.column_config.NumberColumn("xFM", format="%.2f"),
-            "Prezzo Equo": st.column_config.NumberColumn(
-                "Prezzo Equo",
-                format="%d cr",
-                help="Prezzo target ricalibrato sugli svincolati e sul pool riparazione della lega.",
-            ),
-            "Max Bid": st.column_config.NumberColumn(
-                "Max Bid",
-                format="%d cr",
-                help="Tetto massimo consigliato (~ +20% sopra il prezzo equo, calibrato sul tuo budget).",
-            ),
-            "% Budg.": st.column_config.NumberColumn("% Budg.", format="%.1f%%"),
-            "Δ": st.column_config.NumberColumn("Buy/Sell Δ", format="%+.2f"),
-        },
-    )
-
-
-def _render_live_war_room(
-    master_df: pd.DataFrame,
-    roster_data: dict[str, Any],
-    active_team: str,
-    teams_available: list[str],
+def _persist_scratch_state(
+    state: dict[str, Any],
+    *,
     is_demo_mode: bool,
-    calendario_path: Path | str = DEFAULT_CALENDARIO_PATH,
+    ss_key: str,
+    state_path: Path | None,
+    roster_data: dict[str, Any],
+    active_team: str,
+    roster_path: Path | None,
+    on_rosters_changed: Callable[[], None] | None,
 ) -> None:
-    """Sezione Live Auction War Room: plancia ultra-rapida per asta Classic in tempo reale."""
-    budget_default = int(roster_data.get("budget_asta", 500) or 500)
-    state_ss_key = "demo_live_auction_state" if is_demo_mode else "local_live_auction_state"
-    persist_path: Path | None = None if is_demo_mode else DEFAULT_LIVE_AUCTION_PATH
+    """Salva atomicamente lo stato asta e sincronizza la rosa della lega."""
+    st.session_state[ss_key] = state
+    if not is_demo_mode and state_path is not None:
+        save_auction_state(state, state_path)
 
-    if state_ss_key not in st.session_state:
-        if is_demo_mode:
-            st.session_state[state_ss_key] = create_default_live_state(
-                mode="scratch",
-                budget_asta=budget_default,
-            )
-        else:
-            st.session_state[state_ss_key] = load_live_auction_state(
-                path=DEFAULT_LIVE_AUCTION_PATH,
-                budget_asta=budget_default,
-            )
-
-    live_state: dict[str, Any] = st.session_state[state_ss_key]
-
-    # Controlli sessione compatti (Modalità Riparazione vs Asta da Zero + Reset)
-    with st.expander("⚙️ Configurazione Sessione Asta Live (Riparazione / Da Zero / Reset)", expanded=False):
-        if is_demo_mode:
-            st.caption("🧪 **Demo Mode**: lo stato dell'asta live è salvato solo in memoria di sessione.")
-        else:
-            st.caption("💾 Stato salvato automaticamente in `data/raw/auction_live_state.json`.")
-        mode_labels = {
-            "rosters": "Da rose attuali (Riparazione)",
-            "scratch": "Da zero (3P-8D-8C-6A)",
-        }
-        cur_mode = "scratch" if live_state.get("mode") == "scratch" else "rosters"
-        chosen_mode = st.radio(
-            "Base di partenza",
-            options=list(mode_labels.keys()),
-            format_func=lambda k: mode_labels[k],
-            index=0 if cur_mode == "rosters" else 1,
-            horizontal=True,
-            key="live_auction_base_mode",
-        )
-        sc2, sc3 = st.columns([1.0, 1.45])
-        with sc2:
-            chosen_budget = st.number_input(
-                "Budget asta (cr)",
-                min_value=100,
-                max_value=2000,
-                value=int(live_state.get("budget_asta", budget_default)),
-                step=50,
-                key="live_auction_budget_input",
-            )
-        with sc3:
-            st.markdown('<div class="q-btn-spacer"></div>', unsafe_allow_html=True)
-            if st.button("Applica / Reset Asta Live", key="live_reset_btn", width="stretch"):
-                fresh = create_default_live_state(mode=str(chosen_mode), budget_asta=int(chosen_budget))
-                fresh["passed"] = []
-                fresh["setup_n_teams"] = int(st.session_state.get("live_setup_n_teams", len(teams_available) if len(teams_available) in (8, 10, 12) else 8))
-                fresh["setup_platform"] = str(st.session_state.get("live_setup_platform", "Fantacalcio.it"))
-                st.session_state[state_ss_key] = fresh
-                if persist_path is not None:
-                    save_live_auction_state(fresh, path=persist_path)
-                st.rerun()
-
-        # Preset rapidi OLED (Numero squadre, Piattaforma, Crediti iniziali)
-        pc1, pc2, pc3 = st.columns([0.9, 1.55, 0.95])
-        with pc1:
-            n_teams_def = len(teams_available) if len(teams_available) in (8, 10, 12) else 8
-            setup_n_teams = st.radio(
-                "Numero squadre",
-                options=[8, 10, 12],
-                index=[8, 10, 12].index(int(live_state.get("setup_n_teams", n_teams_def)) if int(live_state.get("setup_n_teams", n_teams_def)) in (8, 10, 12) else 0),
-                horizontal=True,
-                key="live_setup_n_teams",
-            )
-        with pc2:
-            plat_opts = ["Fantacalcio.it", "FantaMaster"]
-            cur_plat = str(live_state.get("setup_platform", "Fantacalcio.it"))
-            setup_platform = st.radio(
-                "Piattaforma",
-                options=plat_opts,
-                index=plat_opts.index(cur_plat) if cur_plat in plat_opts else 0,
-                horizontal=True,
-                key="live_setup_platform",
-            )
-        with pc3:
-            cred_opts = [250, 350, 500]
-            cur_bud = int(live_state.get("budget_asta", budget_default))
-            setup_cred = st.radio(
-                "Crediti iniziali",
-                options=cred_opts,
-                index=cred_opts.index(cur_bud) if cur_bud in cred_opts else 2,
-                horizontal=True,
-                key="live_setup_credits",
-            )
-        if int(setup_cred) != int(chosen_budget) and int(setup_cred) != int(live_state.get("budget_asta", budget_default)):
-            chosen_budget = int(setup_cred)
-
-        if (
-            chosen_mode != cur_mode
-            or int(chosen_budget) != int(live_state.get("budget_asta", budget_default))
-            or int(setup_n_teams) != int(live_state.get("setup_n_teams", n_teams_def))
-            or str(setup_platform) != str(live_state.get("setup_platform", "Fantacalcio.it"))
-        ):
-            live_state = dict(live_state)
-            live_state["mode"] = str(chosen_mode)
-            live_state["budget_asta"] = int(chosen_budget)
-            live_state["setup_n_teams"] = int(setup_n_teams)
-            live_state["setup_platform"] = str(setup_platform)
-            st.session_state[state_ss_key] = live_state
-            if persist_path is not None:
-                save_live_auction_state(live_state, path=persist_path)
-
-    # Calcolo inflazione, prezzi live e radar avversari
-    live_data = compute_live_inflation_and_prices(
-        master_df=master_df,
-        rosters_dict=roster_data,
-        live_state=live_state,
-        user_team=active_team,
+    synced = sync_auction_picks_to_rosters(
+        rosters_data=roster_data,
+        team_name=active_team,
+        picks=list(state.get("picks", [])),
+        remaining_credits=int(state.get("remaining_credits", 0)),
     )
-    radar_df: pd.DataFrame = live_data["radar_df"]
-    fa_live_df: pd.DataFrame = live_data["free_agents_live_df"]
-    calendario_df = load_calendario_quote(calendario_path)
+    if is_demo_mode:
+        st.session_state["demo_roster_override"] = synced
+    elif roster_path is not None:
+        save_rosters_with_backup(synced, target_path=roster_path)
+        if on_rosters_changed is not None:
+            on_rosters_changed()
 
-    syn_plan = get_live_synergies_and_plan_b(
-        user_team=active_team,
-        master_df=master_df,
-        rosters_dict=roster_data,
-        live_state=live_state,
-        calendario_df=calendario_df,
+
+def _render_analyzer_card(player_row: pd.Series, eval_res: dict[str, Any]) -> None:
+    nome = html.escape(str(player_row.get("Nome", "—")))
+    ruolo = html.escape(str(player_row.get("R", "?")))
+    squadra = html.escape(str(player_row.get("Squadra", "—")))
+    tone = str(eval_res.get("tone", "cyan"))
+    status_lbl = html.escape(str(eval_res.get("status", "IN TARGET")))
+    fair_v = int(eval_res.get("fair_value", 0))
+    max_b = int(eval_res.get("dynamic_max_bid", 0))
+    hard_c = int(eval_res.get("hard_cap", 0))
+    accent_map = {"emerald": "#22C55E", "cyan": "#3B82F6", "amber": "#D99B26", "rose": "#EF4444"}
+    border_c = accent_map.get(tone, "#3B82F6")
+    chips = "".join(
+        f'<span class="q-analyzer-chip">{html.escape(str(r))}</span>'
+        for r in eval_res.get("reasons", [])
     )
-    synergies_map: dict[str, str] = syn_plan["synergies_by_player"]
 
-    # ------------------------------------------------------------------
-    # KPI Live Superiori
-    # ------------------------------------------------------------------
-    inf_idx = float(live_data["inflation_index"])
-    liq_idx = float(live_data["liquidity_ratio"])
-    n_picks = int(live_data["n_picks"])
-    if inf_idx >= 1.05:
-        inf_status_word = "Rialzo"
-        inf_accent = "rose"
-    elif inf_idx <= 0.95:
-        inf_status_word = "Sconto"
-        inf_accent = "emerald"
-    else:
-        inf_status_word = "In linea"
-        inf_accent = "cyan"
+    st.markdown(
+        '<div class="q-auction-analyzer">'
+        '<div class="q-analyzer-head">'
+        "<div>"
+        f'<div class="q-analyzer-player">{nome}</div>'
+        f'<div class="q-analyzer-sub">{ruolo} &middot; {squadra}</div>'
+        "</div>"
+        f'<span class="q-sem-pill q-sem-{tone}">{status_lbl}</span>'
+        "</div>"
+        '<div class="q-analyzer-metrics">'
+        '<div class="q-analyzer-box">'
+        f'<div class="q-analyzer-val">{fair_v} cr</div>'
+        '<div class="q-analyzer-lbl">Valore Equo</div>'
+        "</div>"
+        f'<div class="q-analyzer-box q-analyzer-box-main" style="border-color:{border_c};">'
+        f'<div class="q-analyzer-val q-analyzer-val-big" style="color:{border_c};">{max_b} cr</div>'
+        '<div class="q-analyzer-lbl">Max Bid Dinamica</div>'
+        "</div>"
+        '<div class="q-analyzer-box">'
+        f'<div class="q-analyzer-val">{hard_c} cr</div>'
+        '<div class="q-analyzer-lbl">Hard Cap</div>'
+        "</div>"
+        "</div>"
+        f'<div class="q-analyzer-reasons">{chips}</div>'
+        "</div>",
+        unsafe_allow_html=True,
+    )
 
-    u_rows = radar_df[radar_df["Squadra"] == active_team] if not radar_df.empty else pd.DataFrame()
-    if not u_rows.empty:
-        u_rec = u_rows.iloc[0]
-        u_cred = int(u_rec["crediti_residui"])
-        u_max_bid = int(u_rec["max_bid_assoluto"])
-        u_cr_slot = float(u_rec["cr_per_slot"])
-        u_miss_p = int(u_rec["miss_P"])
-        u_miss_d = int(u_rec["miss_D"])
-        u_miss_c = int(u_rec["miss_C"])
-        u_miss_a = int(u_rec["miss_A"])
-        u_tot_miss = int(u_rec["slot_totali_mancanti"])
-    else:
-        u_cred, u_max_bid, u_cr_slot, u_tot_miss = 0, 0, 0.0, 25
-        u_miss_p, u_miss_d, u_miss_c, u_miss_a = 3, 8, 8, 6
 
-    u_role_counts = {
-        "P": max(0, CLASSIC_SLOTS["P"] - u_miss_p),
-        "D": max(0, CLASSIC_SLOTS["D"] - u_miss_d),
-        "C": max(0, CLASSIC_SLOTS["C"] - u_miss_c),
-        "A": max(0, CLASSIC_SLOTS["A"] - u_miss_a),
-    }
-    u_owned_total = sum(u_role_counts.values())
-    budget_init = int(live_state.get("budget_asta", budget_default))
-    passed_list: list[str] = list(live_state.get("passed", []))
-    n_passed = len(passed_list)
-    n_called = n_picks + n_passed
+def _render_scratch_auction_view(
+    master_df: pd.DataFrame,
+    roster_data: dict[str, Any],
+    active_team: str,
+    league_slug: str,
+    state: dict[str, Any],
+    ss_key: str,
+    state_path: Path | None,
+    roster_path: Path | None,
+    is_demo_mode: bool,
+    on_rosters_changed: Callable[[], None] | None,
+) -> None:
+    """Vista pulita `Asta da 0` con analizzatore Max Bid dinamico e salvataggio atomico."""
+    saved_cls = "q-saved-pill q-saved-pill-demo" if is_demo_mode else "q-saved-pill"
+    saved_txt = "🧪 Salvata in sessione Demo" if is_demo_mode else "💾 Salvata in locale"
 
-    # HUD OLED Compatto (4 KPI + griglia 2×2 pillole progresso reparto)
+    c_hdr, c_badge = st.columns([3.8, 1.8], vertical_alignment="center")
+    with c_hdr:
+        st.markdown(f"### Asta da 0 — {html.escape(active_team)}")
+    with c_badge:
+        st.markdown(f'<div style="text-align:right;"><span class="{saved_cls}">{saved_txt}</span></div>', unsafe_allow_html=True)
+
+    init_bud = int(state.get("initial_budget", roster_data.get("budget_asta", 500)))
+    rem_cred = int(state.get("remaining_credits", init_bud))
+    picks = list(state.get("picks", []))
+    passed = list(state.get("passed", []))
+    called = int(state.get("called_count", len(picks) + len(passed)))
+    targets = {r: int(state.get("target_slots", DEFAULT_CLASSIC_SLOTS).get(r, DEFAULT_CLASSIC_SLOTS[r])) for r in ROLE_ORDER}
+    total_target = sum(targets.values()) or 25
+
     render_oled_kpi_grid(
         [
-            {
-                "label": "Crediti",
-                "value": f"{u_cred}/{budget_init}",
-                "sub": f"Max Bid {u_max_bid} cr · {u_cr_slot:.1f} cr/slot",
-            },
-            {
-                "label": "Chiamati",
-                "value": str(n_called),
-                "sub": f"{n_picks} assegnati · {inf_idx:.2f}x {inf_status_word}",
-            },
-            {
-                "label": "Presi",
-                "value": f"{u_owned_total}/25",
-                "sub": f"{u_tot_miss} slot mancanti ({active_team})",
-            },
-            {
-                "label": "Lasciati",
-                "value": str(n_passed),
-                "sub": f"Liq. {liq_idx:.2f}x",
-            },
+            {"label": "Crediti", "value": f"{rem_cred}/{init_bud}", "sub": f"Spesi {init_bud - rem_cred} cr"},
+            {"label": "Presi", "value": f"{len(picks)}/{total_target}", "sub": f"Mancano {max(0, total_target - len(picks))}"},
+            {"label": "Chiamati", "value": str(called), "sub": "Totale chiamate"},
+            {"label": "Lasciati", "value": str(len(passed)), "sub": "Giocatori passati"},
         ],
         cols=4,
     )
-    render_auction_role_pills(u_role_counts, targets_by_role=CLASSIC_SLOTS)
 
-    # ------------------------------------------------------------------
-    # Barra Input Rapida (< 3 secondi)
-    # ------------------------------------------------------------------
-    st.markdown("#### ⚡ Registrazione Rapida Chiamata")
-    if fa_live_df.empty:
-        render_empty_state("🏁", "Nessuno svincolato rimasto", "Tutti i giocatori del listone sono stati assegnati.")
+    counts_by_role = {r: 0 for r in ROLE_ORDER}
+    spent_by_role = {r: 0 for r in ROLE_ORDER}
+    for p in picks:
+        pr = str(p.get("ruolo") or "").strip().upper()
+        if pr in counts_by_role:
+            counts_by_role[pr] += 1
+            spent_by_role[pr] += int(p.get("costo", 0) or 0)
+    render_auction_role_pills(counts_by_role, targets)
+
+    weights = state.get("role_weights") or DEFAULT_ROLE_BUDGET_WEIGHTS
+    role_bud_chips = " · ".join(
+        f"**{r}**: ~{max(0, int(round(init_bud * float(weights.get(r, DEFAULT_ROLE_BUDGET_WEIGHTS[r])))) - spent_by_role[r])} cr"
+        for r in ROLE_ORDER
+    )
+    st.caption(f"Budget residuo stimato per reparto — {role_bud_chips}")
+
+    # Pool giocatori disponibili (esclude già presi; opzione per includere passati)
+    picked_lower = {str(p.get("nome", "")).strip().lower() for p in picks}
+    passed_lower = {str(x).strip().lower() for x in passed}
+    pool_df = master_df[~master_df["Nome"].astype(str).str.strip().str.lower().isin(picked_lower)].copy()
+
+    fc1, fc2 = st.columns([0.9, 2.6], vertical_alignment="bottom")
+    with fc1:
+        call_role = st.selectbox("Ruolo", options=["Tutti", *ROLE_ORDER], index=0, key="scratch_call_role")
+    if call_role != "Tutti":
+        pool_df = pool_df[pool_df["R"].astype(str).str.upper() == call_role]
+    pool_df = pool_df[~pool_df["Nome"].astype(str).str.strip().str.lower().isin(passed_lower)]
+    pool_df = pool_df.sort_values(by=["Overall", "xFM"], ascending=[False, False]).reset_index(drop=True)
+
+    if pool_df.empty:
+        render_empty_state("", "Nessun giocatore disponibile", "Cambia filtro ruolo o annulla l'ultima azione.")
     else:
-        fa_records = fa_live_df.to_dict(orient="records")
-        wl_lower = {w.strip().lower() for w in live_state.get("watchlist", [])}
-        fa_label_to_name: dict[str, str] = {}
-        fa_name_to_pca: dict[str, int] = {}
-        for rec in fa_records:
-            nm = str(rec["Nome"]).strip()
-            rl = str(rec["R"]).strip()
-            sq = str(rec.get("Squadra", "")).strip()[:3].upper()
-            pca_l = float(rec.get("pca_live", 1.0))
-            star_prefix = "⭐ " if nm.lower() in wl_lower else ""
-            lbl = f"{star_prefix}[{rl}] {nm} ({sq} · PCA Live {pca_l:.0f})"
-            fa_label_to_name[lbl] = nm
-            fa_name_to_pca[nm] = max(1, int(round(pca_l)))
-
-        fa_labels = list(fa_label_to_name.keys())
-        b1, b2, b3 = st.columns([2.4, 0.9, 1.3])
-        with b1:
-            sel_fa_lbl = st.selectbox(
-                "Giocatore svincolato",
-                options=fa_labels,
-                index=0,
-                key="live_quick_player_select",
+        opts = pool_df["Nome"].astype(str).tolist()
+        if st.session_state.get("scratch_called_player") not in opts:
+            st.session_state["scratch_called_player"] = opts[0]
+        with fc2:
+            called_name = st.selectbox(
+                "Giocatore chiamato",
+                options=opts,
+                key="scratch_called_player",
             )
-            sel_fa_name = fa_label_to_name[str(sel_fa_lbl)]
-        with b2:
-            quick_price = st.number_input(
-                "Prezzo (cr)",
+        p_row = pool_df[pool_df["Nome"].astype(str) == called_name].iloc[0]
+        dyn = compute_dynamic_max_bid(p_row, master_df, state)
+
+        default_price = max(1, min(max(1, dyn["hard_cap"]), dyn["fair_value"])) if dyn["hard_cap"] > 0 else 1
+        bid_price = int(
+            st.number_input(
+                "Prezzo di chiusura / offerta attuale (cr)",
                 min_value=1,
-                max_value=2000,
-                value=fa_name_to_pca.get(sel_fa_name, 1),
+                max_value=max(1, rem_cred) if rem_cred > 0 else 1,
+                value=min(default_price, max(1, rem_cred) if rem_cred > 0 else 1),
                 step=1,
-                key="live_quick_price_input",
+                key="scratch_bid_price",
             )
-        with b3:
-            buyer_default_idx = teams_available.index(active_team) if active_team in teams_available else 0
-            buyer_team = st.selectbox(
-                "Squadra acquirente",
-                options=teams_available,
-                index=buyer_default_idx,
-                key="live_quick_buyer_select",
-            )
-
-        a1, a2, a3, a4 = st.columns([1.45, 0.95, 0.95, 0.95])
-        with a1:
-            if st.button("✅ Registra Acquisto", type="primary", key="live_register_pick_btn", width="stretch"):
-                try:
-                    updated_state = register_live_pick(
-                        live_state=live_state,
-                        player_name=sel_fa_name,
-                        team_name=str(buyer_team),
-                        price=int(quick_price),
-                        master_df=master_df,
-                        path=persist_path,
-                    )
-                    st.session_state[state_ss_key] = updated_state
-                    st.rerun()
-                except ValueError as exc:
-                    st.error(str(exc))
-        with a2:
-            if st.button("⏭️ Lascia", key="live_pass_player_btn", width="stretch"):
-                updated_state = dict(live_state)
-                cur_passed = list(updated_state.get("passed", []))
-                if sel_fa_name not in cur_passed:
-                    cur_passed.append(sel_fa_name)
-                updated_state["passed"] = cur_passed
-                st.session_state[state_ss_key] = updated_state
-                if persist_path is not None:
-                    save_live_auction_state(updated_state, path=persist_path)
-                st.toast(f"Lasciato: {sel_fa_name}")
-                st.rerun()
-        with a3:
-            if st.button(
-                "↩️ Annulla Ultima",
-                key="live_undo_pick_btn",
-                disabled=(n_picks == 0),
-                width="stretch",
-            ):
-                updated_state, removed = undo_last_pick(live_state, path=persist_path)
-                st.session_state[state_ss_key] = updated_state
-                if removed:
-                    st.toast(f"Annullato: {removed['player']} ({removed['team']} · {removed['price']} cr)")
-                st.rerun()
-        with a4:
-            in_wl = sel_fa_name.lower() in wl_lower
-            wl_btn_lbl = "★ In Watchlist" if in_wl else "⭐ Watchlist"
-            if st.button(wl_btn_lbl, key="live_toggle_watchlist_btn", width="stretch"):
-                updated_state = toggle_watchlist_player(live_state, sel_fa_name, path=persist_path)
-                st.session_state[state_ss_key] = updated_state
-                st.rerun()
-
-        # ------------------------------------------------------------------
-        # Simulatore Chiamata in Corso (Semaforo Live + Rivali)
-        # ------------------------------------------------------------------
-        st.markdown("#### 🚦 Simulatore Chiamata in Corso")
-        s1, s2 = st.columns([2.2, 1.0])
-        with s1:
-            sim_lbl = st.selectbox(
-                "Giocatore attualmente all'asta",
-                options=fa_labels,
-                index=0,
-                key="live_sim_player_select",
-            )
-            sim_player_name = fa_label_to_name[str(sim_lbl)]
-        with s2:
-            sim_bid = st.number_input(
-                "Offerta attuale (cr)",
-                min_value=1,
-                max_value=2000,
-                value=max(1, int(round(fa_name_to_pca.get(sim_player_name, 1) * 0.8))),
-                step=1,
-                key="live_sim_bid_input",
-            )
-
-        alert = evaluate_live_bid_alert(
-            player_name=sim_player_name,
-            current_bid=int(sim_bid),
-            user_team=active_team,
-            master_df=master_df,
-            live_state=live_state,
-            rosters_dict=roster_data,
         )
-        col_al, col_riv = st.columns([1.35, 1.0])
-        with col_al:
-            render_alert_card(
-                severity=str(alert["severity"]),
-                title=f"{alert['label']} — {alert['player']} ({alert['role']})",
-                detail=(
-                    f"{alert['reason']} | PCA Live: {alert['pca_live']:.1f} cr · "
-                    f"Max Bid Consigliato: {alert['max_bid_recommended']} cr."
-                ),
-                category="Semaforo Live",
-            )
-        with col_riv:
-            rivals = alert.get("rivals_able_to_bid") or []
-            if rivals:
-                st.caption(f"Rivali che possono ancora rilanciare su **{alert['role']}** (> {int(sim_bid)} cr):")
-                st.dataframe(
-                    pd.DataFrame(rivals).rename(
-                        columns={
-                            "crediti_residui": "Crediti",
-                            "miss_ruolo": f"Slot {alert['role']}",
-                            "max_bid_ruolo": "Max Bid",
-                            "post_cr_slot": "Post cr/slot",
-                        }
-                    ),
-                    hide_index=True,
-                    height=155,
-                    width="stretch",
+        ev = evaluate_live_bid(bid_price, dyn)
+        _render_analyzer_card(p_row, ev)
+
+        b1, b2, b3 = st.columns([1.4, 1.4, 1.0])
+        with b1:
+            can_buy = rem_cred >= bid_price and counts_by_role.get(str(p_row["R"]), 0) < targets.get(str(p_row["R"]), 0)
+            if st.button("✅ Preso (salva)", key="scratch_buy_btn", type="primary", width="stretch", disabled=not can_buy):
+                new_state = record_scratch_pick(
+                    state,
+                    {
+                        "nome": str(p_row["Nome"]),
+                        "ruolo": str(p_row["R"]),
+                        "squadra_serie_a": str(p_row.get("Squadra", "")),
+                        "id_fantacalcio": int(p_row.get("Id", 0) or 0),
+                    },
+                    bid_price,
                 )
-            else:
-                st.caption(f"✅ Nessun avversario può superare **{int(sim_bid)} cr** nel ruolo **{alert['role']}**.")
+                _persist_scratch_state(
+                    new_state,
+                    is_demo_mode=is_demo_mode,
+                    ss_key=ss_key,
+                    state_path=state_path,
+                    roster_data=roster_data,
+                    active_team=active_team,
+                    roster_path=roster_path,
+                    on_rosters_changed=on_rosters_changed,
+                )
+                st.toast(f"Preso {p_row['Nome']} a {bid_price} cr (salvato)!")
+                st.rerun()
+        with b2:
+            if st.button("⏭️ Lascia (salva)", key="scratch_pass_btn", width="stretch"):
+                new_state = record_scratch_pass(state, str(p_row["Nome"]), str(p_row["R"]))
+                _persist_scratch_state(
+                    new_state,
+                    is_demo_mode=is_demo_mode,
+                    ss_key=ss_key,
+                    state_path=state_path,
+                    roster_data=roster_data,
+                    active_team=active_team,
+                    roster_path=roster_path,
+                    on_rosters_changed=on_rosters_changed,
+                )
+                st.toast(f"Lasciato {p_row['Nome']} (salvato).")
+                st.rerun()
+        with b3:
+            if st.button(
+                "↩️ Annulla ultimo",
+                key="scratch_undo_btn",
+                width="stretch",
+                disabled=not state.get("actions_log"),
+            ):
+                new_state = undo_last_scratch_action(state)
+                _persist_scratch_state(
+                    new_state,
+                    is_demo_mode=is_demo_mode,
+                    ss_key=ss_key,
+                    state_path=state_path,
+                    roster_data=roster_data,
+                    active_team=active_team,
+                    roster_path=roster_path,
+                    on_rosters_changed=on_rosters_changed,
+                )
+                st.toast("Ultima azione annullata.")
+                st.rerun()
+
+    with st.expander(f"La mia rosa presa finora ({len(picks)})", expanded=False):
+        if not picks:
+            st.caption("Nessun giocatore ancora acquistato.")
+        else:
+            st.dataframe(
+                pd.DataFrame(picks)[["ruolo", "nome", "squadra_serie_a", "costo"]].rename(
+                    columns={"ruolo": "R", "nome": "Giocatore", "squadra_serie_a": "Squadra", "costo": "Cr"}
+                ),
+                hide_index=True,
+                width="stretch",
+            )
+
+    with st.expander("Consigliati per ruolo", expanded=False):
+        rec_role = st.selectbox("Filtra consigli", options=list(ROLE_ORDER), index=3, key="scratch_rec_role")
+        rec_df = pool_df[pool_df["R"].astype(str).str.upper() == rec_role].head(8) if not pool_df.empty else pd.DataFrame()
+        if rec_df.empty:
+            st.caption("Nessun giocatore disponibile nel ruolo.")
+        else:
+            rows_html = []
+            for rec in rec_df.to_dict(orient="records"):
+                d_rec = compute_dynamic_max_bid(rec, master_df, state)
+                rows_html.append(
+                    build_scout_player_row_html(
+                        nome=str(rec.get("Nome", "")),
+                        ruolo=str(rec.get("R", rec_role)),
+                        squadra=str(rec.get("Squadra", "")),
+                        stat1_label="EQUO",
+                        stat1_val=f"{d_rec['fair_value']} cr",
+                        stat2_label="MAX BID",
+                        stat2_val=f"{d_rec['dynamic_max_bid']} cr",
+                        main_val=f"{float(rec.get('Overall', 0.0) or 0.0):.1f}",
+                        main_label="OVERALL",
+                        badges=["TOP"] if d_rec["is_top_player"] else None,
+                    )
+                )
+            render_scout_player_list(rows_html)
+
+
+def _render_repair_auction_view(
+    master_df: pd.DataFrame,
+    roster_data: dict[str, Any],
+    active_team: str,
+    teams_available: list[str],
+    league_slug: str,
+    roster_path: Path | None,
+    is_demo_mode: bool,
+    on_rosters_changed: Callable[[], None] | None,
+) -> None:
+    """Vista pulita `Asta di Riparazione` con crediti manuali, rimborsi per taglio e target live."""
+    c_hdr, c_new = st.columns([3.8, 1.8], vertical_alignment="center")
+    with c_hdr:
+        st.markdown(f"### Asta di Riparazione — {html.escape(active_team)}")
+    with c_new:
+        st.button(
+            "+ Nuova Lega per Asta da 0",
+            key="repair_new_scratch_league_btn",
+            width="stretch",
+            on_click=open_rose_view,
+            kwargs={"builder": True},
+        )
+
+    # Stato crediti residui e undo riparazione in sessione
+    undo_key = f"repair_undo_stack_{league_slug}_{active_team}"
+    auto_credits = int(compute_team_remaining_credits(roster_data, active_team))
+
+    # ── Pannello Budget & Crediti Manuali (sempre visibile) ────────────────
+    st.markdown('<div class="q-home-section-title">Budget & Crediti Manuali</div>', unsafe_allow_html=True)
+    b_c1, b_c2, b_c3 = st.columns([1.4, 1.2, 1.4], vertical_alignment="bottom")
+    with b_c1:
+        base_credits = int(
+            st.number_input(
+                "Crediti residui attuali",
+                min_value=0,
+                max_value=5000,
+                value=max(0, auto_credits),
+                step=1,
+                key=f"repair_base_credits_{active_team}",
+            )
+        )
+    with b_c2:
+        override_on = st.checkbox(
+            "Override manuale totale",
+            value=False,
+            key=f"repair_override_toggle_{active_team}",
+        )
+    with b_c3:
+        manual_total_val: int | None = None
+        if override_on:
+            manual_total_val = int(
+                st.number_input(
+                    "Budget totale manuale (cr)",
+                    min_value=0,
+                    max_value=5000,
+                    value=max(0, base_credits),
+                    step=1,
+                    key=f"repair_manual_total_{active_team}",
+                )
+            )
+        else:
+            avg_league_budget = int(
+                st.number_input(
+                    "Budget medio rivali (cr)",
+                    min_value=10,
+                    max_value=1000,
+                    value=60,
+                    step=5,
+                    key=f"repair_avg_league_budget_{active_team}",
+                )
+            )
+    if override_on:
+        avg_league_budget = 60
+
+    # Salvataggio rapido modifica manuale crediti residui nello stato della lega
+    if base_credits != auto_credits:
+        if st.button("Salva crediti residui", key=f"repair_save_credits_{active_team}"):
+            upd_r = copy.deepcopy(roster_data)
+            upd_r.setdefault("crediti_residui", {})[active_team] = base_credits
+            if is_demo_mode:
+                st.session_state["demo_roster_override"] = upd_r
+            elif roster_path is not None:
+                save_rosters_with_backup(upd_r, target_path=roster_path)
+                if on_rosters_changed is not None:
+                    on_rosters_changed()
+            st.toast("Crediti residui aggiornati.")
+            st.rerun()
+
+    # Tagli & Crediti Recuperati manuali per singolo giocatore
+    team_entries = roster_data.get("rose", {}).get(active_team, [])
+    roster_names = extract_team_player_names(roster_data, active_team)
+    cost_lookup: dict[str, int] = {}
+    for item in team_entries:
+        if isinstance(item, dict):
+            cost_lookup[str(item.get("nome", "")).strip().lower()] = max(0, int(item.get("costo", 0) or 0))
+
+    qta_lookup: dict[str, int] = {}
+    if "Qt.A" in master_df.columns:
+        for r in master_df[["Nome", "Qt.A"]].to_dict(orient="records"):
+            qta_lookup[str(r["Nome"]).strip().lower()] = max(0, int(round(float(r["Qt.A"] or 0))))
+
+    default_refunds: dict[str, int] = {
+        nm: qta_lookup.get(nm.lower(), cost_lookup.get(nm.lower(), 1))
+        for nm in roster_names
+    }
+
+    selected_cuts = st.multiselect(
+        "Tagli & Crediti Recuperati (seleziona i giocatori da tagliare)",
+        options=roster_names,
+        default=[],
+        key=f"repair_cuts_multiselect_{active_team}",
+    )
+
+    manual_refunds: dict[str, int] = {}
+    if selected_cuts:
+        ref_cols = st.columns(min(3, len(selected_cuts)))
+        for idx, nm in enumerate(selected_cuts):
+            with ref_cols[idx % len(ref_cols)]:
+                manual_refunds[nm] = int(
+                    st.number_input(
+                        f"Rimborso {nm} (cr)",
+                        min_value=0,
+                        max_value=2000,
+                        value=max(0, int(default_refunds.get(nm, 1))),
+                        step=1,
+                        key=f"repair_refund_{active_team}_{slugify_league_name(nm)}",
+                    )
+                )
+
+    budget_info = compute_repair_budget(
+        base_credits=base_credits,
+        cut_players=selected_cuts,
+        manual_refunds=manual_refunds,
+        default_refunds=default_refunds,
+        manual_remaining_credits=manual_total_val,
+    )
+
+    tot_budget = int(budget_info["total_budget"])
+    tot_sub = (
+        "Override manuale attivo"
+        if budget_info["override_active"]
+        else f"{budget_info['base_credits']} base + {budget_info['total_refunds']} tagli"
+    )
+    render_oled_kpi_grid(
+        [
+            {"label": "Crediti Base", "value": f"{budget_info['base_credits']} cr", "sub": "Residui attuali"},
+            {"label": "Recuperati Tagli", "value": f"+{budget_info['total_refunds']} cr", "sub": f"{budget_info['n_cuts']} tagli"},
+            {"label": "Budget Totale Asta", "value": f"{tot_budget} cr", "sub": tot_sub},
+            {"label": "Slot da Coprire", "value": str(budget_info["n_cuts"]), "sub": f"{len(teams_available)} squadre"},
+        ],
+        cols=4,
+    )
+
+    with st.expander("Consigliati da svincolare", expanded=False):
+        cuts_df = recommend_cuts(team_name=active_team, master_df=master_df, rosters_dict=roster_data, refund_rule="qta_100")
+        if cuts_df.empty:
+            st.caption("Nessun consiglio disponibile.")
+        else:
+            st.dataframe(
+                cuts_df[["R", "Nome", "infermeria_badge", "Overall", "crediti_recupero", "cut_score", "verdetto"]].rename(
+                    columns={"infermeria_badge": "Inf.", "crediti_recupero": "Rec.", "cut_score": "Score", "verdetto": "Verdetto"}
+                ),
+                hide_index=True,
+                width="stretch",
+            )
+
+    # ── Target Svincolati & Acquisto Live ──────────────────────────────────
+    st.markdown('<div class="q-home-section-title">Target Svincolati & Acquisto Live</div>', unsafe_allow_html=True)
+    free_agents = get_free_agents(master_df, rosters_dict=roster_data)
+    repair_prices = compute_repair_prices(
+        free_agents_df=free_agents,
+        my_budget_totale=float(tot_budget),
+        avg_league_budget=float(avg_league_budget),
+        n_teams=max(1, len(teams_available)),
+        slots_per_team_avg=max(2.0, float(budget_info["n_cuts"]) if budget_info["n_cuts"] > 0 else 3.0),
+        exclude_injured_targets=True,
+    )
+
+    f1, f2 = st.columns([1.0, 2.2])
+    with f1:
+        fa_role = st.selectbox("Filtra ruolo", options=["Tutti", *ROLE_ORDER], index=0, key="repair_fa_role_v5")
+    with f2:
+        fa_q = st.text_input("Cerca svincolato", placeholder="Nome o squadra...", key="repair_fa_search_v5")
+
+    fa_view = repair_prices.copy()
+    if fa_role != "Tutti":
+        fa_view = fa_view[fa_view["R"] == fa_role]
+    if fa_q.strip():
+        ql = fa_q.strip().lower()
+        fa_view = fa_view[
+            fa_view["Nome"].astype(str).str.lower().str.contains(ql, regex=False)
+            | fa_view["Squadra"].astype(str).str.lower().str.contains(ql, regex=False)
+        ]
+    fa_view = fa_view.sort_values(by=["max_bid_riparazione", "Overall"], ascending=[False, False]).reset_index(drop=True)
+
+    if fa_view.empty:
+        render_empty_state("", "Nessuno svincolato trovato", "Modifica i filtri di ricerca.")
+        return
+
+    rows_html = []
+    for rec in fa_view.head(15).to_dict(orient="records"):
+        rows_html.append(
+            build_scout_player_row_html(
+                nome=str(rec.get("Nome", "")),
+                ruolo=str(rec.get("R", "")),
+                squadra=str(rec.get("Squadra", "")),
+                stat1_label="EQUO",
+                stat1_val=f"{int(rec.get('prezzo_equo_riparazione', 0))} cr",
+                stat2_label="MAX BID",
+                stat2_val=f"{int(rec.get('max_bid_riparazione', 0))} cr",
+                main_val=f"{float(rec.get('Overall', 0.0) or 0.0):.1f}",
+                main_label="OVERALL",
+            )
+        )
+    render_scout_player_list(rows_html)
 
     st.divider()
+    buy_opts = fa_view["Nome"].astype(str).tolist()
+    a1, a2, a3, a4 = st.columns([2.2, 1.0, 1.3, 1.0], vertical_alignment="bottom")
+    with a1:
+        buy_name = st.selectbox("Acquista svincolato", options=buy_opts, key="repair_buy_player_select")
+    with a2:
+        buy_price = int(
+            st.number_input(
+                "Prezzo (cr)",
+                min_value=1,
+                max_value=max(1, tot_budget) if tot_budget > 0 else 1,
+                value=1,
+                step=1,
+                key="repair_buy_price",
+            )
+        )
+    with a3:
+        if st.button("✅ Conferma Acquisto (salva)", key="repair_buy_btn", type="primary", width="stretch", disabled=tot_budget < buy_price):
+            stack = list(st.session_state.get(undo_key, []))
+            stack.append(copy.deepcopy(roster_data))
+            st.session_state[undo_key] = stack
 
-    # ------------------------------------------------------------------
-    # 3 Blocchi Fissi a Colpo d'Occhio
-    # ------------------------------------------------------------------
-    # Blocco 1 (Radar Avversari) + Blocco 3 (Watchlist & Piano B) affiancati sopra, Blocco 2 (Svincolati) a tutta larghezza
-    col_rad, col_wl = st.columns([1.15, 1.0])
-
-    with col_rad:
-        st.markdown("#### 📡 1. Radar Avversari & Max Bid Reale")
-        if radar_df.empty:
-            render_empty_state("📡", "Radar non disponibile", "Nessuna squadra configurata nella lega.")
-        else:
-            rad_disp = pd.DataFrame(
+            upd_r = copy.deepcopy(roster_data)
+            target_row = fa_view[fa_view["Nome"].astype(str) == buy_name].iloc[0]
+            upd_r.setdefault("rose", {}).setdefault(active_team, []).append(
                 {
-                    "Squadra": radar_df["Squadra"],
-                    "Cred.": radar_df["crediti_residui"].astype(int),
-                    "Slot P/D/C/A": [
-                        f"{int(r['miss_P'])}/{int(r['miss_D'])}/{int(r['miss_C'])}/{int(r['miss_A'])}"
-                        for r in radar_df.to_dict(orient="records")
-                    ],
-                    "Manc.": radar_df["slot_totali_mancanti"].astype(int),
-                    "Max Bid": radar_df["max_bid_assoluto"].astype(int),
-                    "cr/sl": radar_df["cr_per_slot"].round(1),
+                    "nome": str(target_row["Nome"]),
+                    "costo": buy_price,
+                    "id_fantacalcio": int(target_row.get("Id", 0) or 0),
+                    "ruolo": str(target_row.get("R", "")),
+                    "squadra_serie_a": str(target_row.get("Squadra", "")),
                 }
             )
-            st.dataframe(
-                rad_disp.style.map(style_highlight_emerald, subset=["Max Bid"]),
-                hide_index=True,
-                height=310,
-                width="stretch",
-                column_config={
-                    "Cred.": st.column_config.NumberColumn("Cred.", format="%d"),
-                    "Max Bid": st.column_config.NumberColumn("Max Bid", format="%d cr"),
-                    "cr/sl": st.column_config.NumberColumn("cr/sl", format="%.1f"),
-                },
-            )
+            upd_r.setdefault("crediti_residui", {})[active_team] = max(0, tot_budget - buy_price)
+            if selected_cuts:
+                cut_low = {c.strip().lower() for c in selected_cuts}
+                upd_r["rose"][active_team] = [
+                    p for p in upd_r["rose"][active_team]
+                    if str(p.get("nome", "")).strip().lower() not in cut_low
+                ]
+            if is_demo_mode:
+                st.session_state["demo_roster_override"] = upd_r
+            elif roster_path is not None:
+                save_rosters_with_backup(upd_r, target_path=roster_path)
+                if on_rosters_changed is not None:
+                    on_rosters_changed()
+            st.toast(f"Acquistato {buy_name} a {buy_price} cr (salvato)!")
+            st.rerun()
+    with a4:
+        undo_stack = list(st.session_state.get(undo_key, []))
+        if st.button("↩️ Annulla", key="repair_undo_btn", width="stretch", disabled=not undo_stack):
+            prev = undo_stack.pop()
+            st.session_state[undo_key] = undo_stack
+            if is_demo_mode:
+                st.session_state["demo_roster_override"] = prev
+            elif roster_path is not None:
+                save_rosters_with_backup(prev, target_path=roster_path)
+                if on_rosters_changed is not None:
+                    on_rosters_changed()
+            st.toast("Ultima operazione annullata.")
+            st.rerun()
 
-    with col_wl:
-        st.markdown("#### ⭐ 3. Watchlist & Piano B Automatico")
-        plan_b_alerts = syn_plan["plan_b_alerts"]
-        active_wl = syn_plan["active_watchlist"]
-        acquired_wl = syn_plan["acquired_watchlist"]
+    if selected_cuts:
+        if st.button("Applica solo tagli selezionati", key="repair_apply_cuts_btn", width="stretch"):
+            stack = list(st.session_state.get(undo_key, []))
+            stack.append(copy.deepcopy(roster_data))
+            st.session_state[undo_key] = stack
 
-        if plan_b_alerts:
-            for pb in plan_b_alerts:
-                redist_str = ", ".join(f"{r}: +{cr} cr" for r, cr in pb["redistributed_budget"].items())
-                render_alert_card(
-                    severity="🔴",
-                    title=f"Target perso: {pb['lost_player']} ({pb['role']}) → {pb['taken_by']} ({pb['paid_price']} cr)",
-                    detail=f"Budget liberato: ~{pb['budget_freed']} cr · Redistribuzione reparti: {redist_str}",
-                    category="Piano B Automatico",
-                )
-                if pb["substitutes"]:
-                    st.dataframe(
-                        pd.DataFrame(pb["substitutes"]).rename(
-                            columns={
-                                "pca_live": "PCA Live",
-                                "max_bid_recommended": "Max Bid",
-                                "sinergia": "Incastro",
-                            }
-                        ),
-                        hide_index=True,
-                        height=140,
-                        width="stretch",
-                    )
-
-        if active_wl:
-            st.caption("Obiettivi Watchlist ancora svincolati:")
-            wl_df = pd.DataFrame(active_wl).rename(
-                columns={
-                    "player": "Giocatore",
-                    "role": "Ruolo",
-                    "team": "Squadra",
-                    "pca_live": "PCA Live",
-                    "max_bid_recommended": "Max Bid",
-                    "synergy": "Incastro",
-                }
-            )
-            wl_df["Ruolo"] = wl_df["Ruolo"].astype(str).map(lambda r: ROLE_PILL_LABELS.get(r, r))
-            st.dataframe(wl_df, hide_index=True, height=180, width="stretch")
-        elif not plan_b_alerts and not acquired_wl:
-            render_empty_state(
-                "⭐",
-                "Watchlist vuota",
-                "Seleziona un obiettivo nella barra rapida sopra e premi '⭐ Watchlist' per attivare il Piano B automatico.",
-            )
-
-        if acquired_wl:
-            ac_str = ", ".join(f"**{a['player']}** ({a['price']} cr)" for a in acquired_wl)
-            st.success(f"✅ Target già acquistati da {active_team}: {ac_str}")
-
-    # Blocco 2 — Migliori Svincolati & Occasioni (Prezzi Live Dinamici + Sinergie)
-    st.markdown("#### 💎 2. Migliori Svincolati & Occasioni (Prezzi Live Dinamici)")
-    lf1, lf2 = st.columns([1.0, 2.0])
-    with lf1:
-        live_role_filter = st.selectbox(
-            "Ruolo svincolati live",
-            options=["Tutti", *ROLE_ORDER],
-            index=0,
-            key="live_fa_role_filter",
-        )
-    with lf2:
-        live_search = st.text_input(
-            "Filtra svincolato live",
-            placeholder="Nome o squadra...",
-            key="live_fa_search",
-        )
-
-    view_live = fa_live_df.copy()
-    if not view_live.empty:
-        if live_role_filter != "Tutti":
-            view_live = view_live[view_live["R"] == live_role_filter]
-        if live_search.strip():
-            q = live_search.strip().lower()
-            view_live = view_live[
-                view_live["Nome"].astype(str).str.lower().str.contains(q, regex=False)
-                | view_live["Squadra"].astype(str).str.lower().str.contains(q, regex=False)
+            upd_r = copy.deepcopy(roster_data)
+            cut_low = {c.strip().lower() for c in selected_cuts}
+            upd_r["rose"][active_team] = [
+                p for p in upd_r.get("rose", {}).get(active_team, [])
+                if str(p.get("nome", "")).strip().lower() not in cut_low
             ]
-
-    if view_live.empty:
-        render_empty_state("💎", "Nessuno svincolato trovato", "Modifica il ruolo o il testo di ricerca.")
-    else:
-        rig_vals = (
-            view_live["rigorista_badge"].fillna("").astype(str)
-            if "rigorista_badge" in view_live.columns
-            else [""] * len(view_live)
-        )
-        tit_vals = (
-            view_live["titolarita_tag"].fillna("—").astype(str)
-            if "titolarita_tag" in view_live.columns
-            else ["—"] * len(view_live)
-        )
-        fa_disp = pd.DataFrame(
-            {
-                "R": view_live["R"].astype(str).map(lambda r: ROLE_PILL_LABELS.get(r, r)),
-                "Nome": view_live["Nome"].astype(str),
-                "Squadra": view_live["Squadra"].astype(str),
-                "Titolarità": tit_vals,
-                "OV": pd.to_numeric(view_live["Overall"], errors="coerce").fillna(50.0).round(1),
-                "xFM": pd.to_numeric(view_live["xFM"], errors="coerce").fillna(5.5).round(2),
-                "PCA Live": view_live["pca_live"].round(1),
-                "Max Bid": view_live["max_bid_recommended"].astype(int),
-                "Incastro": [synergies_map.get(str(nm), "") for nm in view_live["Nome"].astype(str)],
-            }
-        )
-        st.dataframe(
-            fa_disp.style.map(style_highlight_emerald, subset=["PCA Live"]),
-            hide_index=True,
-            height=380,
-            width="stretch",
-            column_config={
-                "R": st.column_config.TextColumn("R", width="small"),
-                "OV": st.column_config.ProgressColumn("OV", min_value=40.0, max_value=99.0, format="%.1f"),
-                "xFM": st.column_config.NumberColumn("xFM", format="%.2f"),
-                "PCA Live": st.column_config.NumberColumn("PCA Live", format="%.1f"),
-                "Max Bid": st.column_config.NumberColumn("Max Bid", format="%d cr"),
-            },
-        )
-
-    # Storico chiamate live (compatto in expander)
-    if live_state.get("picks"):
-        with st.expander(f"📜 Storico Chiamate Registrate ({len(live_state['picks'])})", expanded=False):
-            hist_df = pd.DataFrame(list(reversed(live_state["picks"]))).rename(
-                columns={
-                    "player": "Giocatore",
-                    "role": "Ruolo",
-                    "team": "Squadra Acquirente",
-                    "price": "Prezzo (cr)",
-                    "pca_est": "PCA Stimato",
-                    "timestamp": "Orario (UTC)",
-                }
-            )
-            st.dataframe(hist_df, hide_index=True, height=220, width="stretch")
+            upd_r.setdefault("crediti_residui", {})[active_team] = tot_budget
+            if is_demo_mode:
+                st.session_state["demo_roster_override"] = upd_r
+            elif roster_path is not None:
+                save_rosters_with_backup(upd_r, target_path=roster_path)
+                if on_rosters_changed is not None:
+                    on_rosters_changed()
+            st.toast(f"Applicati {len(selected_cuts)} tagli (crediti aggiornati a {tot_budget} cr).")
+            st.rerun()
 
 
 def render_tab_repair(
@@ -859,38 +627,66 @@ def render_tab_repair(
     active_team: str,
     is_demo_mode: bool = False,
     calendario_path: Path | str = DEFAULT_CALENDARIO_PATH,
+    roster_path: Path | None = None,
+    on_rosters_changed: Callable[[], None] | None = None,
+    league_slug: str | None = None,
 ) -> None:
-    """Renderizza la Tab 5: selettore tra Pianificazione Pre-Asta e Live Auction War Room."""
-    st.subheader("🔨 Asta di Riparazione & Live Auction War Room")
-
+    """Router netto `Asta Live`: apre `Asta da 0` se squadra vuota/sessione attiva, altrimenti `Riparazione`."""
+    _ = calendario_path
     teams_available = list(roster_data.get("rose", {}).keys())
     if not teams_available:
         st.warning("Nessuna rosa disponibile nella lega attiva.")
         return
 
-    view_pre = "📋 Pianificazione Pre-Asta"
-    view_live = "⚡ Live Auction War Room"
-    selected_view = st.radio(
-        "Modalità Asta",
-        options=[view_pre, view_live],
-        index=0,
-        horizontal=True,
-        key="repair_view_mode",
+    slug = slugify_league_name(
+        league_slug or (roster_path.stem if roster_path is not None else str(roster_data.get("nome_lega") or "lega"))
+    )
+    ss_key = f"demo_scratch_state_{slug}_{active_team}" if is_demo_mode else f"live_scratch_state_{slug}_{active_team}"
+    state_path: Path | None = None if is_demo_mode else get_auction_state_path(slug, DATA_ROSTERS_DIR)
+
+    saved_state: dict[str, Any] | None = st.session_state.get(ss_key)
+    if saved_state is None and state_path is not None:
+        saved_state = load_auction_state(state_path)
+        if saved_state is not None:
+            st.session_state[ss_key] = saved_state
+
+    n_players = len(extract_team_player_names(roster_data, active_team))
+    is_scratch = n_players == 0 or (
+        isinstance(saved_state, dict)
+        and saved_state.get("mode") == "scratch"
+        and not bool(saved_state.get("completed", False))
+        and saved_state.get("team_name") == active_team
     )
 
-    if selected_view == view_pre:
-        _render_pre_auction_planner(
+    if is_scratch:
+        if saved_state is None or saved_state.get("team_name") != active_team:
+            saved_state = create_scratch_auction_state(
+                league_slug=slug,
+                team_name=active_team,
+                initial_budget=int(roster_data.get("budget_asta", 500) or 500),
+                n_teams=max(2, len(teams_available)),
+            )
+            st.session_state[ss_key] = saved_state
+        _render_scratch_auction_view(
             master_df=master_df,
             roster_data=roster_data,
             active_team=active_team,
-            teams_available=teams_available,
+            league_slug=slug,
+            state=saved_state,
+            ss_key=ss_key,
+            state_path=state_path,
+            roster_path=roster_path,
+            is_demo_mode=is_demo_mode,
+            on_rosters_changed=on_rosters_changed,
         )
     else:
-        _render_live_war_room(
+        _render_repair_auction_view(
             master_df=master_df,
             roster_data=roster_data,
             active_team=active_team,
             teams_available=teams_available,
+            league_slug=slug,
+            roster_path=roster_path,
             is_demo_mode=is_demo_mode,
-            calendario_path=calendario_path,
+            on_rosters_changed=on_rosters_changed,
         )

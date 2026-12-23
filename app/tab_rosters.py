@@ -33,6 +33,11 @@ from engine.lineup_optimizer import (
     load_roster_file,
     save_roster_file,
 )
+from engine.live_auction import (
+    create_scratch_auction_state,
+    get_auction_state_path,
+    save_auction_state,
+)
 from engine.metrics import ROLE_ORDER, detect_current_matchday
 from engine.player_profile import enrich_classic_stats_columns
 from engine.roster_importer import (
@@ -348,10 +353,74 @@ def _render_manual_league_builder(
 
     st.divider()
 
+    # Bivio creazione nuova lega / squadra vuota (0 giocatori)
+    draft_teams = list(draft.get("rose", {}).keys())
+    focus_t_check = str(st.session_state.get("mb_active_team") or draft.get("squadra_utente") or (draft_teams[0] if draft_teams else ""))
+    if focus_t_check not in draft_teams and draft_teams:
+        focus_t_check = draft_teams[0]
+    total_draft_players = sum(len(v) for v in draft.get("rose", {}).values())
+    if total_draft_players == 0 and not quick_edit_mode and focus_t_check:
+        st.markdown("#### Come vuoi popolare la nuova lega?")
+        bv1, bv2 = st.columns(2)
+        with bv1:
+            st.markdown(
+                '<div class="q-bivio-card">'
+                '<div class="q-bivio-card-title">✏️ Inserisci rosa manualmente</div>'
+                '<p class="q-bivio-card-sub">Aggiungi uno alla volta i giocatori già presi con costi e crediti residui.</p>'
+                "</div>",
+                unsafe_allow_html=True,
+            )
+            st.button(
+                "Continua inserimento manuale",
+                key="bivio_manual_roster_btn",
+                width="stretch",
+            )
+        with bv2:
+            st.markdown(
+                '<div class="q-bivio-card">'
+                '<div class="q-bivio-card-title">🔨 Vai all\'Asta da 0</div>'
+                '<p class="q-bivio-card-sub">Apri subito l\'asta live con salvataggio anti-crash e analizzatore Max Bid dinamico.</p>'
+                "</div>",
+                unsafe_allow_html=True,
+            )
+            if st.button(
+                "Vai all'Asta da 0",
+                key="bivio_scratch_auction_btn",
+                type="primary",
+                width="stretch",
+            ):
+                final_name = str(draft.get("nome_lega") or "Nuova Lega Classic").strip()
+                slug = slugify_league_name(final_name)
+                scratch_payload = copy.deepcopy(draft)
+                scratch_payload["squadra_utente"] = focus_t_check
+                scratch_payload["source_updated_at"] = round(time.time(), 3)
+                scratch_state = create_scratch_auction_state(
+                    league_slug=slug,
+                    team_name=focus_t_check,
+                    initial_budget=int(scratch_payload.get("budget_asta", 500) or 500),
+                    n_teams=len(draft_teams) or 8,
+                )
+                if is_demo_mode:
+                    st.session_state["demo_roster_override"] = scratch_payload
+                    st.session_state["pending_team_reset"] = True
+                    st.session_state[f"demo_scratch_state_{slug}_{focus_t_check}"] = scratch_state
+                else:
+                    target_path = DATA_ROSTERS_DIR / f"{slug}.json"
+                    save_rosters_with_backup(scratch_payload, target_path=target_path)
+                    save_auction_state(scratch_state, get_auction_state_path(slug, DATA_ROSTERS_DIR))
+                    on_rosters_changed()
+                    st.session_state["pending_league_select"] = slug
+                    st.session_state["pending_team_reset"] = True
+                st.session_state.pop("manual_league_draft", None)
+                st.session_state.pop("mb_quick_edit_mode", None)
+                st.session_state["nav_tab"] = "Home"
+                st.session_state["home_tool"] = "asta"
+                st.session_state["show_settings"] = False
+                st.rerun()
+
     # ---- Step 2: Composizione Rose ----
     st.markdown("#### Step 2 — Composizione Rose")
     validation = validate_league_rosters(draft, target_slots=DEFAULT_CLASSIC_SLOTS)
-    draft_teams = list(draft.get("rose", {}).keys())
 
     col_tm_sel, col_tm_user = st.columns([2.0, 1.2])
     with col_tm_sel:

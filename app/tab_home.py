@@ -7,13 +7,46 @@ from typing import Any
 
 import streamlit as st
 
-from app.app_context import AppContext, go_to_tab, open_rose_view
+from app.app_context import AppContext, check_freshness_cached, go_to_tab, open_rose_view
 from app.session_profile import register_league_use, update_manager_name
 from app.tab_listone import render_tab_listone
 from app.tab_repair import render_tab_repair
 from app.tab_trades import render_tab_trades
 from app.ui_theme import render_empty_state
 from engine.user_profile import get_top_used_leagues, pick_random_quote
+
+
+def _open_setup_wizard() -> None:
+    st.session_state["open_setup_wizard"] = True
+
+
+def _render_update_banner(ctx: AppContext) -> None:
+    if ctx.is_demo_mode or ctx.force_demo_env:
+        return
+    try:
+        fresh = check_freshness_cached(str(ctx.data_dir / "raw"), int(ctx.current_g))
+    except Exception:
+        return
+    if fresh.get("status") != "missing_votes" and not fresh.get("internal_gaps"):
+        return
+    msg = html.escape(str(fresh.get("message") or "Sono disponibili nuove giornate di voti."))
+    c_msg, c_btn = st.columns([4.6, 1.4], vertical_alignment="center")
+    with c_msg:
+        st.markdown(
+            '<div class="q-update-banner">'
+            '<div class="q-update-banner-title">Aggiornamento voti disponibile</div>'
+            f'<p class="q-update-banner-msg">{msg}</p>'
+            "</div>",
+            unsafe_allow_html=True,
+        )
+    with c_btn:
+        st.button(
+            "Carica voti ora",
+            key="home_load_voti_btn",
+            type="primary",
+            width="stretch",
+            on_click=_open_setup_wizard,
+        )
 
 TOOLS: list[dict[str, str]] = [
     {"slug": "asta", "title": "Asta Live", "sub": "War Room, Max Bid e tagli consigliati", "ico": "AL"},
@@ -211,6 +244,9 @@ def _render_tool_page(ctx: AppContext, tool: str) -> None:
                 active_team=ctx.active_team,
                 is_demo_mode=ctx.is_demo_mode,
                 calendario_path=ctx.calendario_path,
+                roster_path=ctx.selected_roster_path,
+                on_rosters_changed=ctx.clear_caches,
+                league_slug=ctx.league_stem,
             )
         elif tool == "scambia":
             render_tab_trades(
@@ -245,5 +281,6 @@ def render_home(ctx: AppContext) -> None:
     _render_name_prompt(ctx)
     _render_header(ctx)
     _render_quote()
+    _render_update_banner(ctx)
     _render_tools()
     render_my_rosters_section(ctx.leagues, ctx.profile, ctx.is_demo_mode)

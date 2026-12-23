@@ -79,11 +79,18 @@ def _count_unavailable_starters(lineup_dict: dict[str, Any]) -> int:
 
 
 def list_roster_files(rosters_dir: Path | str = DATA_ROSTERS_DIR) -> list[Path]:
-    """Restituisce l'elenco ordinato dei file JSON di lega in `data/rosters/`."""
+    """Restituisce l'elenco ordinato dei file JSON di lega in `data/rosters/` (esclude file di servizio)."""
     dir_path = Path(rosters_dir)
     if not dir_path.exists():
         return []
-    return sorted(f for f in dir_path.glob("*.json") if not f.name.startswith("."))
+    excluded = {"watchlists.json", "live_auction_state.json", "user_profile.json"}
+    return sorted(
+        f
+        for f in dir_path.glob("*.json")
+        if not f.name.startswith(".")
+        and f.name.lower() not in excluded
+        and not f.name.lower().startswith("auction_state_")
+    )
 
 
 def load_roster_file(path: Path | str = DEFAULT_ROSTER_JSON_PATH) -> dict[str, Any]:

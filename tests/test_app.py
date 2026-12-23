@@ -138,19 +138,31 @@ class TestStreamlitAppSmoke:
         for tool_key in ("tool_asta", "tool_scambia", "tool_osservati", "tool_confronta"):
             assert tool_key in btn_keys
 
-        # Navigazione tab Scout + viste interne
+        # Navigazione tab Scout + header listone + Filtra + Indicatori + utilità
         at.button(key="nav_scout").click()
         at.run()
         assert not at.exception, f"Eccezione in tab Scout: {at.exception}"
         assert any("q-scout-row" in m.value for m in at.markdown)
-        at.selectbox(key="listone_role_filter").select("A")
+        assert any("q-scout-slot-badge" in m.value for m in at.markdown)
+        at.button(key="scout_role_toggle_A").click()
+        at.run()
+        assert not at.exception
         at.selectbox(key="listone_league_status").select("🟢 Solo Svincolati")
         at.run()
         assert not at.exception
-        for sub_view in ("Squadre", "Allenatori", "Infermeria", "Advisor"):
-            at.radio(key="scout_view_mode").set_value(sub_view)
+        for sub_view in ("Squadre", "Allenatori"):
+            at.selectbox(key="scout_listone_select").select(sub_view)
             at.run()
             assert not at.exception, f"Eccezione in Scout -> {sub_view}: {at.exception}"
+        at.button(key="scout_open_infermeria_btn").click()
+        at.run()
+        assert not at.exception, f"Eccezione in Scout -> Infermeria: {at.exception}"
+        at.button(key="scout_open_advisor_btn").click()
+        at.run()
+        assert not at.exception, f"Eccezione in Scout -> Advisor: {at.exception}"
+        at.button(key="scout_back_from_utility_btn").click()
+        at.run()
+        assert not at.exception
 
         # Navigazione tab Rose -> Hub Le mie squadre -> Dettaglio (Formazione / Rosa / Analisi Lega)
         at.button(key="nav_rose").click()
@@ -181,14 +193,37 @@ class TestStreamlitAppSmoke:
         assert not at.exception, f"Eccezione in Rose -> Analisi Lega: {at.exception}"
         assert any("q-oled-kpi-grid" in m.value for m in at.markdown)
 
-        # Navigazione tab Cerca globale
+        # Navigazione tab Cerca globale OLED (v5.0 Fase 5)
         at.button(key="nav_cerca").click()
         at.run()
         assert not at.exception, f"Eccezione in tab Cerca: {at.exception}"
-        at.text_input(key="global_search_q").input("ro")
+        for nav_key in ("nav_home", "nav_scout", "nav_rose", "nav_cerca"):
+            assert any(b.key == nav_key for b in at.button)
+        empty_search_md = "\n".join(m.value for m in at.markdown)
+        assert "Trova chi cerchi, con i dati che contano" in empty_search_md
+
+        # Ricerca per ruolo ("attaccanti")
+        at.text_input(key="global_search_q").input("attaccanti")
         at.run()
-        assert not at.exception, f"Eccezione in ricerca globale: {at.exception}"
+        assert not at.exception, f"Eccezione in ricerca ruolo: {at.exception}"
         assert any("q-scout-row" in m.value for m in at.markdown)
+        assert any("Attaccanti" in m.value for m in at.markdown)
+
+        # Azioni rapide: Profilo completo -> ← Torna ai risultati
+        at.button(key="search_open_profile_btn").click()
+        at.run()
+        assert not at.exception, f"Eccezione apertura profilo inline da Cerca: {at.exception}"
+        assert any("q-player-card" in m.value for m in at.markdown)
+        at.button(key="search_back_to_results_btn").click()
+        at.run()
+        assert not at.exception
+        assert any("q-scout-row" in m.value for m in at.markdown)
+
+        # Azione rapida: Confronta 1 vs 1 -> apre lo strumento Confronta
+        at.button(key="search_compare_player_btn").click()
+        at.run()
+        assert not at.exception
+        assert any("Confronto Diretto 1 vs 1" in sh.value for sh in at.subheader)
 
         # Ritorno a Home
         at.button(key="nav_home").click()
@@ -259,15 +294,22 @@ class TestStreamlitAppSmoke:
         for tool_key in ("tool_asta", "tool_scambia", "tool_osservati", "tool_confronta"):
             assert any(b.key == tool_key for b in at.button)
 
-        # Pannello ⚙️ Impostazioni + Setup Guidato + ritorno
+        # Pannello ⚙️ Impostazioni + Aggiornamento Voti (FotMob) + Setup Guidato + ritorno
         at.button(key="home_settings_btn").click()
         at.run()
         assert not at.exception, f"Eccezione apertura Impostazioni: {at.exception}"
         settings_md = "\n".join(m.value for m in at.markdown)
         assert "Impostazioni" in settings_md
         assert "v5.0" in settings_md
+        assert "Aggiornamento Voti (FotMob)" in settings_md
+        assert any(b.key == "settings_check_fotmob_btn" for b in at.button)
         assert any("Aggiorna Rose da Excel" in exp.label for exp in at.expander)
         assert any(b.key == "settings_open_wizard_btn" for b in at.button)
+
+        # Clic su Controlla ora con FotMob in Demo Mode (offline-safe, 0 chiamate di rete)
+        at.button(key="settings_check_fotmob_btn").click()
+        at.run()
+        assert not at.exception
 
         at.button(key="settings_open_wizard_btn").click()
         at.run()
@@ -287,22 +329,61 @@ class TestStreamlitAppSmoke:
         assert not at.exception, f"Eccezione chiusura Impostazioni: {at.exception}"
         assert any("q-home-header" in m.value for m in at.markdown)
 
-        # Strumento 1 da Home: Asta Live + Live Auction War Room + ← Home
+        # Strumento 1 da Home: su squadra popolata (Alpha FC) apre Asta di Riparazione
         at.button(key="tool_asta").click()
         at.run()
-        assert not at.exception, f"Eccezione apertura Asta Live: {at.exception}"
-        assert any("Asta Live" in m.value for m in at.markdown)
-        at.radio(key="repair_view_mode").set_value("⚡ Live Auction War Room")
-        at.run()
-        assert not at.exception, f"Eccezione in Live Auction War Room (Demo Mode): {at.exception}"
+        assert not at.exception, f"Eccezione apertura Asta di Riparazione: {at.exception}"
         asta_md = "\n".join(m.value for m in at.markdown)
-        assert "Radar Avversari" in asta_md
-        assert "q-auction-role-grid" in asta_md
-        for hud_lbl in ("Crediti", "Chiamati", "Presi", "Lasciati"):
-            assert hud_lbl in asta_md
+        assert "Asta di Riparazione" in asta_md
+        assert "Budget & Crediti Manuali" in asta_md
+        assert "Target Svincolati" in asta_md
+        assert any(ni.key == "repair_base_credits_Alpha FC" for ni in at.number_input)
+        assert any(ms.key == "repair_cuts_multiselect_Alpha FC" for ms in at.multiselect)
+        # Seleziona un taglio e verifica comparsa input manuale rimborso
+        demo_first_player = load_roster_file(roster_files[0])["rose"]["Alpha FC"][0]["nome"]
+        at.multiselect(key="repair_cuts_multiselect_Alpha FC").select(demo_first_player)
+        at.run()
+        assert not at.exception
+        assert any(ni.key and ni.key.startswith("repair_refund_Alpha FC_") for ni in at.number_input)
+        # Verifica toggle override manuale totale
+        at.checkbox(key="repair_override_toggle_Alpha FC").check()
+        at.run()
+        assert not at.exception
+        assert any("Override manuale attivo" in m.value for m in at.markdown)
         at.button(key="home_tool_back_btn").click()
         at.run()
         assert not at.exception and any("q-home-header" in m.value for m in at.markdown)
+
+        # Flusso Bivio nuova lega vuota -> Asta da 0 (con analizzatore Max Bid + Preso/Lascia/Annulla)
+        at_scr = AppTest.from_file(app_path, default_timeout=25)
+        at_scr.run()
+        at_scr.button(key="nav_rose").click()
+        at_scr.run()
+        at_scr.button(key="rose_hub_add_league_btn").click()
+        at_scr.run()
+        at_scr.button(key="mb_apply_step1_btn").click()
+        at_scr.run()
+        assert not at_scr.exception
+        assert any(b.key == "bivio_manual_roster_btn" for b in at_scr.button)
+        assert any(b.key == "bivio_scratch_auction_btn" for b in at_scr.button)
+        at_scr.button(key="bivio_scratch_auction_btn").click()
+        at_scr.run()
+        assert not at_scr.exception, f"Eccezione avvio Asta da 0: {at_scr.exception}"
+        scr_md = "\n".join(m.value for m in at_scr.markdown)
+        assert "Asta da 0" in scr_md
+        assert "q-auction-analyzer" in scr_md
+        assert "Max Bid Dinamica" in scr_md
+        assert "q-auction-role-grid" in scr_md
+        at_scr.button(key="scratch_buy_btn").click()
+        at_scr.run()
+        assert not at_scr.exception
+        assert at_scr.session_state["demo_roster_override"] is not None
+        at_scr.button(key="scratch_pass_btn").click()
+        at_scr.run()
+        assert not at_scr.exception
+        at_scr.button(key="scratch_undo_btn").click()
+        at_scr.run()
+        assert not at_scr.exception
 
         # Strumento 2 da Home: Scambia + Intoccabili + flusso 2-clic Demo + ← Home
         at.button(key="tool_scambia").click()
@@ -383,19 +464,60 @@ class TestStreamlitAppSmoke:
         at.run()
         assert not at.exception and any("q-home-header" in m.value for m in at.markdown)
 
-        # Tab Scout: Card Scout <-> Tabella, Squadre, Allenatori, ordinamento FIA
+        # Tab Scout v5.0 Fase 4: listone, Filtra, Aggiungi indicatore, Ordinamento, Squadre, Allenatori
         at.button(key="nav_scout").click()
         at.run()
         assert not at.exception
         assert any("q-scout-row" in m.value for m in at.markdown)
+        assert any('class="q-scout-stat-box q-scout-stat-empty"' in m.value for m in at.markdown)
+        assert any('class="q-scout-slot-badge"' in m.value for m in at.markdown)
+        assert any(b.key == "scout_toggle_indicators_btn" and "(0/2)" in b.label for b in at.button)
+
+        # Drawer Filtra: seleziona 1° Slot e FM >5.50 -> Applica -> Reset
+        at.button(key="scout_toggle_filters_btn").click()
+        at.run()
+        assert not at.exception
+        at.pills(key="scout_flt_slots_pills").set_value(["1° Slot"])
+        at.pills(key="scout_flt_fm_pills").set_value(">5.50")
+        at.button(key="scout_filters_apply_btn").click()
+        at.run()
+        assert not at.exception
+        assert any("Filtra (2)" in b.label for b in at.button if b.key == "scout_toggle_filters_btn")
+        at.button(key="scout_toggle_filters_btn").click()
+        at.run()
+        at.button(key="scout_filters_reset_btn").click()
+        at.button(key="scout_filters_apply_btn").click()
+        at.run()
+        assert not at.exception
+
+        # Drawer Aggiungi indicatore: 5 categorie OLED -> seleziona FM e FIA -> Aggiorna
+        at.button(key="scout_toggle_indicators_btn").click()
+        at.run()
+        assert not at.exception
+        ind_md = "\n".join(m.value for m in at.markdown)
+        for cat in ("Principali", "Previsionali", "Valori di acquisto", "Stato attuale", "Prestazioni All Time"):
+            assert cat in ind_md
+        at.button(key="ind_btn_FM").click()
+        at.run()
+        at.button(key="ind_btn_FIA").click()
+        at.run()
+        at.button(key="scout_indicators_apply_btn").click()
+        at.run()
+        assert not at.exception
+        assert any(b.key == "scout_toggle_indicators_btn" and "(2/2)" in b.label for b in at.button)
+        assert not any('class="q-scout-stat-box q-scout-stat-empty"' in m.value for m in at.markdown)
+
+        # Ordinamento + inversione direzione + Vista Tabella
+        at.selectbox(key="scout_sort_by").select("FIA")
+        at.button(key="scout_sort_dir_btn").click()
+        at.run()
+        assert not at.exception
         at.radio(key="listone_display_mode").set_value("Vista Tabella")
         at.run()
         assert not at.exception
-        at.selectbox(key="listone_sort_by").select("FIA")
-        at.selectbox(key="scout_stat_1").select("FIA")
-        at.run()
-        assert not at.exception
-        at.radio(key="scout_view_mode").set_value("Squadre")
+
+        # Switch listone -> Squadre e Allenatori
+        at.selectbox(key="scout_listone_select").select("Squadre")
         at.run()
         assert not at.exception and any("q-dark-pitch" in m.value for m in at.markdown)
         at.radio(key="team_detail_subview").set_value("Rosa")
@@ -404,7 +526,7 @@ class TestStreamlitAppSmoke:
         at.radio(key="team_detail_subview").set_value("Stagione")
         at.run()
         assert not at.exception and any("q-oled-kpi-grid" in m.value for m in at.markdown)
-        at.radio(key="scout_view_mode").set_value("Allenatori")
+        at.selectbox(key="scout_listone_select").select("Allenatori")
         at.run()
         assert not at.exception and any("q-coach-row" in m.value for m in at.markdown)
         at.radio(key="coach_detail_subview").set_value("Impatto & Statistiche")
@@ -485,6 +607,20 @@ class TestStreamlitAppSmoke:
         at.button(key="home_league_rosters_demo").click()
         at.run()
         assert not at.exception and any(b.key == "rose_back_to_hub_btn" for b in at.button)
+
+        # Tab Cerca OLED (Demo Mode): hero vuota, ruolo, profilo inline, + Osservati in sessione, Confronta
+        at.button(key="nav_cerca").click()
+        at.run()
+        assert not at.exception
+        assert any("Trova chi cerchi, con i dati che contano" in m.value for m in at.markdown)
+        at.text_input(key="global_search_q").input("attaccanti")
+        at.run()
+        assert not at.exception and any("q-scout-row" in m.value for m in at.markdown)
+        at.button(key="search_add_watchlist_btn").click()
+        at.run()
+        assert not at.exception
+        assert "demo_watchlists" in at.session_state
+        assert len(at.session_state["demo_watchlists"]["lists"]) >= 1
 
     def test_rose_hub_empty_and_multi_league(self) -> None:
         # 1. 0 leghe: empty state + "+ Aggiungi"

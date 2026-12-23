@@ -384,14 +384,16 @@ def save_manual_quick_league(
 
 
 def list_league_files(rosters_dir: Path | str = DATA_ROSTERS_DIR) -> list[Path]:
-    """Elenca i JSON di lega validi escludendo file di servizio (watchlist, profilo, asta live)."""
+    """Elenca i JSON di lega validi escludendo file di servizio (watchlist, profilo, aste live)."""
     base = Path(rosters_dir)
     if not base.exists():
         return []
     return sorted(
         f
         for f in base.glob("*.json")
-        if not f.name.startswith(".") and f.name.lower() not in NON_ROSTER_JSON_NAMES
+        if not f.name.startswith(".")
+        and f.name.lower() not in NON_ROSTER_JSON_NAMES
+        and not f.name.lower().startswith("auction_state_")
     )
 
 

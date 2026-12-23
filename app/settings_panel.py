@@ -9,12 +9,13 @@ from typing import Any, Callable
 
 import streamlit as st
 
-from app.app_context import AppContext, go_to_tab
+from app.app_context import AppContext, check_freshness_cached, go_to_tab
 from app.session_profile import update_manager_name
 from app.ui_theme import render_oled_kpi_grid
 from engine.ingestion import DATA_ROSTERS_DIR
 from engine.roster_importer import diff_rosters, parse_rosters_excel, save_rosters_with_backup
 from engine.setup_wizard import run_weekly_pipeline_in_app
+from engine.update_checker import check_database_freshness
 
 
 def _close_settings() -> None:
@@ -182,8 +183,74 @@ def render_settings(ctx: AppContext, ready_for_live: bool) -> None:
     )
     _render_roster_excel_upload(ctx)
 
+    # Controllo aggiornamenti voti vs FotMob
+    st.markdown('<div class="q-home-section-title">Aggiornamento Voti (FotMob)</div>', unsafe_allow_html=True)
+    fresh_key = "settings_fotmob_freshness"
+    if fresh_key not in st.session_state:
+        if not ctx.is_demo_mode and not ctx.force_demo_env:
+            try:
+                st.session_state[fresh_key] = check_freshness_cached(
+                    str(ctx.data_dir / "raw"),
+                    int(ctx.current_g),
+                )
+            except Exception:
+                st.session_state[fresh_key] = {
+                    "status": "offline",
+                    "max_local": int(ctx.current_g),
+                    "fotmob_latest": None,
+                    "missing_giornate": [],
+                    "internal_gaps": [],
+                    "message": f"Database locale fino a G{int(ctx.current_g)} — controllo online FotMob non disponibile.",
+                }
+        else:
+            st.session_state[fresh_key] = {
+                "status": "unchecked",
+                "max_local": int(ctx.current_g),
+                "fotmob_latest": None,
+                "missing_giornate": [],
+                "internal_gaps": [],
+                "message": f"Database locale fino a G{int(ctx.current_g)} — Premi per verificare con FotMob.",
+            }
+    fresh_info = st.session_state[fresh_key]
+    c_fm_msg, c_fm_btn = st.columns([3.8, 1.8], vertical_alignment="center")
+    with c_fm_msg:
+        status_val = str(fresh_info.get("status", "unchecked"))
+        msg_val = str(fresh_info.get("message", ""))
+        if status_val == "missing_votes":
+            st.warning(msg_val)
+        elif status_val == "up_to_date":
+            st.success(msg_val)
+        else:
+            st.info(msg_val)
+    with c_fm_btn:
+        if st.button(
+            "🔄 Controlla ora con FotMob",
+            key="settings_check_fotmob_btn",
+            width="stretch",
+        ):
+            if ctx.is_demo_mode or ctx.force_demo_env:
+                st.session_state[fresh_key] = {
+                    "status": "unchecked",
+                    "max_local": int(ctx.current_g),
+                    "fotmob_latest": None,
+                    "missing_giornate": [],
+                    "internal_gaps": [],
+                    "message": f"Database locale fino a G{int(ctx.current_g)} — Premi per verificare con FotMob.",
+                }
+                st.toast("Modalità Demo offline: nessun controllo di rete eseguito.")
+            else:
+                st.cache_data.clear()
+                st.session_state[fresh_key] = check_database_freshness(
+                    raw_dir=ctx.data_dir / "raw",
+                    processed_df=ctx.master_df,
+                    fetch_online=True,
+                )
+            st.rerun()
+
     # File & dataset
     st.markdown('<div class="q-home-section-title">File & Dataset</div>', unsafe_allow_html=True)
+    if st.session_state.pop("settings_dataset_refreshed", False):
+        st.success("Dataset aggiornato con successo!")
     c_w, c_r = st.columns(2)
     with c_w:
         st.button("Configurazione & Carica File", key="settings_open_wizard_btn", width="stretch", on_click=_open_wizard)
@@ -198,7 +265,9 @@ def render_settings(ctx: AppContext, ready_for_live: bool) -> None:
             with st.spinner("Aggiornamento dataset in corso..."):
                 run_weekly_pipeline_in_app(data_dir=ctx.data_dir)
                 ctx.clear_caches()
-            st.success("Dataset aggiornato con successo!")
+                st.session_state.pop(fresh_key, None)
+                st.session_state["settings_dataset_refreshed"] = True
+            st.rerun()
 
     with st.expander("Dettagli Pipeline & Cache", expanded=False):
         st.markdown(ctx.pipeline_details_md)

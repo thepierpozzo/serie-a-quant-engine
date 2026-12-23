@@ -42,12 +42,12 @@ from engine.lineup_optimizer import (
 from engine.listone_changelog import DEFAULT_CHANGELOG_PATH
 from engine.matchup import DEFAULT_CALENDARIO_PATH, get_calendario_metadata
 from engine.metrics import (
-    detect_current_matchday,
     recompute_metrics_after_injury_update,
     recompute_metrics_after_penalty_update,
 )
 from engine.penalties import DEFAULT_RIGORISTI_PATH
 from engine.setup_wizard import list_league_files
+from engine.update_checker import resolve_current_giornata
 from engine.user_profile import get_top_used_leagues
 from scripts.generate_demo_data import (
     DEMO_CALENDARIO_PATH,
@@ -253,7 +253,11 @@ def main() -> None:
 
     parquet_mtime = active_parquet_path.stat().st_mtime
     master_df = _load_master_listone(str(active_parquet_path), parquet_mtime)
-    current_g = detect_current_matchday(master_df)
+    current_g = resolve_current_giornata(
+        master_df,
+        raw_dir=DATA_DIR / "raw",
+        is_demo_mode=is_demo_mode,
+    )
     active_infortuni_path = _resolve_infortuni_path(is_demo_mode)
     active_rigoristi_path = _resolve_rigoristi_path(is_demo_mode)
     active_changelog_path = _resolve_changelog_path(is_demo_mode)
@@ -422,6 +426,8 @@ def main() -> None:
         nav = "Home"
     show_settings = bool(st.session_state.get("show_settings", False))
 
+    render_bottom_nav()
+
     view_slot = st.empty()
     with view_slot.container(key=f"app_view_{'settings' if show_settings else nav.lower()}"):
         if show_settings:
@@ -434,8 +440,6 @@ def main() -> None:
             render_tab_search(ctx)
         else:
             render_home(ctx)
-
-    render_bottom_nav()
 
 
 if __name__ == "__main__":

@@ -9,6 +9,8 @@ from typing import Any, Callable
 import pandas as pd
 import streamlit as st
 
+from engine.update_checker import check_database_freshness
+
 NAV_TABS: tuple[str, ...] = ("Home", "Scout", "Rose", "Cerca")
 NAV_ICONS: dict[str, str] = {
     "Home": ":material/home:",
@@ -52,6 +54,13 @@ class AppContext:
     manager_name: str = "Fantallenatore"
     profile: dict[str, Any] = field(default_factory=dict)
     can_save_first_live_league: bool = False
+
+
+@st.cache_data(ttl=1800, show_spinner=False)
+def check_freshness_cached(raw_dir_str: str, max_local_g: int) -> dict[str, Any]:
+    """Controllo FotMob condiviso tra Home e Impostazioni (cache 30 min)."""
+    _ = max_local_g
+    return check_database_freshness(raw_dir=raw_dir_str, fetch_online=True)
 
 
 def go_to_tab(tab: str, **state: Any) -> None:

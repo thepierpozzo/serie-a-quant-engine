@@ -1,8 +1,9 @@
-# Serie A Quant Engine v4.2 — Fantasy Football Analytics & Decision Optimizer
+# Serie A Quant Engine v5.0 — Fantasy Football Analytics & Decision Optimizer
 [![CI](https://github.com/thepierpozzo/serie-a-quant-engine/actions/workflows/ci.yml/badge.svg)](https://github.com/thepierpozzo/serie-a-quant-engine/actions/workflows/ci.yml)
+
 A quantitative analytics, Bayesian projection, and stochastic decision-optimization platform for **Italian Serie A Classic Fantasy Football** (`P / D / C / A`).
 
-Built with a strict separation between a pure Python statistical/optimization core (`engine/`) and an interactive 7-tab Streamlit dashboard (`app/`), the system turns raw match logs, live expected-goals (`xG`/`xA`/`xGA`) feeds, disciplinary & injury reports, penalty-taker hierarchies, smart starting-XI probabilities, historical coach data, and upcoming fixtures into actionable lineup, trade, auction, and matchday decisions.
+Built with a strict separation between a pure Python statistical/optimization core (`engine/`) and a full-screen **OLED Dark Scout** Streamlit app (`app/`), the system turns raw match logs, live expected-goals (`xG`/`xA`/`xGA`) feeds, disciplinary & injury reports, penalty-taker hierarchies, smart starting-XI probabilities, historical coach data, and upcoming fixtures into actionable lineup, trade, auction, and scouting decisions.
 
 ---
 
@@ -16,42 +17,41 @@ Non serve usare il terminale né rinominare manualmente alcun file Excel:
    - *(Opzionale Windows)* **`AGGIORNA_WINDOWS.bat`** controlla e scarica gli aggiornamenti da Git se la cartella è clonata.
 2. **Setup Guidato Drag & Drop (3 step)**: al primo avvio si apre automaticamente la schermata **Setup Guidato & Centro Dati**:
    - **Step 1 — Listone**: trascina il file Excel di Fantacalcio.it (`Statistiche` o `Quotazioni`) oppure `FantaMaster`.
-   - **Step 2 — Voti Giornate**: trascina tutti i file voti giornata insieme (oppure solo l'ultima giornata ogni settimana). Il numero giornata viene riconosciuto in automatico.
-   - **Step 3 — La tua Lega**: importa l'Excel delle rose di Leghe Fantacalcio oppure crea una lega manuale rapida.
-   - Premi **`Elabora Dati e Avvia l'App`** (o **`Esplora prima con dati Demo`** se vuoi provare subito la dashboard senza file locali).
-3. In qualsiasi momento puoi riaprire il pannello Drag & Drop dal pulsante **`Configurazione & Carica File`** nella sidebar.
+   - **Step 2 — Voti Giornate**: trascina tutti i file voti giornata insieme (oppure solo l'ultima giornata ogni settimana). Il numero giornata viene riconosciuto in automatico. *Nota: per chi usa il Listone FantaMaster, i voti delle singole giornate si scaricano gratuitamente in Excel da Fantacalcio.it.*
+   - **Step 3 — La tua Lega**: importa l'Excel delle rose di Leghe Fantacalcio oppure crea una lega manuale rapida (scegliendo poi tra inserimento manuale o **Asta da 0**).
+   - Premi **`Elabora Dati e Avvia l'App`** (o **`Esplora prima con dati Demo`** se vuoi provare subito l'interfaccia senza file locali).
+3. In qualsiasi momento puoi riaprire il pannello Drag & Drop da **`⚙️ Impostazioni` → `Configurazione & Carica File`**.
 
 ---
 
-## What's New in v4.2 (vs v4.0)
+## What's New in v5.0 (Fasi 1–5)
 
-- **Zero-Terminal Launchers (`AVVIA_WINDOWS.bat`, `AVVIA_MAC.command`, `AGGIORNA_WINDOWS.bat`)**: One-click bootstrap with Python 3.10+ detection (avoiding the Windows Store stub), automatic `.venv` creation, and SHA-256 incremental dependency installation.
-- **OLED Setup Guidato & Centro Dati (3-Step Drag & Drop)**: Full in-app validation and auto-renaming for Listone (`Fantacalcio.it` / `FantaMaster`), multi-file Voti Giornate (`gXX.xlsx`), Excel Rose import, quick manual league creation, and offline-safe in-app pipeline execution (`run_weekly_pipeline_in_app`) with live progress bar.
-- **v4.1 UX Upgrades Included**: Enhanced 1 vs 1 Comparison (**Prossima giornata** / **Stagione** + `MVnoB`), customizable **Osservati** watchlists, compact OLED **Asta Live** HUD in Tab 5, and clickable **Le mie squadre** league strip in Tab 2.
+- **Fase 1 — Home Hub, `⚙️ Impostazioni` & Bottom Bar fissa a 4 tab**: Sidebar hamburger rimossa in favore di un'app shell OLED a tutto schermo con navigazione inferiore fissa (**`Home`**, **`Scout`**, **`Rose`**, **`Cerca`**), profilo Fantallenatore locale (`engine/user_profile.py`), citazione calcistica del giorno (32 citazioni classiche), 4 **Strumenti** rapidi (**`Asta Live`**, **`Scambia`**, **`Osservati`**, **`Confronta`**), top 3 rose più usate e pannello **`⚙️ Impostazioni`** centralizzato.
+- **Fase 2 — Tab `Rose` a 3 livelli**: Hub **`Le mie squadre`** (Hero Card centrata con stella dorata `★` + griglia equal-height 2 colonne + **`+ Aggiungi`**), Dettaglio Squadra (**`Formazione {G+1}ª`** con card selettore moduli `CONSIGLIA`, campo tattico OLED, griglia **`Panchina`** a 4 colonne e sotto-vista **`Elenco`** `FVA`/`XTIT`), **`Rosa`** (lista per reparto, export CSV/JSON e CTA blu **`Gestisci giocatori`**) e **`Analisi Lega`** (budget, radar reparti, confronti lega).
+- **Fase 3 — Update Checker FotMob & Redesign `Asta` (Asta da 0 vs Riparazione)**: Nuovo `engine/update_checker.py` che confronta le giornate locali con FotMob (rilevazione giornate mancanti e buchi interni, cache condivisa tra `Home` e `Impostazioni`). Separazione netta tra **`Asta da 0`** (per leghe/squadre vuote, salvataggio atomico crash-proof + analizzatore **`Max Bid Dinamica`** con hard cap, carryover surplus/deficit e boost Top Player mancante) e **`Asta di Riparazione`** (crediti residui modificabili, rimborsi manuali per singolo taglio e override totale), con bivio guidato alla creazione di una nuova lega vuota.
+- **Fase 4 — Tab `Scout` OLED (16 indicatori, `Filtra` e `Aggiungi indicatore`)**: Nuovo motore read-only `engine/scout_metrics.py` con 16 indicatori in 5 categorie (`Principali`, `Previsionali`, `Valori di acquisto`, `Stato attuale`, `Prestazioni All Time`), header con selettore **`Calciatori` / `Allenatori` / `Squadre`** e accesso rapido a **`Infermeria`** e **`Advisor`**, drawer **`Filtra`** a pillole (`Slot`, `Squadra`, `PV%`, `xPV%`, `FM`, `xFM`, `MVnoB`), drawer **`Aggiungi indicatore`** (2 slot extra configurabili sulle card giocatore) e fix di coerenza sulla giornata corrente globale e sul paint iniziale a freddo della Bottom Bar.
+- **Fase 5 — Tab `Ricerca` OLED (`engine/global_search.py`)**: Motore di ricerca globale pure-Python (case- e accent-insensitive) con riconoscimento automatico del ruolo (`portieri`, `difensori`, `centrocampisti`, `attaccanti` o sigle `P/D/C/A`), header `Ricerca | Aggiornato ...`, hero card nello stato vuoto, cronologia ricerche recenti in sessione e azioni rapide per ogni giocatore (**`Profilo completo`** inline, **`Confronta 1 vs 1`**, **`+ Osservati`**) oltre a card rapide per **`Squadre`** e **`Allenatori`**.
 
 ---
 
-## What's New in v4.0 (vs v3.1)
+## Previous Releases Summary (v4.0 – v4.2)
 
-- **OLED Dark Scout Design System & Dark Tactical Pitch**: High-contrast `#000000` OLED aesthetic with centralized theme components (`app/ui_theme.py`), minimalist white-underline navigation, canonical role colors (`P / D / C / A`), and a charcoal vertical tactical pitch across Lineup Optimization, Club Explorer, and Manager Profiles.
-- **Scout Card View, Serie A Club Explorer & Managers / `FIA`**: Upgraded Tab 1 with paginated Scout player cards (configurable stat slots + `FIA` sorting), a 20-club Serie A explorer (**Prossima / Rosa / Stagione**), and a dedicated **Allenatori** section with read-only per-role Coach Impact Factor (`FIA`) computed via Bayesian shrinkage (`k = 15`).
-- **Head-to-Head 1 vs 1 Player Comparison**: Side-by-side OLED Player Cards, normalized radar chart, metric-by-metric delta table, and synthesized verdict across safety/regularity, bonus upside, and overall choice.
-- **Interactive Manual League Builder & First-League Live Save**: Create or quickly edit leagues directly in Tab 2 with real-time validation and optional one-click persistence into `data/rosters/` when a processed dataset is already present.
-- **2-Click Live Trade Confirmation & Persistent Untouchables**: Safe two-step confirmation flow to apply manual or recommended trades directly to league rosters (updating credits and timestamps safely) alongside persistent per-team untouchable lists.
-- **Native FantaMaster Support & Availability Recalibration**: Auto-detects Fantacalcio.it and FantaMaster listone formats and exposes calibrated `PV/G`, `Tit%`, and matchday appearance grids across cards and tables.
+- **v4.2**: Zero-terminal launchers (`AVVIA_WINDOWS.bat`, `AVVIA_MAC.command`, `AGGIORNA_WINDOWS.bat`) and OLED 3-step Drag & Drop Setup Guidato (`engine/setup_wizard.py`, `app/setup_wizard_ui.py`).
+- **v4.1**: Enhanced 1 vs 1 Comparison (**Prossima giornata** / **Stagione** + `MVnoB`), customizable **Osservati** watchlists (`engine/watchlists.py`), and HUD OLED foundation for live auctions.
+- **v4.0**: OLED Dark Scout Design System (`app/ui_theme.py`), Scout Card View, 20-club Serie A Explorer, Managers & per-role `FIA` (`engine/coaches.py`), 2-click trade confirmation with persistent untouchables, and native FantaMaster listone support.
 
 ---
 
 ## Key Engineering Highlights
 
-- **Strict Decoupled Architecture**: All statistical modeling, Bayesian inference, combinatorial lineup optimization, Monte Carlo simulation, and VOR auction pricing live exclusively in `engine/`; the Streamlit UI in `app/` contains zero business formulas.
+- **Strict Decoupled Architecture**: All statistical modeling, Bayesian inference, combinatorial lineup optimization, Monte Carlo simulation, global search, and VOR auction pricing live exclusively in `engine/`; the Streamlit UI in `app/` contains zero business formulas.
 - **Multi-Source Live Ingestion & Entity Resolution**: Automated fallback pipeline (**Understat → FotMob Live/Cache → FBref CSV → Conservative Shrinkage**) with `rapidfuzz` fuzzy matching, extended diacritic transliteration, club-alias disambiguation, and persistent manual overrides (`name_mapping.json`).
 - **Vectorized Monte Carlo Simulation (10,000 Scenarios)**: Fully vectorized NumPy engine (`< 0.5s` across all 7 Classic formations) simulating bivariate correlated `(MV, FM)` outcomes ($\rho = 0.65$), strict no-reuse bench substitutions, discrete Defense Modifier thresholds (`+1 / +3 / +6`), and optional **Captain/Vice-Captain** bonus rules + **pre-match Switch** optimization.
 - **Strategic Risk Profiles**: Supports **Balanced** (expected points), **Safe** (uncovered-risk & variance minimization targeting `P(>= 66)` floor), and **Upside** (variance-seeking targeting `P(>= 72 / 78)` ceiling).
 - **Marginal-Impact Trade Discovery**: Evaluates `1x1` and cross-role `2x2` trades across the full league using true starting-XI marginal gain ($\Delta V_{\text{real}}$), market-perceived value ($V_{\text{perceived}}$), long-term injury exclusion, and strict `3P / 8D / 8C / 6A` roster quota preservation.
 - **Hybrid Injury, Suspension & Disciplinary Engine**: Combines deterministic local Excel red-card and yellow-accumulation (`5 / 10 / 15` yellows + `4 / 9 / 14` booked-risk diffidati) detection with FotMob unavailability scraping and absolute-priority manual overrides (`manual > auto_disciplinary > fotmob`).
 - **Smart Starting-XI Availability & Penalty-Taker Valuation**: Blends exponentially decayed 5-matchday appearance logs (`[1.00, 0.80, 0.60, 0.45, 0.30]`) with FotMob predicted/latest XI signals (`p_voto_auto`), and calibrates residual expected penalty-kick value (`penalty_xfm_adj`) without double-counting players who have already taken penalties.
-- **Quantitative Matchday Advisor**: Dedicated 7th tab surfacing pre-matchday roster alerts (suspensions, booked-risk starters, benched penalty takers, Defense Modifier risk), disjoint `G + 1` Start/Sit recommendations, and Buy-Low / Sell-High trade targets.
+- **Crash-Proof Live Auction & Update Checker**: Atomic `fsync + os.replace` state persistence for live scratch auctions (`auction_state_<league_slug>.json`) and offline-safe FotMob matchday freshness checks.
 - **Zero-Setup Demo Mode**: Automatically boots with a deterministic synthetic dataset (`data/demo/`, `< 110 KB`) when local private league files are absent, while seamlessly switching to private local data when present.
 
 ---
@@ -73,21 +73,19 @@ Non serve usare il terminale né rinominare manualmente alcun file Excel:
 ### 3. Stochastic Lineup Optimizer (`engine/monte_carlo.py`, `engine/lineup_optimizer.py`)
 - Evaluates all 7 Classic formations (`3-4-3`, `3-5-2`, `4-3-3`, `4-4-2`, `4-5-1`, `5-3-2`, `5-4-1`) with analytical Defense Modifier (`scipy.stats.norm`) and 10,000-scenario Monte Carlo goal-band probabilities (`>= 66 / 72 / 78 / 84`, `expected_goals`, `P10–P90`, and `prob_in_10`).
 - **Optional League Rules (Opt-In, Disabled by Default)**:
-  - **Captain & Vice-Captain**: Supports three bonus presets (`voto_scaglioni`, `voto_plus1_if_6`, `double_bonus`) with scenario-level fallback to Vice-Captain when the Captain is `s.v.` and vectorized optimal `(C, VC)` recommendation (`recommend_captain_and_vice`).
-  - **Pre-Match Switch**: Couples starting-XI probability `p_start <= p_voto` with match-participation `p_voto` on the same uniform draw (`starts = u < p_start`, `plays = u < p_voto`), evaluating same-role `(starter, bench)` pre-match swaps (`recommend_best_switch`) before regular `s.v.` substitutions.
+  - **Captain & Vice-Captain**: Three bonus presets (`voto_scaglioni`, `voto_plus1_if_6`, `double_bonus`) with scenario-level fallback to Vice-Captain when the Captain is `s.v.` and vectorized optimal `(C, VC)` recommendation (`recommend_captain_and_vice`).
+  - **Pre-Match Switch**: Couples starting-XI probability `p_start <= p_voto` with match-participation `p_voto` on the same uniform draw, evaluating same-role `(starter, bench)` pre-match swaps (`recommend_best_switch`).
 
-### 4. Trade Optimizer & Repair Auction (`engine/trade_engine.py`, `engine/repair_auction.py`)
+### 4. Trade Optimizer & Auctions (`engine/trade_engine.py`, `engine/repair_auction.py`, `engine/live_auction.py`)
 - **Trade Radar**: Filters for realistic win-win deals ($\Delta V_{\text{user}} \ge +0.40$, $\Delta V_{\text{opp}} \ge -0.35$, perceived equity $\ge -5\%$) ranked by an acceptability index (`0–100`), excluding long-term injured incoming targets (`giornate_stop >= 4`) by default.
-- **Repair Auction**: Scores cut candidates (`0–100`) across roster depth, remaining availability (`xPV`), injury severity, free-agent upgrade delta, and refund efficiency (`Qt.A` / `Qt.I` / `50%` / `1 cr`), then recalibrates fair prices and max bids via $\text{VOR}^{1.35}$ over the league's remaining credit pool.
+- **Scratch Auction (`Asta da 0`)**: Dynamic `Max Bid` analyzer enforcing hard cap (`remaining_credits - (slots_left - 1)`), department surplus/deficit carryover, missing Top Player boost, and real-time semaphore (`AFFARE`, `IN TARGET`, `AL LIMITE`, `FUORI BUDGET`).
+- **Repair Auction (`Asta di Riparazione`)**: Cut candidates scored `0–100`, manual per-player cut refunds, direct remaining-credit override, and $\text{VOR}^{1.35}$ recalibrated free-agent max bids.
 
 ### 5. Injury, Disciplinary & Smart Availability Engines (`engine/injuries.py`, `engine/probabili.py`, `engine/penalties.py`)
-- **Deterministic Disciplinary Auto-Suspensions & Diffidati**: Automatically detects red cards (`Esp >= 1`) and 5th/10th/15th yellow-card bans from the latest matchday log (`fonte = auto_disciplinary`), flags `diffidato` players at `4 / 9 / 14` yellows, and enforces strict precedence (`manual > auto_disciplinary > fotmob`).
-- **Residual-Season Valuation Discount**: Discounts only the future portion of expected appearances ($\text{xPV} = \text{PV} + \max(0, \text{xPV}_{\text{base}} - \text{PV}) \cdot \frac{\text{playable}}{\text{remaining}}$), automatically cascading into `Overall` and `PCA Classic` without distorting short 1-match suspensions while sharply repricing long-term or season-ending injuries.
-- **Smart Availability Decay (`p_voto_auto`)**: Combines exponentially decayed 5-matchday participation (`[1.00, 0.80, 0.60, 0.45, 0.30]`, 65% weight) with season rate (35%) and FotMob `G + 1` / latest starting-XI signals (`Titolare` / `Panchina`), enforcing `manual weekend override > injury/suspension > p_voto_auto`.
-- **Anti-Double-Count Penalty Taker Valuation**: Infers 1st/2nd penalty takers across all 20 clubs (with persistent manual overrides in `rigoristi.csv`) and adds only the residual unobserved penalty expectation (`clip((0.14 - min(Rc/PV, 0.14)) * 2.0, 0, 0.28)` for 1st takers, max `+0.05` for 2nd takers) to `xFM`.
-
-### 6. Quantitative Matchday Advisor (`engine/advisor.py`)
-- Synthesizes roster-specific pre-matchday alerts (suspensions, doubtful players, `diffidato` starters, benched 1st penalty takers, `< 4` healthy Defense Modifier defenders, falling playing-time trends), strictly disjoint `G + 1` Start/Sit profiles, and Buy-Low / Sell-High trade tables.
+- **Deterministic Disciplinary Auto-Suspensions & Diffidati**: Red cards (`Esp >= 1`) and `5 / 10 / 15` yellow bans (`fonte = auto_disciplinary`), `diffidato` flags at `4 / 9 / 14` yellows, strict precedence (`manual > auto_disciplinary > fotmob`).
+- **Residual-Season Valuation Discount**: Discounts future expected appearances only, cascading into `Overall` and `PCA Classic`.
+- **Smart Availability Decay (`p_voto_auto`)**: Combines exponentially decayed 5-matchday participation with FotMob predicted/latest XI signals.
+- **Anti-Double-Count Penalty Taker Valuation**: Infers 1st/2nd penalty takers across all 20 clubs (with manual overrides in `rigoristi.csv`) and adds only residual unobserved expectation to `xFM`.
 
 ---
 
@@ -95,46 +93,59 @@ Non serve usare il terminale né rinominare manualmente alcun file Excel:
 
 ```text
 ├── app/
-│   ├── main.py                # Streamlit entry point (v4.2), Setup Guidato & Demo fallback
+│   ├── main.py                # Streamlit entry point (v5.0), Setup Guidato & Demo fallback
+│   ├── app_context.py         # Shared AppContext, cached FotMob checker & 4-tab Bottom Bar
+│   ├── session_profile.py     # Demo/Live wrapper for user profile & league usage tracking
+│   ├── settings_panel.py      # Full-screen ⚙️ Impostazioni (profile, system status, FotMob, files)
 │   ├── setup_wizard_ui.py     # OLED 3-step Drag & Drop Setup Guidato & Centro Dati
 │   ├── ui_theme.py            # OLED Dark Scout design system, KPI grids, Scout cards & dark pitch
 │   ├── player_card.py         # Reusable OLED Player Card (2x3 KPIs & matchday availability grid)
-│   ├── tab_listone.py         # Tab 1: Calciatori (Scout/Table), Squadre, Allenatori & 1 vs 1 comparison
-│   ├── tab_rosters.py         # Tab 2: Multi-league roster manager, radar & manual league builder
-│   ├── tab_lineup.py          # Tab 3: Matchup calendar, dark tactical pitch & Monte Carlo simulator
-│   ├── tab_trades.py          # Tab 4: Marginal-impact 1x1/2x2 trade radar, untouchables & live apply
-│   ├── tab_repair.py          # Tab 5: Repair auction cut advisor, max-bid pricing & Live War Room
-│   ├── tab_injuries.py        # Tab 6: Injury/suspension monitor & persistent manual overrides
-│   └── tab_advisor.py         # Tab 7: Pre-matchday alerts, Start/Sit G+1, Buy-Low/Sell-High & penalties
+│   ├── tab_home.py            # Home Hub (header, quote, FotMob banner, 4 Tools, top 3 rosters)
+│   ├── tab_scout.py           # Scout header (Calciatori/Allenatori/Squadre + Infermeria/Advisor)
+│   ├── tab_listone.py         # Scout 16-indicator explorer, Filtra drawer, Club/Coach/1v1/Watchlists
+│   ├── tab_rose.py            # Rose router (Le mie squadre Hub, 3-tab detail, empty-league bivio)
+│   ├── tab_rosters.py         # Roster management, manual builder, export & league analytics
+│   ├── tab_lineup.py          # Module selector cards, dark tactical pitch, bench grid & Monte Carlo
+│   ├── tab_search.py          # Global OLED Ricerca (players, roles, clubs, coaches & quick actions)
+│   ├── tab_trades.py          # Marginal-impact 1x1/2x2 trade radar, untouchables & live apply
+│   ├── tab_repair.py          # Split Asta da 0 (dynamic Max Bid) & Asta di Riparazione (manual credits)
+│   ├── tab_injuries.py        # Injury/suspension monitor & persistent manual overrides
+│   └── tab_advisor.py         # Pre-matchday alerts, Start/Sit G+1, Buy-Low/Sell-High & penalties
 ├── engine/
 │   ├── ingestion.py           # Excel parsers (Fantacalcio/FantaMaster), FotMob/Understat/FBref loaders
+│   ├── metrics.py             # Bayesian xMV/xFM, FIA, EMA Forma, Overall, PCA Classic, volatility
+│   ├── scout_metrics.py       # Read-only 16-indicator catalog, Slot, MVnoB, Forma/Trend & filters
+│   ├── global_search.py       # Pure-Python accent-insensitive search & Italian role parser
 │   ├── coaches.py             # Coaches registry fallback & read-only per-role FIA calculation
-│   ├── player_profile.py      # Classic stats enrichment, player card, 1v1 comparison & team profiles
+│   ├── player_profile.py      # Classic stats enrichment, player card, MVnoB, 1v1 & team profiles
 │   ├── roster_importer.py     # Manual league builder, Excel sync, untouchables & atomic trade apply
+│   ├── user_profile.py        # Local manager name, top-used leagues & 32 classic football quotes
+│   ├── watchlists.py          # Pure CRUD & JSON persistence for customizable Osservati lists
 │   ├── setup_wizard.py        # Drag & Drop validation, setup status & in-app weekly pipeline
+│   ├── update_checker.py      # Local vs FotMob matchday freshness checker & global current_g
+│   ├── live_auction.py        # Crash-proof atomic auction persistence, dynamic Max Bid & manual budget
 │   ├── injuries.py            # FotMob unavailability fetcher, disciplinary auto-bans & manual merge
 │   ├── penalties.py           # Automatic 20-club penalty hierarchy, manual overrides & xFM adjustment
 │   ├── probabili.py           # 5-matchday exponential decay availability & FotMob XI signal fetcher
 │   ├── advisor.py             # Roster alerts, Start/Sit matchday signals & Buy-Low/Sell-High engine
-│   ├── metrics.py             # Bayesian xMV/xFM, FIA, EMA Forma, Overall, PCA Classic, volatility
 │   ├── matchup.py             # Fixture lambdas, bookmaker Poisson inversion & role multipliers
 │   ├── monte_carlo.py         # Vectorized 10k-scenario correlated simulator
 │   ├── lineup_optimizer.py    # 7-formation optimizer (Balanced / Safe / Upside + Defense Modifier)
 │   ├── trade_engine.py        # Marginal roster valuation & acceptable trade search
 │   └── repair_auction.py      # Free-agent extraction, cut-score engine & VOR repair pricing
 ├── scripts/
-│   ├── weekly_update.py       # End-to-end weekly CLI pipeline (FotMob stats, injuries, lineups & fixtures)
-│   ├── init_coaches_template.py # Matchday coach extraction + Wikipedia historical manager scraper
+│   ├── weekly_update.py       # End-to-end weekly CLI pipeline
+│   ├── init_coaches_template.py # Matchday coach extraction + historical manager scraper
 │   └── generate_demo_data.py  # Deterministic anonymous synthetic dataset generator
 ├── data/
 │   └── demo/                  # Tracked lightweight synthetic dataset (< 110 KB) for instant Demo Mode
 ├── docs/                      # Mathematical & architectural specifications
-└── tests/                     # 145+ unit, integration, Monte Carlo & headless Streamlit AppTest tests
+└── tests/                     # 200+ unit, integration, Monte Carlo & headless Streamlit AppTest tests
 ```
 
 ---
 
-## Quick Start
+## Quick Start (CLI)
 
 ### 1. Install Dependencies
 
@@ -153,38 +164,21 @@ pip install -r requirements.txt
 ```
 
 ### 2. Launch Dashboard (Instant Demo Mode)
-No private files are required to explore the full 7-tab platform:
+No private files are required to explore the full v5.0 app:
 ```bash
 streamlit run app/main.py
 ```
-When `data/processed/master_listone.parquet` or `data/rosters/*.json` are not present, the app automatically loads the deterministic synthetic dataset in `data/demo/` (**Demo Mode — Synthetic Dataset**, including synthetic fixtures and injury reports).
-
 To regenerate the demo dataset at any time:
 ```bash
 python scripts/generate_demo_data.py
 ```
 
 ### 3. Switching from Demo Mode to Private Local Data
-All private league files under `data/raw/`, `data/processed/`, and `data/rosters/` are ignored by `.gitignore`, so you can safely keep your personal league data locally while pulling code updates with `git pull`:
-
-1. **Pull latest engine updates** (your local private data stays untouched):
-   ```bash
-   git pull origin main
-   ```
-2. **Add your private exports** under `data/raw/`:
-   - `data/raw/listone_corrente.xlsx` (season player list)
-   - `data/raw/rose_lega.xlsx` (league rosters)
-   - `data/raw/storico_serie_a/*.xlsx` (historical seasons)
-   - `data/raw/voti_giornate/gXX.xlsx` (matchday grades) — or drag-and-drop weekly Excel updates directly from the Streamlit sidebar.
-3. **Populate historical Serie A managers for `FIA`** (one-time per season or after coaching changes):
-   ```bash
-   python scripts/init_coaches_template.py --fetch-wikipedia --force
-   ```
-4. **Run the weekly pipeline** (ingestion, FotMob live `xG`/`xA`, disciplinary & FotMob injuries, starting-XI signals, `G + 1` fixtures, and Parquet build):
-   ```bash
-   python scripts/weekly_update.py --refresh-fotmob --refresh-fixtures --refresh-injuries --refresh-lineups
-   ```
-5. **Restart or refresh the dashboard** (`streamlit run app/main.py`): as soon as `data/processed/master_listone.parquet` and `data/rosters/*.json` exist, the app automatically switches from Demo Mode to your private local league.
+All private league files under `data/raw/`, `data/processed/`, and `data/rosters/` are ignored by `.gitignore`:
+1. Pull latest updates: `git pull origin main`
+2. Add your exports via the in-app Drag & Drop **`Setup Guidato & Centro Dati`**, or directly under `data/raw/` (`listone_corrente.xlsx`, `voti_giornate/gXX.xlsx`, `storico_serie_a/*.xlsx`) and `data/rosters/`.
+3. Optional historical coach data: `python scripts/init_coaches_template.py --fetch-wikipedia --force`
+4. Run the weekly pipeline: `python scripts/weekly_update.py --refresh-fotmob --refresh-fixtures --refresh-injuries --refresh-lineups`
 
 ---
 
